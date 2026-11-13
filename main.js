@@ -1,0 +1,954 @@
+// Arco — process principal Electron
+const { app, BrowserWindow, ipcMain, Menu, shell, dialog, session, clipboard, webContents } = require('electron');
+const path = require('path');
+const fs = require('fs');
+const os = require('os');
+const { parseArcSidebar } = require('./src/core.js');
+const addons = require('./src/addons/main.js');
+const passwords = require('./src/passwords.js');
+const importers = require('./src/importers.js');
+const security = require('./src/security.js');
+const downloads = require('./src/downloads.js');
+const extensions = require('./src/extensions.js');
+const updater = require('./src/updater.js');
+
+// Toutes les pages (interface comprise) tournent dans le bac à sable de Chromium
+app.enableSandbox();
+
+// Partitions acceptées pour les onglets : profil séparé d'un espace (persistant) ou espace privé (en mémoire)
+const PARTITION_RE = /^(persist:space|private)-[\w-]+$/;
+
+const isMac = process.platform === 'darwin';
+app.setName('Arco');
+
+// UA propre : sans "Electron/x" ni "arco/x" (certains sites bloquent sinon)
+const cleanUA = (ua) => ua.replace(/\s?Electron\/\S+/i, '').replace(/\s?arco\/\S+/i, '');
+app.userAgentFallback = cleanUA(app.userAgentFallback);
+
+const pendingUrls = [];
+const hostOf = (u) => {
+  try {
+    return new URL(u).hostname.replace(/^www\./, '');
+  } catch (_) {
+    return '';
+  }
+};
+
+// ---------- Widevine (Netflix, Disney+, Prime Video…) ----------
+// Disponible seulement avec l'Electron de castlabs (« +wvcus »), qui ajoute le module `components`
+// et télécharge le module Widevine de Google au premier lancement. Avec l'Electron standard : rien.
+let widevine = 'absent';
+async function widevineReady() {
+  const { components } = require('electron');
+  if (!components || typeof components.whenReady !== 'function') return;
+  widevine = 'loading';
+  // au tout premier lancement le téléchargement peut prendre quelques secondes : on n'attend pas plus de 8 s
+  const ok = await Promise.race([
+    components.whenReady().then(
+      () => true,
+      (e) => (console.warn('widevine:', e && e.message), false)
+    ),
+    new Promise((r) => setTimeout(() => r(null), 8000)),
+  ]);
+  widevine = ok ? 'ready' : ok === null ? 'loading' : 'error';
+  if (ok === null) components.whenReady().then(() => (widevine = 'ready'), () => (widevine = 'error'));
+}
+
+// ---------- connexion Google ----------
+// Google refuse la connexion dans les navigateurs Electron (« Ce navigateur ou cette application
+// ne sont peut-être pas sécurisés »). Sur sa page de connexion seulement, Arco se présente comme
+// un Firefox récent (navigateur accepté) : en-têtes HTTP et navigator.userAgent cohérents, sans
+// "client hints" Chromium. Le reste du web voit le vrai Chrome/Chromium d'Arco.
+const GOOGLE_LOGIN = /^https:\/\/accounts\.google\.com\//i;
+const firefoxUA = (() => {
+  // Firefox sort toutes les 4 semaines : 128 le 9 juillet 2024. On reste 2 versions en arrière.
+  const v = 128 + Math.floor((Date.now() - Date.UTC(2024, 6, 9)) / (28 * 864e5)) - 2;
+  const sys = isMac ? 'Macintosh; Intel Mac OS X 10.15' : process.platform === 'win32' ? 'Windows NT 10.0; Win64; x64' : 'X11; Linux x86_64';
+  return `Mozilla/5.0 (${sys}; rv:${v}.0) Gecko/20100101 Firefox/${v}.0`;
+})();
+function googleLoginUA(contents) {
+  contents.on('did-start-navigation', (e) => {
+    if (!e.isMainFrame || e.isSameDocument) return;
+    const want = GOOGLE_LOGIN.test(e.url) ? firefoxUA : contents.session.getUserAgent();
+    if (contents.getUserAgent() !== want) contents.setUserAgent(want);
+  });
+}
+
+// ---------- stockage ----------
+const dataFile = (name) => path.join(app.getPath('userData'), name);
+function readJSON(name, fallback) {
+  try {
+    return JSON.parse(fs.readFileSync(dataFile(name), 'utf8'));
+  } catch (_) {
+    return fallback;
+  }
+}
+function writeJSON(name, data) {
+  try {
+    const p = dataFile(name);
+    fs.mkdirSync(path.dirname(p), { recursive: true });
+    fs.writeFileSync(p + '.tmp', JSON.stringify(data));
+    fs.renameSync(p + '.tmp', p);
+  } catch (e) {
+    console.error('save failed', name, e);
+  }
+}
+// État partagé entre les fenêtres (la dernière version enregistrée par l'une d'elles)
+let liveState;
+let liveHistory;
+
+// ---------- fenêtres ----------
+const windows = new Set(); // fenêtres principales
+const littles = new Set(); // fenêtres Little Arco
+let lastFocused = null;
+const UI_DIR = path.join(__dirname, 'src');
+
+// Seule l'interface d'Arco (pages locales de src/, frame principale) peut appeler les IPC sensibles.
+// Une page web — même compromise — ne peut ni lire l'état, ni les mots de passe, ni piloter Arco.
+function isUiContents(wc) {
+  if (!wc || wc.isDestroyed() || wc.getType() !== 'window') return false;
+  try {
+    const u = new URL(wc.getURL());
+    return u.protocol === 'file:' && path.dirname(decodeURIComponent(u.pathname)) === UI_DIR;
+  } catch (_) {
+    return false;
+  }
+}
+const isUi = (e) => isUiContents(e.sender) && (!e.senderFrame || e.senderFrame === e.sender.mainFrame);
+
+const alive = (w) => w && !w.isDestroyed();
+const mainWin = () => [...windows].find(alive) || null;
+function activeWin() {
+  const f = BrowserWindow.getFocusedWindow();
+  if (f && windows.has(f)) return f;
+  if (alive(lastFocused) && windows.has(lastFocused)) return lastFocused;
+  return mainWin();
+}
+function send(channel, ...args) {
+  // raccourcis du menu : vers la fenêtre au premier plan (Little Arco compris)
+  const f = BrowserWindow.getFocusedWindow();
+  const w = f && littles.has(f) ? f : activeWin();
+  if (alive(w)) w.webContents.send(channel, ...args);
+}
+function sendWhenReady(w, channel, ...args) {
+  if (!alive(w)) return;
+  if (w.webContents.isLoading()) w.webContents.once('did-finish-load', () => w.webContents.send(channel, ...args));
+  else w.webContents.send(channel, ...args);
+}
+// Fenêtre qui affiche ce contenu web (onglet <webview>) ; Little Arco renvoie vers la fenêtre principale
+function hostWindowOf(contents) {
+  const host = contents && contents.hostWebContents;
+  const w = host ? BrowserWindow.fromWebContents(host) : contents ? BrowserWindow.fromWebContents(contents) : null;
+  return w && windows.has(w) ? w : activeWin();
+}
+function sendTo(contents, channel, ...args) {
+  const w = hostWindowOf(contents);
+  if (alive(w)) w.webContents.send(channel, ...args);
+}
+function broadcastUi(channel, ...args) {
+  for (const w of [...windows, ...littles]) if (alive(w)) w.webContents.send(channel, ...args);
+}
+
+// Les <webview> : préférences verrouillées, quelle que soit la page qui les crée
+function lockWebviews(wc) {
+  wc.on('will-attach-webview', (e, prefs, params) => {
+    if (!isUiContents(wc)) return e.preventDefault();
+    delete prefs.preload;
+    prefs.nodeIntegration = false;
+    prefs.contextIsolation = true;
+    prefs.webSecurity = true;
+    prefs.sandbox = true;
+    prefs.allowRunningInsecureContent = false;
+    prefs.experimentalFeatures = false;
+    // Les addons (preload de session, monde isolé) doivent aussi tourner dans les iframes
+    // (lecteurs vidéo intégrés). Node reste désactivé partout.
+    prefs.nodeIntegrationInSubFrames = true;
+    prefs.plugins = true; // lecteur PDF intégré de Chromium
+    if (params.partition && !PARTITION_RE.test(params.partition)) delete params.partition;
+    if (!/^(https?:|about:blank|file:)/i.test(params.src || 'about:blank')) params.src = 'about:blank';
+  });
+  wc.on('will-navigate', (e) => e.preventDefault()); // l'interface ne quitte jamais sa page
+  wc.setWindowOpenHandler(() => ({ action: 'deny' }));
+}
+
+const uiPrefs = () => ({
+  preload: path.join(__dirname, 'preload.js'),
+  contextIsolation: true,
+  nodeIntegration: false,
+  sandbox: true,
+  webviewTag: true,
+  spellcheck: true,
+});
+const macChrome = (x = 16, y = 16) =>
+  isMac
+    ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x, y }, vibrancy: 'sidebar', visualEffectState: 'active', backgroundColor: '#00000000' }
+    : { backgroundColor: '#B9A9F0', autoHideMenuBar: true };
+
+// Fenêtre de navigation privée : session en mémoire propre à la fenêtre, rien n'est écrit,
+// tout est effacé à la fermeture (cookies, cache, stockage, historique).
+function createPrivateWindow() {
+  const pid = `w${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
+  const from = alive(activeWin()) ? activeWin().getBounds() : { width: 1280, height: 860 };
+  const w = new BrowserWindow({
+    x: from.x != null ? from.x + 40 : undefined,
+    y: from.y != null ? from.y + 40 : undefined,
+    width: from.width || 1280,
+    height: from.height || 860,
+    minWidth: 720,
+    minHeight: 460,
+    show: false,
+    title: 'Navigation privée — Arco',
+    ...macChrome(),
+    ...(isMac ? { vibrancy: 'under-window', backgroundColor: '#00000000' } : { backgroundColor: '#1c1c22' }),
+    webPreferences: uiPrefs(),
+  });
+  windows.add(w);
+  privateWins.set(w, `private-${pid}`);
+  lastFocused = w;
+  w.loadFile(path.join(UI_DIR, 'index.html'), { query: { w: 'private', p: pid } });
+  w.once('ready-to-show', () => w.show());
+  lockWebviews(w.webContents);
+  w.on('focus', () => (lastFocused = w));
+  w.on('closed', () => {
+    const partition = privateWins.get(w);
+    windows.delete(w);
+    privateWins.delete(w);
+    if (lastFocused === w) lastFocused = null;
+    const ses = session.fromPartition(partition);
+    ses.clearStorageData().catch(() => {});
+    ses.clearCache().catch(() => {});
+    ses.clearAuthCache().catch(() => {});
+  });
+  return w;
+}
+const privateWins = new Map(); // fenêtre -> partition en mémoire
+
+function createWindow() {
+  const secondary = windows.size > 0;
+  const saved = readJSON('window.json', { width: 1440, height: 920 });
+  const from = secondary && alive(activeWin()) ? activeWin().getBounds() : saved;
+  const w = new BrowserWindow({
+    x: from.x != null ? from.x + (secondary ? 32 : 0) : undefined,
+    y: from.y != null ? from.y + (secondary ? 32 : 0) : undefined,
+    width: from.width || 1440,
+    height: from.height || 920,
+    minWidth: 720,
+    minHeight: 460,
+    show: false,
+    title: 'Arco',
+    ...macChrome(),
+    webPreferences: uiPrefs(),
+  });
+  windows.add(w);
+  lastFocused = w;
+  if (!secondary && saved.maximized) w.maximize();
+  w.loadFile(path.join(UI_DIR, 'index.html'), secondary ? { query: { w: 'new' } } : undefined);
+  w.once('ready-to-show', () => w.show());
+  lockWebviews(w.webContents);
+
+  let t;
+  const saveBounds = () => {
+    clearTimeout(t);
+    t = setTimeout(() => {
+      if (!alive(w) || w.isFullScreen()) return;
+      writeJSON('window.json', { ...w.getNormalBounds(), maximized: w.isMaximized() });
+    }, 400);
+  };
+  w.on('resize', saveBounds);
+  w.on('move', saveBounds);
+  w.on('focus', () => (lastFocused = w));
+  w.on('closed', () => {
+    windows.delete(w);
+    if (lastFocused === w) lastFocused = null;
+  });
+  return w;
+}
+
+// ---------- Little Arco ----------
+// Un lien venu d'une autre app (Mail, Discord…) s'ouvre dans une petite fenêtre rapide.
+// Depuis là : « Ouvrir dans Arco » (dans l'espace de son choix) ou fermer.
+function openLittle(url) {
+  const lw = new BrowserWindow({
+    width: 980,
+    height: 700,
+    minWidth: 480,
+    minHeight: 320,
+    show: false,
+    title: 'Little Arco',
+    ...macChrome(14, 15),
+    webPreferences: uiPrefs(),
+  });
+  littles.add(lw);
+  lockWebviews(lw.webContents);
+  lw.loadFile(path.join(UI_DIR, 'little.html'), { query: { u: url } });
+  lw.once('ready-to-show', () => {
+    lw.show();
+    lw.focus();
+  });
+  lw.on('closed', () => littles.delete(lw));
+  return lw;
+}
+
+function openInMain(url, spaceId) {
+  let w = mainWin();
+  if (!w) w = createWindow();
+  sendWhenReady(w, 'tab:open', { url, spaceId: spaceId || null });
+  if (w.isMinimized()) w.restore();
+  w.show();
+  w.focus();
+}
+
+// Lien externe : règle de l'utilisateur (ce site → cet espace), sinon Little Arco (ou un onglet)
+function handleExternalUrl(url) {
+  if (!/^https?:|^file:/i.test(url || '')) return;
+  if (!app.isReady()) return pendingUrls.push(url);
+  if (!windows.size) {
+    // Arco ouvert sans fenêtre (macOS) : on recrée la fenêtre, puis on traite le lien
+    const w = createWindow();
+    return w.webContents.once('did-finish-load', () => handleExternalUrl(url));
+  }
+  const settings = (liveState && liveState.settings) || {};
+  const host = hostOf(url);
+  const rule = (settings.linkRules || []).find((r) => r && r.host && r.spaceId && (host === r.host || host.endsWith('.' + r.host)));
+  if (rule) return openInMain(url, rule.spaceId);
+  if (settings.externalLinks === 'tab') return openInMain(url);
+  openLittle(url);
+}
+
+// ---------- contenus web (onglets) ----------
+app.on('web-contents-created', (_e, contents) => {
+  const type = contents.getType();
+  // onglets et petites fenêtres de connexion (« Se connecter avec Google » ouvre une popup)
+  if (type === 'webview' || type === 'window') googleLoginUA(contents);
+  // jamais de <webview> ailleurs que dans l'interface d'Arco
+  contents.on('will-attach-webview', (e) => {
+    if (!isUiContents(contents)) e.preventDefault();
+  });
+  if (type !== 'webview') return;
+
+  contents.setWindowOpenHandler(({ url, disposition, features }) => {
+    // Popups (OAuth, paiement…) : vraie petite fenêtre, sinon nouvel onglet
+    if (disposition === 'new-window' && features && /^https?:|^about:blank/i.test(url)) {
+      return {
+        action: 'allow',
+        overrideBrowserWindowOptions: {
+          width: 520,
+          height: 720,
+          autoHideMenuBar: true,
+          webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, plugins: true, webviewTag: false },
+        },
+      };
+    }
+    // Maj+clic sur un lien : Peek (fenêtre flottante par-dessus la page)
+    if (disposition === 'new-window' && /^https?:/i.test(url)) {
+      sendTo(contents, 'peek:open', { url, wcId: contents.id });
+      return { action: 'deny' };
+    }
+    if (/^https?:|^about:blank/i.test(url)) sendTo(contents, 'tab:open', { url, background: disposition === 'background-tab' });
+    else if (/^(mailto|tel|sms|facetime|zoommtg|zoomus|msteams|slack|discord|spotify|tg|whatsapp|webcal|itms-apps|macappstore|maps|music|vscode|figma|notion|obsidian):/i.test(url))
+      shell.openExternal(url).catch(() => {});
+    return { action: 'deny' };
+  });
+
+  // Liens vers d'autres apps (zoommtg:, slack:, spotify:…) : on demande avant d'ouvrir une app
+  contents.on('will-navigate', (e, url) => {
+    if (/^(https?|about|data|blob|chrome|view-source):/i.test(url)) return;
+    e.preventDefault();
+    if (/^file:/i.test(url)) return; // une page web n'ouvre pas de fichier local
+    const scheme = url.split(':')[0];
+    const w = hostWindowOf(contents);
+    dialog
+      .showMessageBox(w, {
+        type: 'question',
+        buttons: ['Annuler', 'Ouvrir'],
+        defaultId: 1,
+        cancelId: 0,
+        message: `${hostOf(contents.getURL()) || 'Ce site'} veut ouvrir une autre application (« ${scheme}: »).`,
+      })
+      .then(({ response }) => response === 1 && shell.openExternal(url).catch(() => {}));
+  });
+
+  contents.on('context-menu', (_e, p) => pageMenu(contents, p));
+});
+
+function canNav(contents, dir) {
+  const h = contents.navigationHistory;
+  if (h) return dir < 0 ? h.canGoBack() : h.canGoForward();
+  return dir < 0 ? contents.canGoBack() : contents.canGoForward();
+}
+function goNav(contents, dir) {
+  const h = contents.navigationHistory;
+  if (h) return dir < 0 ? h.goBack() : h.goForward();
+  return dir < 0 ? contents.goBack() : contents.goForward();
+}
+const translateUrl = (u) => `https://translate.google.com/translate?sl=auto&tl=${encodeURIComponent((app.getLocale() || 'fr').split('-')[0])}&hl=fr&u=${encodeURIComponent(u)}`;
+
+function pageMenu(contents, p) {
+  const sep = { type: 'separator' };
+  const items = [];
+  if (p.misspelledWord && p.dictionarySuggestions && p.dictionarySuggestions.length) {
+    for (const s of p.dictionarySuggestions.slice(0, 5)) items.push({ label: s, click: () => contents.replaceMisspelling(s) });
+    items.push(sep);
+  }
+  if (p.linkURL) {
+    items.push(
+      { label: 'Ouvrir le lien dans un nouvel onglet', click: () => sendTo(contents, 'tab:open', { url: p.linkURL, background: true }) },
+      { label: 'Ouvrir dans Peek (⇧ clic)', click: () => sendTo(contents, 'peek:open', { url: p.linkURL, wcId: contents.id }) },
+      { label: 'Ouvrir le lien en split view', click: () => sendTo(contents, 'tab:open', { url: p.linkURL, split: true }) },
+      { label: 'Copier le lien', click: () => clipboard.writeText(security.cleanUrl(p.linkURL) || p.linkURL) },
+      { label: 'Enregistrer le lien sous…', click: () => contents.downloadURL(p.linkURL) },
+      sep
+    );
+  }
+  if (p.mediaType === 'image' && p.srcURL) {
+    items.push(
+      { label: 'Ouvrir l’image dans un nouvel onglet', click: () => sendTo(contents, 'tab:open', { url: p.srcURL, background: true }) },
+      { label: 'Copier l’image', click: () => contents.copyImageAt(p.x, p.y) },
+      { label: 'Copier l’adresse de l’image', click: () => clipboard.writeText(p.srcURL) },
+      { label: 'Enregistrer l’image…', click: () => contents.downloadURL(p.srcURL) },
+      sep
+    );
+  }
+  if (p.isEditable) {
+    items.push(
+      { label: 'Couper', enabled: p.editFlags.canCut, click: () => contents.cut() },
+      { label: 'Copier', enabled: p.editFlags.canCopy, click: () => contents.copy() },
+      { label: 'Coller', enabled: p.editFlags.canPaste, click: () => contents.paste() },
+      { label: 'Tout sélectionner', click: () => contents.selectAll() },
+      sep
+    );
+  } else if (p.selectionText && p.selectionText.trim()) {
+    const txt = p.selectionText.trim();
+    const short = txt.length > 28 ? txt.slice(0, 28) + '…' : txt;
+    items.push({ label: 'Copier', click: () => contents.copy() }, { label: `Rechercher « ${short} »`, click: () => sendTo(contents, 'tab:search', txt) }, sep);
+  }
+  if (!p.linkURL && !p.isEditable && !p.selectionText && p.mediaType === 'none') {
+    const pageUrl = contents.getURL();
+    items.push(
+      { label: 'Précédent', enabled: canNav(contents, -1), click: () => goNav(contents, -1) },
+      { label: 'Suivant', enabled: canNav(contents, 1), click: () => goNav(contents, 1) },
+      { label: 'Recharger', click: () => contents.reload() },
+      sep,
+      { label: 'Copier l’URL de la page', click: () => clipboard.writeText(security.cleanUrl(pageUrl) || pageUrl) },
+      ...(/^https?:/i.test(pageUrl) && !/translate\.(goog|google)/.test(pageUrl) ? [{ label: 'Traduire la page en français', click: () => contents.loadURL(translateUrl(pageUrl)) }] : []),
+      { label: 'Imprimer…', click: () => contents.print({}, () => {}) },
+      sep
+    );
+    const host = addons.hostOf(pageUrl);
+    if (host) items.push({ label: `Booster ${host}…`, click: () => sendTo(contents, 'command', 'boost') }, sep);
+    const snap = addons.snapshot();
+    if (host && snap.enabled.adblock) {
+      const allowed = addons.isAllowed(host);
+      items.push(
+        {
+          label: allowed ? `Réactiver le bloqueur de pubs sur ${host}` : `Désactiver le bloqueur de pubs sur ${host}`,
+          click: () => {
+            addons.setAllowed(host, !allowed);
+            contents.reload();
+          },
+        },
+        sep
+      );
+    }
+  }
+  items.push({ label: 'Inspecter', click: () => contents.inspectElement(p.x, p.y) });
+  // nettoie les séparateurs en double
+  const clean = items.filter((it, i, a) => !(it.type === 'separator' && (i === 0 || a[i - 1].type === 'separator')));
+  const w = BrowserWindow.fromWebContents(contents.hostWebContents || contents) || activeWin();
+  if (w) Menu.buildFromTemplate(clean).popup({ window: w });
+}
+
+// ---------- sessions : permissions, téléchargements, addons ----------
+const perms = {};
+let permsLoaded = false;
+const sessionsReady = new WeakSet();
+const SAFE_PERMS = new Set(['fullscreen', 'clipboard-sanitized-write', 'pointerLock', 'keyboardLock', 'window-management', 'speaker-selection']);
+const PERM_LABELS = {
+  media: 'utiliser ta caméra et/ou ton micro',
+  geolocation: 'connaître ta position',
+  notifications: 't’envoyer des notifications',
+  'clipboard-read': 'lire ton presse-papiers',
+  midi: 'accéder à tes appareils MIDI',
+  midiSysex: 'accéder à tes appareils MIDI',
+  openExternal: 'ouvrir une autre application',
+  'display-capture': 'capturer ton écran',
+  hid: 'accéder à un périphérique HID',
+  serial: 'accéder à un port série',
+  usb: 'accéder à un périphérique USB',
+  'idle-detection': 'savoir quand tu es inactif',
+  'storage-access': 'accéder à ses cookies depuis un autre site',
+  'top-level-storage-access': 'accéder à ses cookies depuis un autre site',
+};
+const originOf = (u) => {
+  try {
+    return new URL(u).origin;
+  } catch (_) {
+    return '';
+  }
+};
+
+// Appelé pour la session par défaut et pour chaque profil d'espace / espace privé
+function setupSession(ses) {
+  if (!ses || sessionsReady.has(ses)) return;
+  sessionsReady.add(ses);
+  if (!permsLoaded) {
+    Object.assign(perms, readJSON('permissions.json', {}));
+    permsLoaded = true;
+  }
+  ses.setUserAgent(cleanUA(ses.getUserAgent()));
+  // Requêtes vers la page de connexion Google : même identité Firefox que la page elle-même
+  ses.webRequest.onBeforeSendHeaders({ urls: ['https://accounts.google.com/*'] }, (d, cb) => {
+    const h = d.requestHeaders;
+    h['User-Agent'] = firefoxUA;
+    for (const k of Object.keys(h)) if (/^sec-ch-ua/i.test(k)) delete h[k];
+    cb({ requestHeaders: h });
+  });
+  addons.attachSession(ses);
+  downloads.attach(ses);
+
+  // Demandes de permission : on demande à l'utilisateur (et on retient, sauf espace privé)
+  ses.setPermissionRequestHandler((wc, permission, callback, details) => {
+    if (SAFE_PERMS.has(permission)) return callback(true);
+    if (!wc || wc.getType() !== 'webview') return callback(false);
+    const origin = originOf(details.requestingUrl || wc.getURL());
+    if (!/^https:|^http:\/\/(localhost|127\.0\.0\.1)/.test(origin)) return callback(false); // jamais en http
+    const key = `${origin}|${permission}`;
+    if (key in perms) return callback(perms[key]);
+    const w = hostWindowOf(wc);
+    if (!w) return callback(false);
+    dialog
+      .showMessageBox(w, {
+        type: 'question',
+        buttons: ['Autoriser', 'Bloquer'],
+        defaultId: 1,
+        cancelId: 1,
+        message: `${origin.replace(/^https?:\/\//, '')} veut ${PERM_LABELS[permission] || `la permission « ${permission} »`}`,
+        checkboxLabel: 'Se souvenir de mon choix pour ce site',
+        checkboxChecked: true,
+      })
+      .then(({ response, checkboxChecked }) => {
+        const ok = response === 0;
+        if (checkboxChecked && ses.isPersistent()) {
+          perms[key] = ok;
+          writeJSON('permissions.json', perms);
+        }
+        callback(ok);
+      })
+      .catch(() => callback(false));
+  });
+  // Vérifications silencieuses (navigator.permissions.query…) : seulement ce qui a été accordé
+  ses.setPermissionCheckHandler((wc, permission, requestingOrigin) => {
+    if (SAFE_PERMS.has(permission)) return true;
+    if (/^chrome-extension:/.test(requestingOrigin || '')) return true;
+    if (wc && isUiContents(wc)) return false;
+    return perms[`${originOf(requestingOrigin)}|${permission}`] === true;
+  });
+  // Périphériques (HID, série, USB, Bluetooth) : refusés
+  ses.setDevicePermissionHandler(() => false);
+  ses.on('select-hid-device', (e, _d, cb) => (e.preventDefault(), cb('')));
+  ses.on('select-serial-port', (e, _p, _wc, cb) => (e.preventDefault(), cb('')));
+  ses.on('select-usb-device', (e, _d, cb) => (e.preventDefault(), cb('')));
+}
+
+async function loadExtension(p) {
+  const ses = session.defaultSession;
+  const api = ses.extensions && typeof ses.extensions.loadExtension === 'function' ? ses.extensions : ses;
+  return api.loadExtension(p, { allowFileAccess: false });
+}
+
+// ---------- import Arc ----------
+function arcSidebarCandidates() {
+  const out = [];
+  const home = os.homedir();
+  if (isMac) out.push(path.join(home, 'Library', 'Application Support', 'Arc', 'StorableSidebar.json'));
+  if (process.platform === 'win32') {
+    const pk = path.join(process.env.LOCALAPPDATA || path.join(home, 'AppData', 'Local'), 'Packages');
+    try {
+      for (const d of fs.readdirSync(pk)) if (/^TheBrowserCompany\.Arc/i.test(d)) out.push(path.join(pk, d, 'LocalCache', 'Local', 'Arc', 'StorableSidebar.json'));
+    } catch (_) {
+      /* pas d'Arc */
+    }
+  }
+  return out;
+}
+
+// ---------- IPC (interface d'Arco uniquement) ----------
+const uiHandle = (ch, fn) => ipcMain.handle(ch, (e, ...a) => (isUi(e) ? fn(e, ...a) : null));
+const uiOn = (ch, fn) =>
+  ipcMain.on(ch, (e, ...a) => {
+    if (isUi(e)) return fn(e, ...a);
+    e.returnValue = null;
+  });
+const winOf = (e) => BrowserWindow.fromWebContents(e.sender) || activeWin();
+const syncOthers = (e, channel, data) => {
+  for (const w of windows) if (alive(w) && w.webContents !== e.sender && !privateWins.has(w)) w.webContents.send(channel, data);
+};
+
+uiHandle('state:load', () => ({
+  state: liveState !== undefined ? liveState : readJSON('state.json', null),
+  history: liveHistory !== undefined ? liveHistory : readJSON('history.json', []),
+}));
+const fromPrivate = (e) => {
+  const w = BrowserWindow.fromWebContents(e.sender);
+  return !!(w && privateWins.has(w));
+};
+uiOn('state:save', (e, s) => {
+  if (fromPrivate(e)) return; // une fenêtre privée n'écrit jamais rien
+  liveState = s;
+  writeJSON('state.json', s);
+  syncOthers(e, 'state:sync', s);
+});
+uiOn('state:save-sync', (e, s) => {
+  if (fromPrivate(e)) return (e.returnValue = true);
+  liveState = s;
+  writeJSON('state.json', s);
+  syncOthers(e, 'state:sync', s);
+  e.returnValue = true;
+});
+uiOn('history:save', (e, h) => {
+  if (fromPrivate(e)) return;
+  liveHistory = h;
+  writeJSON('history.json', h);
+  syncOthers(e, 'history:sync', h);
+});
+
+uiHandle('arc:detect', () => arcSidebarCandidates().some((p) => fs.existsSync(p)));
+uiHandle('arc:import', async (e) => {
+  let file = arcSidebarCandidates().find((p) => fs.existsSync(p));
+  if (!file) {
+    const r = await dialog.showOpenDialog(winOf(e), {
+      title: 'Choisis le fichier StorableSidebar.json d’Arc',
+      properties: ['openFile', 'showHiddenFiles'],
+      filters: [{ name: 'JSON', extensions: ['json'] }],
+    });
+    if (r.canceled || !r.filePaths[0]) return { error: 'cancel' };
+    file = r.filePaths[0];
+  }
+  try {
+    const data = parseArcSidebar(JSON.parse(fs.readFileSync(file, 'utf8')));
+    try {
+      fs.copyFileSync(file, dataFile('arc-backup-StorableSidebar.json')); // copie avant qu'Arc ne disparaisse
+    } catch (_) {
+      /* tant pis */
+    }
+    return { data, file };
+  } catch (err) {
+    return { error: err.message || String(err) };
+  }
+});
+
+uiHandle('menu:popup', (e, items) => {
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = (v) => {
+      if (!done) {
+        done = true;
+        resolve(v);
+      }
+    };
+    const build = (list) =>
+      list.map((it) => {
+        if (it.type === 'separator') return { type: 'separator' };
+        const o = { label: String(it.label || ''), enabled: it.enabled !== false };
+        if (it.checked !== undefined) {
+          o.type = 'checkbox';
+          o.checked = !!it.checked;
+        }
+        if (it.submenu) o.submenu = build(it.submenu);
+        else o.click = () => finish(it.id);
+        return o;
+      });
+    const menu = Menu.buildFromTemplate(build(items || []));
+    menu.popup({ window: winOf(e), callback: () => setTimeout(() => finish(null), 80) });
+  });
+});
+
+uiOn('clipboard:write', (_e, t) => clipboard.writeText(String(t || '')));
+uiOn('shell:reveal', (_e, p) => typeof p === 'string' && p && shell.showItemInFolder(p));
+uiOn('shell:external', (_e, u) => /^https?:|^mailto:/i.test(u || '') && shell.openExternal(u));
+uiOn('emoji:panel', () => app.showEmojiPanel && app.showEmojiPanel());
+uiOn('win:traffic', (e, visible) => {
+  const w = winOf(e);
+  if (isMac && w && typeof w.setWindowButtonVisibility === 'function') w.setWindowButtonVisibility(!!visible);
+});
+uiHandle('app:default-browser', () => {
+  const ok = app.setAsDefaultProtocolClient('http') && app.setAsDefaultProtocolClient('https');
+  return { ok, packaged: app.isPackaged };
+});
+uiHandle('widevine:status', () => widevine);
+// Profil séparé ou espace privé : cookies, cache, stockage effacés
+uiHandle('space:clear-data', async (_e, partition) => {
+  if (!PARTITION_RE.test(String(partition || ''))) return false;
+  const ses = session.fromPartition(partition);
+  await ses.clearStorageData().catch(() => {});
+  await ses.clearCache().catch(() => {});
+  await ses.clearAuthCache().catch(() => {});
+  return true;
+});
+
+// Peek : Échap ferme la fenêtre flottante même quand la page a le focus
+const peekBound = new WeakSet();
+uiOn('peek:bind', (e, wcId) => {
+  const wc = webContents.fromId(Number(wcId));
+  if (!wc || wc.hostWebContents !== e.sender || peekBound.has(wc)) return;
+  peekBound.add(wc);
+  wc.on('before-input-event', (ev, input) => {
+    if (input.type === 'keyDown' && input.key === 'Escape' && !input.isAutoRepeat && !input.meta && !input.control) {
+      ev.preventDefault();
+      sendTo(wc, 'command', 'peek-close');
+    }
+  });
+});
+
+// Impression d'un onglet de cette fenêtre (⌘P)
+uiOn('page:print', (e, wcId) => {
+  const wc = webContents.fromId(Number(wcId));
+  if (wc && !wc.isDestroyed() && wc.hostWebContents === e.sender) wc.print({}, () => {});
+});
+
+// Import depuis Chrome / Brave / Edge / Vivaldi / Safari
+uiHandle('browser:detect', () => importers.detect());
+uiHandle('browser:import', (_e, key) => importers.importFrom(String(key || '')));
+uiOn('open:fda-settings', () => shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles').catch(() => {}));
+
+uiHandle('ext:load', async (e) => {
+  const r = await dialog.showOpenDialog(winOf(e), { title: 'Dossier d’extension décompressée (avec manifest.json)', properties: ['openDirectory'] });
+  if (r.canceled || !r.filePaths[0]) return { error: 'cancel' };
+  try {
+    const ext = await loadExtension(r.filePaths[0]);
+    return { path: r.filePaths[0], name: ext.name };
+  } catch (err) {
+    return { error: err.message || String(err) };
+  }
+});
+
+// Fenêtres
+uiOn('window:new', () => createWindow());
+uiOn('window:private', () => createPrivateWindow());
+uiHandle('little:info', () => ({
+  spaces: ((liveState && liveState.spaces) || []).filter((s) => !s.private).map((s) => ({ id: s.id, name: s.name, emoji: s.emoji || '', color: s.color })),
+}));
+uiOn('little:promote', (e, url, spaceId) => {
+  if (!/^https?:|^file:/i.test(String(url || ''))) return;
+  openInMain(String(url), spaceId ? String(spaceId) : null);
+  const w = BrowserWindow.fromWebContents(e.sender);
+  if (w && littles.has(w)) w.close();
+});
+
+// ---------- menu de l'app (raccourcis) ----------
+function buildMenu() {
+  const c = (cmd) => () => send('command', cmd);
+  const item = (label, accelerator, cmd, extra) => ({ label, accelerator, click: c(cmd), ...extra });
+  const hidden = (accelerator, cmd) => ({ label: cmd, accelerator, click: c(cmd), visible: false, acceleratorWorksWhenHidden: true });
+  const checkUpdates = async () => {
+    const r = await updater.check();
+    if (!r) {
+      const w = activeWin();
+      dialog.showMessageBox(w, { type: 'info', message: 'Arco est à jour.', detail: app.isPackaged ? 'Aucune version plus récente compilée dans le dossier du projet.' : 'Mode développement : pas de mise à jour.' });
+    }
+  };
+  const template = [
+    ...(isMac
+      ? [
+          {
+            label: 'Arco',
+            submenu: [
+              { role: 'about', label: 'À propos d’Arco' },
+              { label: 'Rechercher des mises à jour…', click: checkUpdates },
+              { type: 'separator' },
+              item('Réglages…', 'CmdOrCtrl+,', 'settings'),
+              item('Addons et sécurité…', 'CmdOrCtrl+Shift+A', 'addons'),
+              item('Mots de passe…', 'Alt+CmdOrCtrl+P', 'passwords'),
+              item('Extensions…', undefined, 'extensions'),
+              item('Importer depuis Arc…', undefined, 'import-arc'),
+              item('Importer depuis un autre navigateur…', undefined, 'import-browser'),
+              { type: 'separator' },
+              { role: 'services' },
+              { type: 'separator' },
+              { role: 'hide', label: 'Masquer Arco' },
+              { role: 'hideOthers', label: 'Masquer les autres' },
+              { role: 'unhide', label: 'Tout afficher' },
+              { type: 'separator' },
+              { role: 'quit', label: 'Quitter Arco' },
+            ],
+          },
+        ]
+      : []),
+    {
+      label: 'Fichier',
+      submenu: [
+        item('Nouvel onglet', 'CmdOrCtrl+T', 'new-tab'),
+        { label: 'Nouvelle fenêtre', accelerator: 'CmdOrCtrl+N', click: () => createWindow() },
+        { label: 'Nouvelle fenêtre de navigation privée', accelerator: 'CmdOrCtrl+Shift+N', click: () => createPrivateWindow() },
+        item('Ouvrir une adresse…', 'CmdOrCtrl+L', 'location'),
+        item('Nouvel espace', 'Ctrl+CmdOrCtrl+N', 'new-space'),
+        item('Nouvel espace privé', 'CmdOrCtrl+Shift+P', 'new-private'),
+        item('Nouveau dossier', 'CmdOrCtrl+Alt+N', 'new-folder'),
+        { type: 'separator' },
+        item('Rouvrir l’onglet fermé', 'CmdOrCtrl+Shift+T', 'reopen'),
+        item('Fermer l’onglet', 'CmdOrCtrl+W', 'close-tab'),
+        { role: 'close', label: 'Fermer la fenêtre', accelerator: 'CmdOrCtrl+Shift+W' },
+        { type: 'separator' },
+        item('Imprimer…', 'CmdOrCtrl+P', 'print'),
+        ...(isMac
+          ? []
+          : [{ type: 'separator' }, item('Réglages…', 'Ctrl+,', 'settings'), item('Addons et sécurité…', 'Ctrl+Shift+A', 'addons'), { label: 'Rechercher des mises à jour…', click: checkUpdates }, { role: 'quit', label: 'Quitter' }]),
+      ],
+    },
+    {
+      label: 'Édition',
+      submenu: [
+        { role: 'undo', label: 'Annuler' },
+        { role: 'redo', label: 'Rétablir' },
+        { type: 'separator' },
+        { role: 'cut', label: 'Couper' },
+        { role: 'copy', label: 'Copier' },
+        { role: 'paste', label: 'Coller' },
+        { role: 'pasteAndMatchStyle', label: 'Coller sans le style' },
+        { role: 'selectAll', label: 'Tout sélectionner' },
+        { type: 'separator' },
+        item('Rechercher dans la page', 'CmdOrCtrl+F', 'find'),
+        item('Copier le lien', 'CmdOrCtrl+Shift+C', 'copy-url'),
+      ],
+    },
+    {
+      label: 'Affichage',
+      submenu: [
+        item('Afficher/masquer la sidebar', 'CmdOrCtrl+S', 'toggle-sidebar'),
+        item('Split view', 'Ctrl+Shift+=', 'split'),
+        item('Traduire la page', 'Alt+CmdOrCtrl+T', 'translate'),
+        { type: 'separator' },
+        item('Recharger', 'CmdOrCtrl+R', 'reload'),
+        item('Recharger sans cache', 'CmdOrCtrl+Shift+R', 'hard-reload'),
+        { type: 'separator' },
+        item('Zoom avant', 'CmdOrCtrl+=', 'zoom-in'),
+        hidden('CmdOrCtrl+Plus', 'zoom-in'),
+        item('Zoom arrière', 'CmdOrCtrl+-', 'zoom-out'),
+        item('Taille réelle', 'CmdOrCtrl+0', 'zoom-reset'),
+        { type: 'separator' },
+        item('Outils de développement (page)', isMac ? 'Alt+Cmd+I' : 'Ctrl+Shift+I', 'devtools'),
+        { label: 'Outils de développement (Arco)', accelerator: isMac ? 'Alt+Cmd+Shift+I' : 'Ctrl+Alt+Shift+I', click: () => alive(activeWin()) && activeWin().webContents.toggleDevTools() },
+        { type: 'separator' },
+        { role: 'togglefullscreen', label: 'Plein écran' },
+      ],
+    },
+    {
+      label: 'Navigation',
+      submenu: [
+        item('Précédent', 'CmdOrCtrl+[', 'back'),
+        item('Suivant', 'CmdOrCtrl+]', 'forward'),
+        { type: 'separator' },
+        item('Archive et historique', 'CmdOrCtrl+Y', 'archive'),
+        item('Téléchargements', 'Alt+CmdOrCtrl+L', 'downloads'),
+      ],
+    },
+    {
+      label: 'Onglets',
+      submenu: [
+        item('Épingler / désépingler', 'CmdOrCtrl+D', 'pin'),
+        item('Onglet suivant', 'Ctrl+Tab', 'next-tab'),
+        item('Onglet précédent', 'Ctrl+Shift+Tab', 'prev-tab'),
+        hidden('Alt+CmdOrCtrl+Down', 'next-tab'),
+        hidden('Alt+CmdOrCtrl+Up', 'prev-tab'),
+        { type: 'separator' },
+        item('Espace suivant', 'Alt+CmdOrCtrl+Right', 'next-space'),
+        item('Espace précédent', 'Alt+CmdOrCtrl+Left', 'prev-space'),
+        { type: 'separator' },
+        ...Array.from({ length: 9 }, (_, i) => hidden(`CmdOrCtrl+${i + 1}`, `tab-${i + 1}`)),
+        ...Array.from({ length: 9 }, (_, i) => hidden(`Ctrl+${i + 1}`, `space-${i + 1}`)),
+      ],
+    },
+    { role: 'windowMenu', label: 'Fenêtre' },
+  ];
+  // Sur Windows/Linux, Ctrl+chiffre sert déjà aux onglets
+  if (!isMac) {
+    const tabs = template.find((m) => m.label === 'Onglets');
+    tabs.submenu = tabs.submenu.filter((x) => !(x.label && x.label.startsWith('space-')));
+  }
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+}
+
+// ---------- démarrage ----------
+app.on('open-url', (e, url) => {
+  e.preventDefault();
+  handleExternalUrl(url);
+});
+
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+} else {
+  app.on('second-instance', (_e, argv) => {
+    const url = argv.find((a) => /^https?:/i.test(a));
+    if (url) return handleExternalUrl(url);
+    const w = activeWin();
+    if (w) {
+      if (w.isMinimized()) w.restore();
+      w.focus();
+    } else createWindow();
+  });
+
+  // Profils d'espace et espaces privés créés à la volée par les <webview partition="…">
+  app.on('session-created', (ses) => app.isReady() && setupSession(ses));
+
+  app.whenReady().then(async () => {
+    const userData = app.getPath('userData');
+    liveState = readJSON('state.json', null);
+    liveHistory = readJSON('history.json', []);
+    security.init({
+      userData,
+      flags: () => addons.flags(),
+      isUi,
+      onBlock: (wc, info) => !wc.isDestroyed() && sendTo(wc, 'security:blocked', { wcId: wc.id, ...info }),
+    });
+    addons.init({
+      userData,
+      isUi,
+      preRequest: security.preRequest,
+      onChange: (key, value) => {
+        if (key === 'secureDns') security.configureDns(value);
+        if (key === 'phishing' && value) security.loadLists();
+      },
+    }); // le bloqueur se charge en arrière-plan
+    passwords.init({ userData, isUi, getWin: activeWin, send: (ch, data, wc) => sendTo(wc, ch, data) });
+    downloads.init({ userData, isUi, broadcast: broadcastUi, getWin: activeWin });
+    extensions.init({
+      isUi,
+      getWin: activeWin,
+      openTab: (url) => openInMain(url),
+      parentFor: (wc) => hostWindowOf(wc),
+      onInstalled: (wc, r) => sendTo(wc, 'ext:installed', { path: r.path, name: r.name }), // l'interface la mémorise
+    });
+    updater.init({ isUi, broadcast: broadcastUi });
+    setupSession(session.defaultSession);
+    buildMenu();
+    for (const p of (liveState && liveState.settings && liveState.settings.extensions) || []) {
+      try {
+        await loadExtension(p);
+      } catch (e) {
+        console.warn('extension', p, e.message);
+      }
+    }
+    const argUrl = process.argv.slice(1).find((a) => /^https?:/i.test(a));
+    if (argUrl) pendingUrls.push(argUrl);
+    if (isMac && !app.isPackaged && app.dock) {
+      try {
+        app.dock.setIcon(path.join(__dirname, 'build', 'icon.png'));
+      } catch (_) {
+        /* pas d'icône en dev */
+      }
+    }
+    await widevineReady();
+    const w = createWindow();
+    w.webContents.once('did-finish-load', () => {
+      while (pendingUrls.length) handleExternalUrl(pendingUrls.shift());
+    });
+    app.on('activate', () => {
+      if (!windows.size) createWindow();
+      else if (alive(activeWin())) activeWin().show();
+    });
+  });
+}
+
+app.on('window-all-closed', () => {
+  if (!isMac) app.quit();
+});

@@ -1,0 +1,85 @@
+{
+  "name": "arco",
+  "productName": "Arco",
+  "version": "0.1.0",
+  "description": "Un navigateur à la Arc : sidebar verticale, espaces, onglets épinglés, barre de commande, split view.",
+  "main": "main.js",
+  "author": "André Joaquim",
+  "license": "MIT",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test test/core.test.js",
+    "dist": "electron-builder --mac dir",
+    "dist:dmg": "electron-builder --mac dmg",
+    "widevine": "npm install --save-dev \"electron@github:castlabs/electron-releases#v38.8.6+wvcus\"",
+    "install-app": "npm run dist"
+  },
+  "devDependencies": {
+    "electron": "^38.2.0",
+    "electron-builder": "^26.0.12"
+  },
+  "build": {
+    "appId": "com.andre.arco",
+    "productName": "Arco",
+    "electronDist": "node_modules/electron/dist",
+    "afterPack": "build/after-pack.js",
+    "files": [
+      "main.js",
+      "preload.js",
+      "src/**/*",
+      "package.json"
+    ],
+    "mac": {
+      "category": "public.app-category.productivity",
+      "icon": "build/icon.png",
+      "target": [
+        "dir"
+      ],
+      "identity": "105B4E78D5324F6117C36F7BBACF6C57B2C33910",
+      "extendInfo": {
+        "CFBundleURLTypes": [
+          {
+            "CFBundleURLName": "Web",
+            "CFBundleURLSchemes": [
+              "http",
+              "https"
+            ]
+          }
+        ],
+        "CFBundleDocumentTypes": [
+          {
+            "CFBundleTypeName": "HTML",
+            "CFBundleTypeRole": "Viewer",
+            "LSItemContentTypes": [
+              "public.html",
+              "public.xhtml"
+            ],
+            "LSHandlerRank": "Alternate"
+          }
+        ],
+        "NSCameraUsageDescription": "Un site que tu visites (visio, appel…) veut utiliser la caméra. Arco te demande d’abord ton accord pour ce site.",
+        "NSMicrophoneUsageDescription": "Un site que tu visites (visio, appel, dictée…) veut utiliser le micro. Arco te demande d’abord ton accord pour ce site.",
+        "NSLocationUsageDescription": "Un site que tu visites veut connaître ta position. Arco te demande d’abord ton accord pour ce site."
+      },
+      "type": "development",
+      "hardenedRuntime": true,
+      "gatekeeperAssess": false,
+      "entitlements": "build/entitlements.mac.plist",
+      "entitlementsInherit": "build/entitlements.mac.plist"
+    },
+    "electronFuses": {
+      "runAsNode": false,
+      "enableCookieEncryption": true,
+      "enableNodeOptionsEnvironmentVariable": false,
+      "enableNodeCliInspectArguments": false,
+      "enableEmbeddedAsarIntegrityValidation": true,
+      "onlyLoadAppFromAsar": true
+    }
+  },
+  "allowScripts": {
+    "electron@38.8.6": true
+  },
+  "dependencies": {
+    "@ghostery/adblocker-electron": "^2.20.3"
+  }
+}

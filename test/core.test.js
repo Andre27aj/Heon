@@ -1,0 +1,264 @@
+const test = require('node:test');
+const assert = require('node:assert');
+const C = require('../src/core.js');
+
+// Fixture qui imite la structure réelle de ~/Library/Application Support/Arc/StorableSidebar.json
+const arcFixture = {
+  sidebar: {
+    containers: [
+      { global: {} },
+      {
+        topAppsContainerIDs: [{ default: true }, 'TOP'],
+        spaces: [
+          'SP1',
+          {
+            id: 'SP1',
+            title: 'Travail',
+            customInfo: {
+              iconType: { emoji_v2: '💼' },
+              windowTheme: { primaryColorPalette: { midTone: { red: 0.2, green: 0.4, blue: 0.8, alpha: 1 } } },
+            },
+            newContainerIDs: [{ unpinned: { _0: { shared: {} } } }, 'UNP1', { pinned: { _0: { shared: {} } } }, 'PIN1'],
+          },
+          'SP2',
+          {
+            id: 'SP2',
+            title: 'Perso',
+            customInfo: { iconType: { emoji: 127968 } },
+            containerIDs: ['unpinned', 'UNP2', 'pinned', 'PIN2'],
+          },
+        ],
+        items: [
+          'TOP',
+          { id: 'TOP', data: { itemContainer: { containerType: { topApps: { _0: { default: true } } } } }, childrenIds: ['F1', 'F2'] },
+          'F1',
+          { id: 'F1', parentID: 'TOP', title: null, data: { tab: { savedURL: 'https://mail.google.com/', savedTitle: 'Gmail' } } },
+          'F2',
+          { id: 'F2', parentID: 'TOP', title: 'Cal', data: { tab: { savedURL: 'https://calendar.google.com/', savedTitle: 'Google Agenda' } } },
+          'PIN1',
+          { id: 'PIN1', data: { itemContainer: { containerType: { spaceItems: { _0: 'SP1' } } } }, childrenIds: ['DIR', 'P1', 'SPLIT'] },
+          'DIR',
+          { id: 'DIR', parentID: 'PIN1', title: 'Docs', data: { list: {} }, childrenIds: ['P2', 'P3'] },
+          { id: 'P2', parentID: 'DIR', title: null, data: { tab: { savedURL: 'https://notion.so', savedTitle: 'Notion' } } },
+          { id: 'P3', parentID: 'DIR', title: 'Mon Drive', data: { tab: { savedURL: 'https://drive.google.com', savedTitle: 'Drive' } } },
+          { id: 'P1', parentID: 'PIN1', title: null, data: { tab: { savedURL: 'https://github.com', savedTitle: 'GitHub' } } },
+          { id: 'SPLIT', parentID: 'PIN1', data: { splitView: {} }, childrenIds: ['S1', 'S2'] },
+          { id: 'S1', parentID: 'SPLIT', data: { tab: { savedURL: 'https://a.com', savedTitle: 'A' } } },
+          { id: 'S2', parentID: 'SPLIT', data: { tab: { savedURL: 'https://b.com', savedTitle: 'B' } } },
+          { id: 'UNP1', data: { itemContainer: {} }, childrenIds: ['U1'] },
+          { id: 'U1', parentID: 'UNP1', data: { tab: { savedURL: 'https://news.ycombinator.com', savedTitle: 'HN' } } },
+          // PIN2 sans childrenIds : on retombe sur parentID
+          { id: 'PIN2', data: { itemContainer: {} } },
+          { id: 'Q1', parentID: 'PIN2', data: { tab: { savedURL: 'https://youtube.com', savedTitle: 'YouTube' } } },
+          { id: 'EASEL', parentID: 'PIN2', title: 'Easel', data: { easel: {} } },
+        ],
+      },
+    ],
+  },
+};
+
+test('parseArcSidebar: espaces, dossiers, favoris', () => {
+  const r = C.parseArcSidebar(arcFixture);
+  assert.strictEqual(r.spaces.length, 2);
+  const [w, p] = r.spaces;
+  assert.strictEqual(w.name, 'Travail');
+  assert.strictEqual(w.emoji, '💼');
+  assert.strictEqual(w.color, '#3366CC');
+  assert.strictEqual(w.pinned[0].type, 'folder');
+  assert.strictEqual(w.pinned[0].name, 'Docs');
+  assert.deepStrictEqual(w.pinned[0].children.map((c) => c.title), ['Notion', 'Mon Drive']);
+  assert.strictEqual(w.pinned[1].url, 'https://github.com');
+  // split view aplati
+  assert.deepStrictEqual(w.pinned.slice(2).map((c) => c.url), ['https://a.com', 'https://b.com']);
+  assert.deepStrictEqual(w.today.map((t) => t.title), ['HN']);
+  assert.strictEqual(p.emoji, '🏠');
+  assert.strictEqual(p.color, null);
+  assert.deepStrictEqual(p.pinned.map((t) => t.title), ['YouTube']);
+  assert.deepStrictEqual(r.favorites.map((f) => f.title), ['Gmail', 'Cal']);
+});
+
+test('parseArcSidebar: format inconnu → erreur claire', () => {
+  assert.throws(() => C.parseArcSidebar({ foo: 1 }), /non reconnu/);
+});
+
+test('applyArcImport remplace un état vierge', () => {
+  const s = C.defaultState();
+  const res = C.applyArcImport(s, C.parseArcSidebar(arcFixture));
+  assert.strictEqual(res.spaces, 2);
+  assert.strictEqual(res.tabs, 9); // 2 favoris + 5 épinglés Travail + 1 today + 1 YouTube
+  assert.strictEqual(s.spaces.length, 2);
+  assert.strictEqual(s.favorites.length, 2);
+  assert.strictEqual(s.activeSpaceId, s.spaces[0].id);
+  const m = C.migrate(JSON.parse(JSON.stringify(s)));
+  assert.strictEqual(C.allTabIds(m).length, Object.keys(m.tabs).length);
+});
+
+test('applyArcImport ajoute à un état existant', () => {
+  const s = C.defaultState();
+  const t = C.createTab('https://x.com');
+  s.tabs[t.id] = t;
+  s.spaces[0].today.push(t.id);
+  C.applyArcImport(s, C.parseArcSidebar(arcFixture));
+  assert.strictEqual(s.spaces.length, 3);
+});
+
+test('toUrl', () => {
+  assert.deepStrictEqual(C.toUrl('github.com'), { url: 'https://github.com', search: false });
+  assert.deepStrictEqual(C.toUrl('localhost:3000/x'), { url: 'http://localhost:3000/x', search: false });
+  assert.deepStrictEqual(C.toUrl('https://a.b/c?d'), { url: 'https://a.b/c?d', search: false });
+  assert.strictEqual(C.toUrl('comment faire des crêpes', 'google').search, true);
+  assert.ok(C.toUrl('hello', 'duckduckgo').url.startsWith('https://duckduckgo.com/?q=hello'));
+  assert.strictEqual(C.toUrl('192.168.1.10:8080').url, 'http://192.168.1.10:8080');
+  assert.strictEqual(C.toUrl('  '), null);
+});
+
+function setup() {
+  const s = C.defaultState();
+  const sp = s.spaces[0];
+  const mk = (u) => {
+    const t = C.createTab(u);
+    s.tabs[t.id] = t;
+    return t.id;
+  };
+  const a = mk('https://a.com'), b = mk('https://b.com'), c = mk('https://c.com'), d = mk('https://d.com');
+  sp.today.push(a, b, c);
+  const f = C.createFolder('Dir');
+  sp.pinned.push({ type: 'tab', id: d }, f);
+  return { s, sp, a, b, c, d, f };
+}
+
+test('moveTab: réordonner dans today (index avant retrait)', () => {
+  const { s, sp, a, b, c } = setup();
+  C.moveTab(s, a, { zone: 'today', spaceId: sp.id, index: 3 }); // après c
+  assert.deepStrictEqual(sp.today, [b, c, a]);
+  C.moveTab(s, a, { zone: 'today', spaceId: sp.id, index: 0 });
+  assert.deepStrictEqual(sp.today, [a, b, c]);
+});
+
+test('moveTab: today → dossier épinglé fixe pinnedUrl, retour today l’efface', () => {
+  const { s, sp, b, f } = setup();
+  C.moveTab(s, b, { zone: 'pinned', spaceId: sp.id, folderId: f.id, index: 0 });
+  assert.strictEqual(f.children[0].id, b);
+  assert.strictEqual(s.tabs[b].pinnedUrl, 'https://b.com');
+  assert.strictEqual(C.locate(s, b).folderId, f.id);
+  C.moveTab(s, b, { zone: 'today', spaceId: sp.id, index: 0 });
+  assert.strictEqual(s.tabs[b].pinnedUrl, undefined);
+  assert.strictEqual(f.children.length, 0);
+});
+
+test('moveTab: favoris', () => {
+  const { s, a } = setup();
+  C.moveTab(s, a, { zone: 'fav' });
+  assert.deepStrictEqual(s.favorites, [a]);
+  assert.strictEqual(C.locate(s, a).zone, 'fav');
+});
+
+test('moveFolder: pas dans lui-même', () => {
+  const { s, sp, f } = setup();
+  const g = C.createFolder('Sub');
+  f.children.push(g);
+  assert.strictEqual(C.moveFolder(s, f.id, { zone: 'pinned', spaceId: sp.id, folderId: g.id }), false);
+  assert.strictEqual(C.moveFolder(s, g.id, { zone: 'pinned', spaceId: sp.id, index: 0 }), true);
+  assert.strictEqual(sp.pinned[0].id, g.id);
+});
+
+test('moveTab vers un autre espace', () => {
+  const { s, a } = setup();
+  const sp2 = C.createSpace('B');
+  s.spaces.push(sp2);
+  C.moveTab(s, a, { zone: 'today', spaceId: sp2.id, index: 0 });
+  assert.deepStrictEqual(sp2.today, [a]);
+  assert.strictEqual(C.locate(s, a).spaceId, sp2.id);
+});
+
+test('visibleOrder respecte les dossiers fermés', () => {
+  const { s, sp, a, b, c, d, f } = setup();
+  const e = C.createTab('https://e.com');
+  s.tabs[e.id] = e;
+  f.children.push({ type: 'tab', id: e.id });
+  f.open = false;
+  assert.deepStrictEqual(C.visibleOrder(s), [d, a, b, c]);
+  f.open = true;
+  assert.deepStrictEqual(C.visibleOrder(s), [d, e.id, a, b, c]);
+  assert.ok(sp);
+});
+
+test('migrate nettoie les références cassées et les doublons', () => {
+  const { s, sp, a } = setup();
+  sp.today.push('ghost', a);
+  s.favorites.push('ghost2');
+  s.tabs.orphan = { id: 'orphan', url: 'x' };
+  s.split = { a, b: 'ghost' };
+  const m = C.migrate(s);
+  assert.ok(!m.spaces[0].today.includes('ghost'));
+  assert.strictEqual(m.spaces[0].today.filter((x) => x === a).length, 1);
+  assert.deepStrictEqual(m.favorites, []);
+  assert.ok(!m.tabs.orphan);
+  assert.strictEqual(m.split, null);
+  assert.ok(C.migrate(null).spaces.length === 1);
+});
+
+test('score', () => {
+  assert.ok(C.score('git', 'GitHub') > C.score('hub', 'GitHub'));
+  assert.strictEqual(C.score('zzz', 'GitHub'), 0);
+  assert.ok(C.score('google agenda', 'Google Agenda — semaine') > 0);
+});
+
+test('sameishUrl / isDark', () => {
+  assert.ok(C.sameishUrl('https://www.github.com/', 'https://github.com'));
+  assert.ok(!C.sameishUrl('https://github.com/a', 'https://github.com/b'));
+  assert.ok(C.isDark('#2B2D42'));
+  assert.ok(!C.isDark('#F2DE8A'));
+});
+
+test('persistable : les espaces privés et leurs onglets ne partent pas sur le disque', () => {
+  const s = C.defaultState();
+  const pub = s.spaces[0];
+  const keep = C.createTab('https://garde.fr');
+  s.tabs[keep.id] = keep;
+  pub.today.push(keep.id);
+  const priv = C.createSpace('Privé', '🕶️', '#333333');
+  priv.private = true;
+  const secret = C.createTab('https://secret.fr');
+  const secretPinned = C.createTab('https://secret2.fr');
+  s.tabs[secret.id] = secret;
+  s.tabs[secretPinned.id] = secretPinned;
+  priv.today.push(secret.id);
+  priv.pinned.push({ type: 'folder', id: 'f1', name: 'x', open: true, children: [{ type: 'tab', id: secretPinned.id }] });
+  s.spaces.push(priv);
+  s.activeSpaceId = priv.id;
+  s.activeTabBySpace[priv.id] = secret.id;
+  s.split = { a: keep.id, b: secret.id, ratio: 0.5 };
+  const out = C.persistable(s);
+  assert.deepStrictEqual(out.spaces.map((x) => x.id), [pub.id]);
+  assert.ok(out.tabs[keep.id] && !out.tabs[secret.id] && !out.tabs[secretPinned.id]);
+  assert.strictEqual(out.activeSpaceId, pub.id);
+  assert.ok(!(priv.id in out.activeTabBySpace));
+  assert.strictEqual(out.split, null);
+  // l'état en mémoire n'est pas modifié
+  assert.strictEqual(s.spaces.length, 2);
+  assert.ok(s.tabs[secret.id]);
+  // sans espace privé : même objet
+  const plain = C.defaultState();
+  assert.strictEqual(C.persistable(plain), plain);
+});
+
+test('applyBookmarksImport : favoris d’un navigateur rangés dans un dossier épinglé', () => {
+  const s = C.defaultState();
+  const sp = s.spaces[0];
+  const r = C.applyBookmarksImport(s, sp.id, 'Favoris Chrome', [
+    { type: 'tab', title: 'A', url: 'https://a.fr/' },
+    { type: 'folder', name: 'Dev', children: [{ type: 'tab', title: 'B', url: 'https://b.fr/' }, { type: 'folder', name: 'Vide', children: [] }] },
+  ]);
+  assert.strictEqual(r.tabs, 2);
+  const folder = sp.pinned[sp.pinned.length - 1];
+  assert.strictEqual(folder.name, 'Favoris Chrome');
+  assert.strictEqual(folder.children.length, 2);
+  assert.strictEqual(folder.children[1].children.length, 1); // dossier vide ignoré
+  const tab = s.tabs[folder.children[0].id];
+  assert.strictEqual(tab.url, 'https://a.fr/');
+  assert.strictEqual(tab.pinnedUrl, 'https://a.fr/');
+  // l'état reste valide après migration
+  const m = C.migrate(JSON.parse(JSON.stringify(s)));
+  assert.strictEqual(C.allTabIds(m).length, 2);
+});

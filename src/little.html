@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https: data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'"
+    />
+    <title>Little Arco</title>
+    <link rel="stylesheet" href="little.css" />
+  </head>
+  <body>
+    <header id="bar">
+      <img id="fav" alt="" />
+      <div id="names"><div id="title">Little Arco</div><div id="host"></div></div>
+      <span class="flex"></span>
+      <button class="ib" id="copy" title="Copier le lien"></button>
+      <button class="open" id="open" title="Ouvrir dans Arco (⌘↩)"><span>Ouvrir dans Arco</span><span id="caret"></span></button>
+    </header>
+    <main id="page"><div id="progress"></div></main>
+    <script src="icons.js"></script>
+    <script src="little.js"></script>
+  </body>
+</html>

@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https: data: blob:; font-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'"
+    />
+    <title>Arco</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <div id="app">
+      <aside id="sidebar">
+        <div class="sb-top">
+          <div class="nav-btns">
+            <button class="ibtn" id="btn-sidebar" title="Masquer la sidebar (⌘S)"></button>
+            <button class="ibtn" id="btn-ext" title="Extensions"></button>
+            <span class="flex"></span>
+            <button class="ibtn" id="btn-back" title="Précédent (⌘[)"></button>
+            <button class="ibtn" id="btn-fwd" title="Suivant (⌘])"></button>
+            <button class="ibtn" id="btn-reload" title="Recharger (⌘R)"></button>
+          </div>
+        </div>
+        <div id="urlbar" title="Ouvrir une adresse (⌘L)"></div>
+        <div id="favorites"></div>
+        <div id="space-viewport"><div id="space-list"></div></div>
+        <div id="sb-bottom">
+          <button class="ibtn" id="btn-archive" title="Archive et historique (⌘Y)"></button>
+          <button class="ibtn" id="btn-downloads" title="Téléchargements (⌥⌘L)"></button>
+          <div id="space-dots"></div>
+          <button class="ibtn" id="btn-add-space" title="Nouvel espace (⌃⌘N)"></button>
+        </div>
+        <div class="drop-line" id="drop-line"></div>
+      </aside>
+      <div id="sb-resizer"></div>
+      <main id="content">
+        <div id="card">
+          <div id="views"></div>
+          <div id="empty"></div>
+          <div id="splitter"></div>
+          <div id="split-drop"><div class="zone" id="split-zone"><span>Ouvrir en split view</span></div></div>
+        </div>
+      </main>
+    </div>
+    <div id="hotzone"></div>
+    <div id="overlay"></div>
+    <div id="toasts"></div>
+    <script src="core.js"></script>
+    <script src="icons.js"></script>
+    <script src="app.js"></script>
+  </body>
+</html>

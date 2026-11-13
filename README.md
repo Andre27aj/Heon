@@ -1,0 +1,125 @@
+# Arco
+
+Un navigateur à la Arc, pour quand Arc ferme (22 décembre 2026). Electron + Chromium ; une seule dépendance runtime (le bloqueur de pubs Ghostery).
+
+## Lancer
+
+```bash
+npm install
+npm start
+```
+
+Version `.app` (pour la mettre dans /Applications et en faire ton navigateur par défaut) :
+
+```bash
+npm run dist          # → dist/mac-arm64/Arco.app
+```
+
+## Ce qu'il y a
+
+- **Sidebar verticale** teintée par la couleur de l'espace, redimensionnable, masquable (⌘S) avec apparition au bord gauche
+- **Espaces** : nom, emoji, couleur ; swipe horizontal sur la sidebar ou ⌥⌘←/→, ⌃1…9
+- **Favoris** (grille en haut, partagés entre espaces), **onglets épinglés** avec **dossiers**, **onglets du jour**
+- Onglet épinglé qui a dérivé de son URL → bouton ↺ pour y revenir ; ⌘W le met en veille au lieu de le fermer
+- **Archivage auto** des onglets du jour inactifs (12 h par défaut, réglable) + bouton « Effacer » avec annulation
+- **Barre de commande** (⌘T) : onglets ouverts, historique, archive, actions (`>` pour n'afficher que les actions)
+- ⌘L pour modifier l'URL de l'onglet courant
+- **Split view** (⌃⇧=, clic droit, ou glisser un onglet sur la moitié droite de la page)
+- Glisser-déposer : réordonner, ranger dans un dossier, ajouter aux favoris, déplacer vers un autre espace (sur sa pastille)
+- Recherche dans la page (⌘F), zoom, son coupé par onglet, mise en veille des onglets inactifs
+- **Import Arc** : lit `~/Library/Application Support/Arc/StorableSidebar.json` (espaces, couleurs, emojis, dossiers, épinglés, favoris, onglets du jour) et en garde une copie
+- Permissions par site (caméra, micro, position…) avec mémorisation, téléchargements dans ~/Téléchargements
+- Extensions Chrome décompressées (support partiel d'Electron)
+- **Profil séparé par espace** (option dans « Modifier l’espace ») : cookies, comptes et cache propres à l’espace, effacés si l’espace est supprimé
+- **Espace privé** (⇧⌘P) : session en mémoire, ni historique, ni cookies, ni onglets gardés ; disparaît à sa fermeture ou en quittant Arco
+- **Peek** : ⇧ clic sur un lien (ou clic droit → « Ouvrir dans Peek ») l'ouvre dans une fenêtre flottante ; Échap ferme, ⌘↩ ou « Ouvrir en onglet » le garde
+- **Image dans l’image automatique** : la vidéo d'un onglet qu'on quitte continue en petite fenêtre, et revient quand on y retourne (désactivable dans Addons)
+- **Mots de passe** (⌥⌘P) : proposition d'enregistrement à la connexion, remplissage au clic dans le champ, chiffrés avec le trousseau macOS (`safeStorage`), Touch ID pour afficher/copier, import CSV (Chrome, Safari, Firefox, Bitwarden, 1Password)
+- **Boosts** : ton CSS / JS sur n'importe quel site (clic droit → « Booster ce site… », ou ⌘T). Le CSS s'applique tout de suite, le JS à chaque chargement
+- **Import Chrome / Brave / Edge / Vivaldi / Safari** : favoris (dans un dossier épinglé) + historique. Safari demande « Accès complet au disque » pour Arco
+- **PDF** dans les onglets (lecteur intégré de Chromium) et **impression** (⌘P)
+- **Téléchargements** (⌥⌘L, bouton en bas de la sidebar) : progression, pause, reprise, ouvrir, afficher dans le Finder ; les programmes demandent une confirmation avant de s'ouvrir
+- **Plusieurs fenêtres** (⌘N) : mêmes espaces et onglets, chaque fenêtre affiche ce qu'elle veut
+- **Fenêtre de navigation privée** (⇧⌘N) : session en mémoire propre à la fenêtre ; ni historique, ni cookies, ni mots de passe, rien d'écrit sur le disque ; tout est effacé à la fermeture
+- **Little Arco** : un lien cliqué dans une autre app (Mail, Discord…) s'ouvre dans une petite fenêtre rapide, puis « Ouvrir dans Arco » dans l'espace choisi. **Règles** : tel site → tel espace directement (Réglages › Liens des autres apps)
+- **Traduire la page** (⌥⌘T ou clic droit), via Google Traduction
+- **Extensions** (bouton 🧩 en haut de la sidebar) : leur fenêtre s'ouvre comme dans Chrome ; installation depuis le **Chrome Web Store** (on colle le lien), avec la liste des permissions demandées avant d'installer
+- **Mises à jour** : `npm run dist` compile une nouvelle version ; l'Arco installé la repère, vérifie qu'elle est signée par le même certificat, et propose « Redémarrer » pour l'installer
+
+## Addons
+
+Panneau **Addons** : ⇧⌘A, la barre de commande (« Addons ») ou Réglages. Tout s'active/désactive à chaud.
+
+- **Bloqueur de pubs et traqueurs** — moteur Ghostery avec EasyList + EasyPrivacy (mises à jour tous les 3 jours, cache dans `adblock-engine.bin`). Clic droit sur une page → le couper/réactiver pour ce site.
+- **Vitesse des vidéos** — pastille au survol de n'importe quelle vidéo (y compris dans les lecteurs intégrés en iframe) : − / + par 0,25, préréglages 1× · 1,5× · 2× · 3×. Clavier : **S** plus lent, **D** plus rapide, **R** 1× ↔ dernière vitesse. Vitesse mémorisée par site.
+- **YouTube sans miniatures** — titres seuls, sans aperçus au survol ni écrans de fin.
+- **YouTube sans Shorts** — retirés de l'accueil, la recherche, le menu et les chaînes ; un lien `/shorts/…` s'ouvre en vidéo normale.
+- **Voiranime+** — thème sombre, en-tête compact, grand lecteur 16:9, lecteur (myTV, VOE…) préféré retenu d'un épisode à l'autre, ⇧← / ⇧→ pour l'épisode précédent / suivant.
+
+Code : `src/addons/main.js` (process principal : config, bloqueur, sessions) et `src/addons/page.js` (préchargé dans chaque page et iframe, en monde isolé, rien n'est exposé aux sites).
+
+## Raccourcis
+
+| | |
+|---|---|
+| ⌘T | Barre de commande / nouvel onglet |
+| ⌘L | Modifier l'adresse |
+| ⌘W / ⇧⌘T | Fermer / rouvrir |
+| ⌘D | Épingler / désépingler |
+| ⌘S | Sidebar |
+| ⌃⇧= | Split view |
+| ⌃Tab, ⌥⌘↑/↓ | Onglet suivant / précédent |
+| ⌘1…9 | Aller à l'onglet n |
+| ⌥⌘←/→, ⌃1…9 | Espaces |
+| ⌘Y | Archive et historique |
+| ⇧⌘A | Addons |
+| ⇧⌘P | Espace privé |
+| ⌥⌘P | Mots de passe |
+| ⌘P | Imprimer |
+| ⇧ clic | Ouvrir le lien dans Peek |
+| ⌘N | Nouvelle fenêtre |
+| ⇧⌘N | Fenêtre de navigation privée |
+| ⌃⌘N | Nouvel espace |
+| ⌥⌘L | Téléchargements |
+| ⌥⌘T | Traduire la page |
+| ⌘F, ⌘±, ⌘0 | Recherche, zoom |
+| ⌥⌘I | DevTools de la page |
+
+## Sécurité
+
+- **App signée** avec le certificat Apple de développement, **hardened runtime**, et « fuses » Electron verrouillés : pas de mode Node (`ELECTRON_RUN_AS_NODE`), pas de `NODE_OPTIONS` ni d'inspecteur, code chargé uniquement depuis l'archive de l'app, intégrité de l'archive vérifiée, **cookies chiffrés** sur le disque (trousseau macOS)
+- **Bac à sable Chromium partout** (`app.enableSandbox()`), isolation de contexte, aucun accès Node pour les pages ; l'interface n'expose qu'un pont limité, et chaque appel est vérifié côté process principal (il doit venir de l'interface d'Arco, pas d'une page web)
+- **HTTPS uniquement** (avertissement si un site ne le propose pas), **DNS chiffré** (Cloudflare, Quad9), **liens nettoyés** (paramètres de pistage retirés), **anti-hameçonnage / malware** (listes phishing-filter et URLhaus, mises à jour tous les 2 jours), bloqueur de pubs et traqueurs
+- **Permissions** : demandées site par site, refusées par défaut, jamais pour un site en http ; périphériques USB/HID/série refusés ; une page web doit demander avant d'ouvrir une autre app
+- **Téléchargements** mis en quarantaine macOS (Gatekeeper vérifie avant ouverture), confirmation avant d'ouvrir un programme
+- **Mots de passe** chiffrés (trousseau), Touch ID pour les afficher, jamais proposés sur une autre origine que la leur
+- Réglages dans **Addons et sécurité** (⇧⌘A)
+
+## Netflix, Disney+, Prime Video (Widevine)
+
+L'Electron standard n'a pas Widevine. Pour l'activer :
+
+```bash
+npm run widevine          # remplace Electron par la version castlabs (même 38.8.6, + Widevine)
+python3 -m pip install --upgrade castlabs-evs
+python3 -m castlabs_evs.account signup   # compte gratuit castlabs, une seule fois
+npm run dist              # signe l'app pour Widevine (VMP) automatiquement (build/after-pack.js)
+```
+
+Sans la signature VMP, Widevine fonctionne mais Netflix refuse la lecture.
+
+## Données
+
+`~/Library/Application Support/Arco/` : `state.json` (espaces, onglets), `history.json`, `permissions.json`, `addons.json` (addons activés, vitesses par site, sites sans bloqueur, boosts), `passwords.json` (chiffré), `downloads.json`, `security-lists.json`, `extensions/` (installées depuis le Chrome Web Store), `adblock-engine.bin`, `arc-backup-StorableSidebar.json`. Les profils séparés sont dans `Partitions/space-…`.
+
+## Limites connues
+
+- Pas de synchro entre appareils, pas de gestionnaire de mots de passe (utilise celui de macOS / ton gestionnaire habituel).
+- Connexion Google : sur `accounts.google.com` uniquement, Arco se présente comme Firefox (en-têtes + `navigator`) car Google bloque les navigateurs Electron ; ni bloqueur ni addon ne touchent cette page. Les clés d'accès (passkeys) ne sont pas gérées : choisir « Essayer une autre méthode » → mot de passe.
+- Extensions : seules celles compatibles avec l'API d'extensions d'Electron fonctionnent (pas de popup de barre d'outils).
+
+## Tests
+
+```bash
+npm test              # logique (arbre d'onglets, import Arc, URLs)
+```

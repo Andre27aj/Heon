@@ -1,0 +1,778 @@
+// Arco — addons (script injecté dans chaque page et chaque iframe, monde isolé)
+// Préchargé par la session (src/addons/main.js) : tourne avant les scripts du site,
+// sans exposer quoi que ce soit à la page.
+'use strict';
+const { ipcRenderer, webFrame } = require('electron');
+
+(function () {
+  if (!/^https?:$/.test(location.protocol)) return;
+
+  // Page de connexion Google : Arco s'y présente comme Firefox (voir main.js). Firefox n'a pas
+  // navigator.userAgentData : on le masque pour rester cohérent, et aucun addon n'y touche
+  // (rien d'injecté là où se tape le mot de passe).
+  if (location.hostname === 'accounts.google.com') {
+    webFrame.executeJavaScript(
+      `try { Object.defineProperty(Navigator.prototype, 'userAgentData', { get: () => undefined, configurable: true }); } catch (_) {}`
+    );
+    return;
+  }
+
+  const isTop = window === window.top;
+  const host = location.hostname.replace(/^www\./, '');
+  const topHost = (() => {
+    if (isTop) return host;
+    try {
+      const a = location.ancestorOrigins;
+      return new URL(a[a.length - 1]).hostname.replace(/^www\./, '');
+    } catch (_) {
+      return host;
+    }
+  })();
+
+  let cfg;
+  try {
+    cfg = ipcRenderer.sendSync('arco-addons:config', topHost);
+  } catch (_) {
+    return;
+  }
+  if (!cfg) return;
+
+  // ---------- utilitaires ----------
+  const cssKeys = {};
+  function setCSS(name, on, text) {
+    if (on && !cssKeys[name]) cssKeys[name] = webFrame.insertCSS(text, { cssOrigin: 'user' });
+    else if (!on && cssKeys[name]) {
+      webFrame.removeInsertedCSS(cssKeys[name]);
+      delete cssKeys[name];
+    }
+  }
+  const onReady = (fn) => (document.readyState === 'loading' ? document.addEventListener('DOMContentLoaded', fn, { once: true }) : fn());
+  const typing = (e) => {
+    const t = e.composedPath ? e.composedPath()[0] : e.target;
+    if (!t || !t.tagName) return false;
+    return t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName);
+  };
+  const isHost = (h) => host === h || host.endsWith('.' + h);
+  // Construction d'éléments sans innerHTML : YouTube, le Chrome Web Store… imposent les « Trusted Types »,
+  // qui font échouer toute insertion de HTML sous forme de texte.
+  function mk(tag, props, ...kids) {
+    const e = document.createElement(tag);
+    for (const [k, v] of Object.entries(props || {})) {
+      if (v == null) continue;
+      if (k === 'class') e.className = v;
+      else if (k === 'text') e.textContent = v;
+      else e.setAttribute(k, v);
+    }
+    for (const c of kids.flat()) if (c != null) e.append(c);
+    return e;
+  }
+  const styleTag = (css) => mk('style', { text: css });
+
+  const modules = [];
+
+  // =====================================================================
+  // 1. Vitesse vidéo : pastille sur les vidéos + raccourcis S / D / R
+  // =====================================================================
+  modules.push(
+    (() => {
+      const PRESETS = [1, 1.5, 2, 3];
+      const STEP = 0.25;
+      let on = false;
+      let desired = cfg.speed || 1;
+      let lastNonOne = desired !== 1 ? desired : 2;
+      const expected = new WeakMap(); // vidéo -> vitesse que nous avons posée
+      const loadedAt = new WeakMap(); // vidéo -> moment du dernier chargement
+      let ui = null;
+      let target = null; // vidéo survolée
+      let hideT = 0;
+
+      const fmt = (r) => (Math.round(r * 100) / 100).toString().replace('.', ',') + '×';
+      const videos = () => [...document.querySelectorAll('video')];
+
+      function setRate(v, r) {
+        if (!v || Math.abs(v.playbackRate - r) < 0.001) return;
+        expected.set(v, r);
+        try {
+          v.playbackRate = r;
+        } catch (_) {
+          /* source qui refuse (rare) */
+        }
+      }
+      function applyAll() {
+        for (const v of videos()) setRate(v, desired);
+      }
+      function change(r, persist = true) {
+        desired = Math.min(16, Math.max(0.25, Math.round(r * 100) / 100));
+        if (desired !== 1) lastNonOne = desired;
+        applyAll();
+        if (persist) ipcRenderer.send('arco-addons:speed', topHost, desired);
+        if (ui) {
+          renderUI();
+          flash();
+        }
+      }
+
+      // --- événements média (capture : play/ratechange ne remontent pas) ---
+      const onLoad = (e) => {
+        if (!on || !(e.target instanceof HTMLVideoElement)) return;
+        loadedAt.set(e.target, performance.now());
+        setRate(e.target, desired);
+      };
+      const onRate = (e) => {
+        const v = e.target;
+        if (!on || !(v instanceof HTMLVideoElement)) return;
+        if (Math.abs(v.playbackRate - (expected.get(v) || -1)) < 0.001) return; // c'est nous
+        // Le site remet sa vitesse juste après un chargement (vidéo suivante…) : on réimpose.
+        if (performance.now() - (loadedAt.get(v) || 0) < 1500) return setRate(v, desired);
+        // Sinon c'est l'utilisateur via le lecteur du site : on suit.
+        desired = v.playbackRate;
+        expected.set(v, desired);
+        if (ui) renderUI();
+      };
+
+      // --- pastille ---
+      function buildUI() {
+        const hostEl = document.createElement('arco-speed');
+        hostEl.style.cssText = 'all:initial;position:fixed;z-index:2147483647;top:0;left:0;display:none;pointer-events:auto';
+        const root = hostEl.attachShadow({ mode: 'closed' });
+        root.append(
+          styleTag(`
+          :host{all:initial}
+          .pill{display:flex;align-items:center;gap:2px;padding:3px;border-radius:999px;background:rgba(18,18,22,.78);
+            -webkit-backdrop-filter:blur(12px) saturate(1.4);backdrop-filter:blur(12px) saturate(1.4);
+            box-shadow:0 4px 18px rgba(0,0,0,.35),inset 0 0 0 1px rgba(255,255,255,.1);
+            font:600 12px/1 -apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;color:#fff;
+            opacity:0;transform:translateY(-3px);transition:opacity .16s ease,transform .16s ease;user-select:none}
+          .pill.show{opacity:1;transform:none}
+          button{all:unset;cursor:pointer;height:24px;min-width:24px;padding:0 7px;border-radius:999px;display:grid;place-items:center;
+            color:rgba(255,255,255,.86);font:inherit;box-sizing:border-box;transition:background .12s ease}
+          button:hover{background:rgba(255,255,255,.14);color:#fff}
+          button:active{transform:scale(.94)}
+          .val{min-width:46px;font-variant-numeric:tabular-nums;font-size:13px;color:#fff}
+          .sep{width:1px;height:14px;background:rgba(255,255,255,.18);margin:0 3px}
+          .p.on{background:#fff;color:#111}
+          .presets{display:contents}
+          .small .presets,.small .sep{display:none}`),
+          mk(
+            'div',
+            { class: 'pill', part: 'pill' },
+            mk('button', { class: 'dn', title: 'Ralentir (S)', text: '−' }),
+            mk('button', { class: 'val', title: '1× ↔ dernière vitesse (R)' }),
+            mk('button', { class: 'up', title: 'Accélérer (D)', text: '+' }),
+            mk('span', { class: 'sep' }),
+            mk('span', { class: 'presets' }, PRESETS.map((p) => mk('button', { class: 'p', 'data-r': String(p), text: fmt(p) })))
+          )
+        );
+        const pill = root.querySelector('.pill');
+        root.querySelector('.dn').addEventListener('click', () => change(desired - STEP));
+        root.querySelector('.up').addEventListener('click', () => change(desired + STEP));
+        root.querySelector('.val').addEventListener('click', () => change(desired === 1 ? lastNonOne : 1));
+        root.querySelectorAll('.p').forEach((b) => b.addEventListener('click', () => change(+b.dataset.r)));
+        // les clics sur la pastille ne doivent pas mettre la vidéo en pause
+        for (const t of ['click', 'mousedown', 'mouseup', 'pointerdown', 'pointerup', 'dblclick']) hostEl.addEventListener(t, (e) => e.stopPropagation());
+        hostEl.addEventListener('mouseenter', () => clearTimeout(hideT));
+        hostEl.addEventListener('mouseleave', () => scheduleHide(1200));
+        ui = { hostEl, root, pill, val: root.querySelector('.val'), presets: [...root.querySelectorAll('.p')] };
+        renderUI();
+      }
+      function renderUI() {
+        ui.val.textContent = fmt(desired);
+        ui.presets.forEach((b) => b.classList.toggle('on', Math.abs(+b.dataset.r - desired) < 0.001));
+      }
+      function mount() {
+        if (!ui) buildUI();
+        // en plein écran, seul l'élément plein écran est visible : on s'y accroche
+        const fs = document.fullscreenElement;
+        const parent = fs && !(fs instanceof HTMLVideoElement) ? fs : document.documentElement;
+        if (ui.hostEl.parentNode !== parent) parent.appendChild(ui.hostEl);
+      }
+      function place() {
+        if (!ui || !target || !target.isConnected) return false;
+        const r = target.getBoundingClientRect();
+        if (r.width < 200 || r.height < 110) return false;
+        ui.pill.classList.toggle('small', r.width < 420);
+        ui.hostEl.style.transform = `translate(${Math.max(4, r.left + 10)}px, ${Math.max(4, r.top + 10)}px)`;
+        return true;
+      }
+      function show(ms) {
+        mount();
+        if (!place()) return;
+        ui.hostEl.style.display = 'block';
+        requestAnimationFrame(() => ui.pill.classList.add('show'));
+        scheduleHide(ms);
+      }
+      function scheduleHide(ms) {
+        clearTimeout(hideT);
+        hideT = setTimeout(() => {
+          if (!ui) return;
+          ui.pill.classList.remove('show');
+          setTimeout(() => ui && !ui.pill.classList.contains('show') && (ui.hostEl.style.display = 'none'), 180);
+        }, ms);
+      }
+      const flash = () => show(1600);
+
+      // Survol : on cherche la vidéo sous la souris (les overlays des lecteurs captent la souris)
+      let raf = 0;
+      const onMove = (e) => {
+        if (!on || raf) return;
+        raf = requestAnimationFrame(() => {
+          raf = 0;
+          const x = e.clientX;
+          const y = e.clientY;
+          const hit = videos().find((v) => {
+            const r = v.getBoundingClientRect();
+            return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom && r.width >= 200;
+          });
+          if (hit) {
+            target = hit;
+            show(2200);
+          }
+        });
+      };
+      const onKey = (e) => {
+        if (!on || e.metaKey || e.ctrlKey || e.altKey || typing(e)) return;
+        const k = e.key.toLowerCase();
+        if (!'sdr'.includes(k) || e.key.length !== 1 || !videos().some((v) => v.readyState > 0)) return;
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        if (!target || !target.isConnected) target = videos().sort((a, b) => b.offsetWidth * b.offsetHeight - a.offsetWidth * a.offsetHeight)[0];
+        if (k === 's') change(desired - STEP);
+        else if (k === 'd') change(desired + STEP);
+        else change(desired === 1 ? lastNonOne : 1);
+        flash();
+      };
+      const onScroll = () => ui && ui.hostEl.style.display !== 'none' && place();
+      const onFs = () => ui && mount();
+
+      return {
+        apply(c) {
+          const want = !!c.videoSpeed;
+          if (want === on) return;
+          on = want;
+          const m = on ? 'addEventListener' : 'removeEventListener';
+          for (const t of ['loadedmetadata', 'play']) document[m](t, onLoad, true);
+          document[m]('ratechange', onRate, true);
+          window[m]('mousemove', onMove, { capture: true, passive: true });
+          window[m]('keydown', onKey, true);
+          window[m]('scroll', onScroll, { capture: true, passive: true });
+          document[m]('fullscreenchange', onFs);
+          if (on) onReady(applyAll);
+          else {
+            for (const v of videos()) setRate(v, 1);
+            if (ui) ui.hostEl.remove();
+            ui = null;
+          }
+        },
+      };
+    })()
+  );
+
+  // =====================================================================
+  // 2. YouTube : sans miniatures, sans Shorts
+  // =====================================================================
+  if (isTop && isHost('youtube.com')) {
+    const NO_THUMBS = `
+      ytd-thumbnail, ytd-playlist-thumbnail, yt-thumbnail-view-model, yt-collection-thumbnail-view-model,
+      a.ytLockupViewModelContentImage, .ytLockupViewModelContentImage, ytd-video-preview, #video-preview,
+      ytd-moving-thumbnail-renderer, ytd-rich-grid-media #thumbnail, ytd-structured-description-video-lockup-renderer #thumbnail,
+      ytd-compact-infocard-renderer #thumbnail, .ytp-videowall-still, .ytp-ce-video .ytp-ce-covering-image,
+      .ytp-ce-playlist .ytp-ce-covering-image, .ytp-autonav-endscreen-upnext-thumbnail, .ytp-suggestion-image,
+      ytd-notification-renderer .thumbnail-container { display: none !important; }
+      .ytp-cued-thumbnail-overlay-image { background-image: none !important; }
+      /* les cartes sans image restent lisibles */
+      ytd-rich-item-renderer #details, ytd-rich-item-renderer .yt-lockup-view-model { margin-top: 0 !important; }
+      ytd-rich-item-renderer { margin-bottom: 18px !important; }
+    `;
+    const NO_SHORTS = `
+      ytd-reel-shelf-renderer, ytd-rich-shelf-renderer[is-shorts], ytm-shorts-lockup-view-model, ytm-shorts-lockup-view-model-v2,
+      ytd-rich-section-renderer:has(ytd-rich-shelf-renderer[is-shorts]), ytd-rich-section-renderer:has(ytm-shorts-lockup-view-model),
+      grid-shelf-view-model:has(ytm-shorts-lockup-view-model), ytd-item-section-renderer:has(> #contents > ytd-reel-shelf-renderer),
+      ytd-video-renderer:has(a[href^="/shorts/"]), ytd-rich-item-renderer:has(a[href^="/shorts/"]),
+      ytd-grid-video-renderer:has(a[href^="/shorts/"]), yt-lockup-view-model:has(a[href^="/shorts/"]),
+      ytd-compact-video-renderer:has(a[href^="/shorts/"]),
+      ytd-guide-entry-renderer:has(a[title="Shorts"]), ytd-guide-entry-renderer:has(a[href="/shorts/"]),
+      ytd-mini-guide-entry-renderer:has(a[href="/shorts/"]), ytd-mini-guide-entry-renderer:has(a[title="Shorts"]),
+      yt-chip-cloud-chip-renderer[arco-shorts],
+      yt-tab-shape[tab-title="Shorts"], ytd-pivot-bar-item-renderer:has(.pivot-shorts) { display: none !important; }
+    `;
+    const shortsId = (u) => {
+      const m = /^\/shorts\/([\w-]{6,})/.exec(u.pathname);
+      return m && m[1];
+    };
+    let shortsOn = false;
+    // Le filtre « Shorts » (recherche, accueil) n'a aucun attribut distinctif : on le repère au texte.
+    const markChips = () => {
+      for (const c of document.querySelectorAll('yt-chip-cloud-chip-renderer:not([arco-shorts])')) {
+        if (c.textContent.trim() === 'Shorts') c.setAttribute('arco-shorts', '');
+      }
+    };
+    let chipT = 0;
+    const redirect = () => {
+      const id = shortsOn && shortsId(location);
+      if (id) return location.replace(`/watch?v=${id}`);
+      if (!shortsOn) return;
+      markChips();
+      clearTimeout(chipT);
+      chipT = setTimeout(markChips, 1500); // les filtres arrivent parfois après la navigation
+    };
+    const onClick = (e) => {
+      if (!shortsOn || e.button !== 0) return;
+      const a = e.composedPath().find((n) => n.tagName === 'A' && n.href);
+      if (!a) return;
+      const u = new URL(a.href, location.href);
+      const id = /(^|\.)youtube\.com$/.test(u.hostname) && shortsId(u);
+      if (!id) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      location.assign(`/watch?v=${id}`);
+    };
+    modules.push({
+      apply(c) {
+        setCSS('yt-thumbs', !!c.ytNoThumbs, NO_THUMBS);
+        setCSS('yt-shorts', !!c.ytNoShorts, NO_SHORTS);
+        if (!!c.ytNoShorts === shortsOn) return;
+        shortsOn = !!c.ytNoShorts;
+        const m = shortsOn ? 'addEventListener' : 'removeEventListener';
+        window[m]('click', onClick, true);
+        document[m]('yt-navigate-finish', redirect);
+        document[m]('yt-page-data-updated', redirect);
+        window[m]('popstate', redirect);
+        redirect(); // /shorts/… ouvert directement : redirection avant même le rendu
+      },
+    });
+  }
+
+  // =====================================================================
+  // 3. Voiranime+ : thème sombre, grand lecteur, lecteur préféré, ⇧← / ⇧→
+  // =====================================================================
+  if (isTop && /(^|\.)voiranime\./.test(host)) {
+    const CSS = `
+      :root { color-scheme: dark; --va-bg:#0e0f13; --va-s1:#16171d; --va-s2:#1e2027; --va-line:#2a2c35; --va-tx:#e8e8ec; --va-mu:#9a9caa; --va-ac:#8b90ff; }
+      html, body, .wrap, .body-wrap, .site-content, .c-page-content, .content-area, .main-col, .main-col-inner,
+      .c-blog-post, .c-page, .c-page__content, .profile-manga, .profile-manga .tab-summary, .c-sub-header-nav,
+      .site-footer, .bottom-footer, .c-sidebar, .sidebar-col, .widget, .widget-content, .page-content-listing,
+      .listing-chapters_wrap, .entry-header, .entry-content, .read-container, .c-blog__content, .tab-wrap,
+      .page-item-detail, .c-tabs-item, .manga-action, .version-chap, .main-navigation, .c-header__top,
+      .settings-page, .c-page__inner, .reading-content-wrap, .manga-content, .summary_content_wrap,
+      .post-content, .post-content_item, .summary__content, .c-blog__heading, .body-wrap > .site-content > div
+      { background: var(--va-bg) !important; background-image: none !important; }
+      body, .site-content, p, li, label, .summary-content, .summary-heading h5, .post-title h1, .post-title h3,
+      .h4, h1, h2, h3, h4, h5, h6, .breadcrumb, .breadcrumb a, .heading, .c-blog__heading .h4, .post-on, .chapter-release-date i,
+      .item-summary, .post-content_item .summary-heading h5, .score, .rating .score, .nav-footer a, .copyright
+      { color: var(--va-tx) !important; }
+      a { color: var(--va-tx); }
+      a:hover { color: var(--va-ac) !important; }
+      .post-on, .chapter-release-date i, .summary-content, .copyright, .breadcrumb li, .breadcrumb a { color: var(--va-mu) !important; }
+
+      /* en-tête compact et collant */
+      .site-header { position: sticky !important; top: 0; z-index: 1000; box-shadow: 0 1px 0 var(--va-line); }
+      .site-header .main-navigation, .site-header .c-header__top { background: rgba(14,15,19,.86) !important;
+        -webkit-backdrop-filter: blur(14px) saturate(1.3); backdrop-filter: blur(14px) saturate(1.3); }
+      .main-navigation { padding: 0 !important; }
+      .main-navigation .main-navigation_wrap { padding: 12px 0 !important; }
+      .site-header *, .site-content *, .c-sub-header-nav, .site-footer { border-color: var(--va-line) !important; }
+      h3.h5 > a, .post-title a, .item-summary a, .genres-content a { color: var(--va-tx) !important; }
+      .genres-content a:hover { color: var(--va-ac) !important; }
+      .summary_content_wrap .summary_content, .tab-summary .summary_content { background: transparent !important; }
+      .wp-pagenavi span, .wp-pagenavi a { background: var(--va-s2) !important; color: var(--va-tx) !important; border-color: var(--va-line) !important; border-radius: 8px !important; }
+      .wp-pagenavi span.current { background: var(--va-ac) !important; color: #fff !important; }
+      .asp_w .probox * { background: transparent !important; border: 0 !important; box-shadow: none !important; }
+      input::placeholder { color: var(--va-mu) !important; opacity: 1 !important; }
+      .main-navigation .wrap_branding img { max-height: 34px !important; width: auto !important; }
+      .main-navigation .main-menu .nav > li > a, .main-navigation .main-menu ul li a { font-size: 13px !important; letter-spacing: .02em; padding-top: 8px !important; padding-bottom: 8px !important; }
+      .c-sub-header-nav { border-bottom: 1px solid var(--va-line) !important; }
+      .c-sub-header-nav .sub-nav_list > li > a, .c-sub-header-nav a { color: var(--va-mu) !important; font-size: 12px !important; }
+      .c-sub-header-nav .c-sub-nav_wrap { padding: 6px 0 !important; min-height: 0 !important; }
+      .c-sub-header-nav .sub-menu { background: var(--va-s1) !important; border: 1px solid var(--va-line) !important; border-radius: 10px; }
+
+      /* cartes, listes, champs */
+      .page-item-detail .item-thumb img, .summary_image img, .item-thumb img { border-radius: 10px !important; }
+      .page-listing-item .row, .page-item-detail, .c-blog__heading { border-color: var(--va-line) !important; }
+      .page-listing-item .row { border-bottom: 1px solid var(--va-line) !important; }
+      .chapter-item .chapter a, .chapter-item .btn-link, .list-chapter .chapter-item .chapter a, .version-chap li a,
+      .chapter-item .chapter .btn-link { background: var(--va-s2) !important; color: var(--va-tx) !important; border-radius: 8px !important; }
+      .chapter-item .chapter a:hover, .version-chap li a:hover { background: var(--va-ac) !important; color: #fff !important; }
+      .version-chap li { border-bottom: 1px solid var(--va-line) !important; padding: 10px 6px !important; }
+      .profile-manga .summary_image, .profile-manga .tab-summary .summary_content_wrap, .profile-manga .post-content { background: var(--va-s1) !important; border-radius: 14px; }
+      .profile-manga .summary_image { padding: 12px !important; }
+      .c-blog__heading .h4 i, .c-blog__heading.style-2 i, .c-blog__heading:before { background: var(--va-ac) !important; color: #fff !important; }
+      .c-blog__heading.style-2 { border-bottom-color: var(--va-line) !important; }
+      .c-blog__heading.style-2 .h4:before, .c-blog__heading.style-2 .h4:after { border-color: transparent transparent transparent var(--va-ac) !important; }
+      .c-nav-tabs ul li a, .nav-tabs .nav-link { color: var(--va-mu) !important; }
+      .c-nav-tabs ul li.active a, .nav-tabs .nav-link.active { color: var(--va-ac) !important; border-color: var(--va-ac) !important; }
+      input[type=text], input[type=search], .search-wrap input, .probox, .asp_w .probox, select, .c-selectpicker select, .selectpicker {
+        background: var(--va-s2) !important; color: var(--va-tx) !important; border: 1px solid var(--va-line) !important; border-radius: 10px !important; box-shadow: none !important; }
+      .asp_w, .asp_w_container .asp_w { border-radius: 12px !important; border: 1px solid var(--va-line) !important; background: var(--va-s2) !important; box-shadow: none !important; }
+      .asp_w .probox .proinput input, .asp_w .probox input { color: var(--va-tx) !important; background: transparent !important; border: 0 !important; }
+      .asp_w .probox .promagnifier .innericon svg, .asp_w .probox svg { fill: var(--va-mu) !important; }
+      .btn, .c-btn, a.btn, .c-btn-custom-1, .manga-action a, .c-chapter-readmore .btn, #init-links a {
+        background: var(--va-s2) !important; color: var(--va-tx) !important; border: 1px solid var(--va-line) !important; border-radius: 10px !important; box-shadow: none !important; }
+      .btn:hover, a.btn:hover, #init-links a:hover { background: var(--va-ac) !important; border-color: var(--va-ac) !important; color: #fff !important; }
+      .site-footer, .site-footer * { border-color: var(--va-line) !important; }
+      .c-sidebar .widget, .widget { border-color: var(--va-line) !important; }
+      hr, .border, .bordered { border-color: var(--va-line) !important; }
+      ::selection { background: var(--va-ac); color: #fff; }
+      ::-webkit-scrollbar { width: 10px; height: 10px; background: var(--va-bg); }
+      ::-webkit-scrollbar-thumb { background: #2c2e38; border-radius: 10px; border: 2px solid var(--va-bg); }
+
+      /* page d'épisode : grand lecteur, barre d'outils propre */
+      body.reading-manga .c-sub-header-nav { display: none !important; }
+      body.reading-manga #manga-reading-nav-foot { display: none !important; }
+      body.reading-manga .c-page-content .container { max-width: min(1600px, 94vw) !important; }
+      body.reading-manga .c-breadcrumb-wrapper, body.reading-manga .breadcrumb { margin: 12px 0 6px !important; padding: 0 !important; background: transparent !important; }
+      body.reading-manga .breadcrumb li:last-child { color: var(--va-tx) !important; font-weight: 600; }
+      .chapter-video-frame { margin: 10px 0 0 !important; }
+      .chapter-video-frame p { margin: 0 !important; }
+      .chapter-video-frame iframe { display: block; width: 100% !important; height: auto !important; aspect-ratio: 16 / 9;
+        max-height: calc(100vh - 190px); background: #000; border-radius: 14px; box-shadow: 0 20px 60px rgba(0,0,0,.45), 0 0 0 1px var(--va-line); }
+      #manga-reading-nav-head .wp-manga-nav { display: flex !important; align-items: center; gap: 8px 10px; flex-wrap: wrap; background: transparent !important; padding: 0 !important; }
+      #manga-reading-nav-head .entry-header_wrap { flex: 0 0 100%; margin: 0 !important; padding: 0 !important; }
+      #manga-reading-nav-head .entry-header_wrap .action-icon { display: none !important; }
+      #manga-reading-nav-head .select-view { display: flex !important; align-items: center; gap: 8px; float: none !important; margin: 0 !important; }
+      #manga-reading-nav-head .select-view .c-selectpicker { margin: 0 !important; float: none !important; }
+      #manga-reading-nav-head .select-view select { height: 36px !important; padding: 0 30px 0 12px !important; font-size: 13px !important; }
+      #manga-reading-nav-head .select-view .video-light { display: none !important; }
+      #manga-reading-nav-head .select-pagination { float: none !important; margin: 0 !important; }
+      #manga-reading-nav-head .nav-links { display: flex !important; gap: 8px; float: none !important; margin: 0 !important; }
+      #manga-reading-nav-head .nav-links > div { float: none !important; margin: 0 !important; }
+      #manga-reading-nav-head .nav-links .btn { height: 36px; display: inline-flex !important; align-items: center; gap: 6px; padding: 0 16px !important; font-size: 13px !important; font-weight: 600; }
+      #manga-reading-nav-head .nav-links .btn::before, #manga-reading-nav-head .nav-links .btn::after {
+        position: static !important; transform: none !important; margin: 0 !important; font: 600 14px/1 -apple-system, system-ui, sans-serif !important; display: inline !important; }
+      #manga-reading-nav-head .prev_page::before { content: "←" !important; }
+      #manga-reading-nav-head .prev_page::after, #manga-reading-nav-head .next_page::before { content: none !important; display: none !important; }
+      #manga-reading-nav-head .next_page::after { content: "→" !important; }
+      #manga-reading-nav-head .nav-links .next_page { background: var(--va-ac) !important; border-color: var(--va-ac) !important; color: #fff !important; }
+      #manga-reading-nav-head .nav-links .next_page:hover { filter: brightness(1.12); }
+      .arco-va-hint { color: var(--va-mu); font: 500 12px/1 -apple-system, system-ui, sans-serif; margin-left: auto; white-space: nowrap; }
+      .arco-va-hint kbd { font: inherit; padding: 3px 6px; border-radius: 6px; background: var(--va-s2); border: 1px solid var(--va-line); color: var(--va-tx); }
+      @media (max-width: 900px) { .arco-va-hint { display: none; } }
+    `;
+    const PREF = 'arco:va-host';
+    let on = false;
+    let enhanced = false;
+    const episodeNav = (dir) => {
+      const a = document.querySelector(`#manga-reading-nav-head .${dir < 0 ? 'prev_page' : 'next_page'}, .nav-links .${dir < 0 ? 'prev_page' : 'next_page'}`);
+      if (a && a.href) location.href = a.href;
+    };
+    const onKey = (e) => {
+      if (!on || !e.shiftKey || e.metaKey || e.ctrlKey || e.altKey || typing(e)) return;
+      if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+      if (!document.querySelector('.chapter-video-frame')) return;
+      e.preventDefault();
+      episodeNav(e.key === 'ArrowLeft' ? -1 : 1);
+    };
+    function enhance() {
+      if (!on || enhanced) return;
+      const frame = document.querySelector('.chapter-video-frame');
+      if (!frame) return;
+      enhanced = true;
+      const hosts = [...document.querySelectorAll('select.host-select')];
+      // lecteur préféré : mémorisé au changement, réappliqué sur les épisodes suivants
+      hosts.forEach((s) => s.addEventListener('change', () => safeSet(PREF, s.value)));
+      const pref = safeGet(PREF);
+      const forced = new URLSearchParams(location.search).has('host');
+      const s = hosts[0];
+      if (s && pref && !forced && s.value !== pref && [...s.options].some((o) => o.value === pref)) {
+        s.value = pref;
+        s.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+      // aide clavier dans la barre
+      const bar = document.querySelector('#manga-reading-nav-head .wp-manga-nav');
+      if (bar && !bar.querySelector('.arco-va-hint')) {
+        const hint = mk('span', { class: 'arco-va-hint' }, mk('kbd', { text: '⇧ ←' }), ' ', mk('kbd', { text: '⇧ →' }), ' épisode');
+        const pag = bar.querySelector(':scope > .select-pagination');
+        bar.insertBefore(hint, pag || null);
+      }
+      // amène le lecteur à l'écran
+      const top = frame.getBoundingClientRect().top + scrollY - 140;
+      if (top > 40 && scrollY < 10) scrollTo({ top: Math.max(0, top - 70), behavior: 'instant' });
+    }
+    const safeGet = (k) => {
+      try {
+        return localStorage.getItem(k);
+      } catch (_) {
+        return null;
+      }
+    };
+    const safeSet = (k, v) => {
+      try {
+        localStorage.setItem(k, v);
+      } catch (_) {
+        /* stockage bloqué */
+      }
+    };
+    modules.push({
+      apply(c) {
+        const want = !!c.voiranime;
+        setCSS('voiranime', want, CSS);
+        if (want === on) return;
+        on = want;
+        window[on ? 'addEventListener' : 'removeEventListener']('keydown', onKey, true);
+        if (on) onReady(enhance);
+      },
+    });
+  }
+
+  // =====================================================================
+  // 4. Mots de passe : proposer d'enregistrer, remplir au clic
+  //    (le mot de passe n'arrive dans la page qu'après un clic sur le compte choisi)
+  // =====================================================================
+  modules.push(
+    (() => {
+      let started = false;
+      let accounts = null;
+      let menu = null;
+      let lastSent = '';
+      const USER_KEY = 'arco:pw-user';
+      const query = () => accounts || (accounts = ipcRenderer.invoke('pw:query').catch(() => []));
+      const visible = (el) => !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length);
+      const isPw = (el) => el instanceof HTMLInputElement && el.type === 'password';
+      const isUserish = (el) =>
+        el instanceof HTMLInputElement &&
+        /^(text|email|tel|)$/.test(el.type) &&
+        (/username|email/.test(el.autocomplete || '') || /user|login|mail|ident|account|compte/i.test(`${el.name} ${el.id} ${el.placeholder} ${el.getAttribute('aria-label') || ''}`));
+      const scopeOf = (el) => el.form || el.closest('form') || el.getRootNode() || document;
+      function userFieldFor(pw) {
+        const inputs = [...scopeOf(pw).querySelectorAll('input')].filter((i) => visible(i) && /^(text|email|tel|)$/.test(i.type));
+        const tagged = inputs.find((i) => /username|email/.test(i.autocomplete || ''));
+        if (tagged) return tagged;
+        const before = inputs.filter((i) => i.compareDocumentPosition(pw) & Node.DOCUMENT_POSITION_FOLLOWING);
+        return before[before.length - 1] || inputs.find(isUserish) || null;
+      }
+      const pwFieldFor = (el) => [...scopeOf(el).querySelectorAll('input[type=password]')].find(visible) || null;
+      const rememberUser = (v) => {
+        try {
+          if (v) sessionStorage.setItem(USER_KEY, v);
+        } catch (_) {
+          /* stockage bloqué */
+        }
+      };
+      const lastUser = () => {
+        try {
+          return sessionStorage.getItem(USER_KEY) || '';
+        } catch (_) {
+          return '';
+        }
+      };
+
+      // --- enregistrement ---
+      function capture(root) {
+        const pw = [...(root || document).querySelectorAll('input[type=password]')].find((p) => p.value && visible(p));
+        if (!pw) {
+          // connexion en deux étapes (identifiant puis mot de passe) : on retient l'identifiant
+          const u = [...(root || document).querySelectorAll('input')].find((i) => isUserish(i) && i.value && visible(i));
+          if (u) rememberUser(u.value);
+          return;
+        }
+        const u = userFieldFor(pw);
+        const username = (u && u.value) || lastUser();
+        const key = username + '\u0000' + pw.value;
+        if (key === lastSent) return;
+        lastSent = key;
+        ipcRenderer.send('pw:captured', { username, password: pw.value });
+      }
+      const onSubmit = (e) => capture(e.target instanceof HTMLFormElement ? e.target : document);
+      const onClick = (e) => {
+        const b = e.composedPath().find((n) => n instanceof Element && n.matches('button, input[type=submit], input[type=button], [role=button]'));
+        if (b) setTimeout(() => capture(b.closest('form') || document), 0);
+      };
+      const onKey = (e) => {
+        if (e.key === 'Enter' && e.target instanceof HTMLInputElement) setTimeout(() => capture(e.target.form || document), 0);
+        if (e.key === 'Escape') closeMenu();
+      };
+
+      // --- remplissage ---
+      function setValue(el, v) {
+        if (!el) return;
+        el.focus();
+        el.value = v;
+        el.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+      async function fill(field, id) {
+        const r = await ipcRenderer.invoke('pw:fill', id).catch(() => null);
+        if (!r) return;
+        const pw = isPw(field) ? field : pwFieldFor(field);
+        const user = isPw(field) ? userFieldFor(field) : field;
+        if (user && r.username) setValue(user, r.username);
+        if (pw) setValue(pw, r.password);
+        closeMenu();
+      }
+      function closeMenu() {
+        if (menu) menu.host.remove();
+        menu = null;
+      }
+      function openMenu(field, list) {
+        closeMenu();
+        const host = document.createElement('arco-pw');
+        host.style.cssText = 'all:initial;position:fixed;z-index:2147483647;top:0;left:0';
+        const root = host.attachShadow({ mode: 'closed' });
+        root.append(
+          styleTag(`
+          .m{min-width:220px;max-width:320px;padding:4px;border-radius:12px;background:rgba(250,250,252,.96);color:#111;
+            -webkit-backdrop-filter:blur(16px);backdrop-filter:blur(16px);box-shadow:0 10px 30px rgba(0,0,0,.18),0 0 0 1px rgba(0,0,0,.08);
+            font:13px/1.3 -apple-system,BlinkMacSystemFont,system-ui,sans-serif}
+          @media (prefers-color-scheme: dark){.m{background:rgba(38,38,42,.96);color:#f2f2f5;box-shadow:0 10px 30px rgba(0,0,0,.45),0 0 0 1px rgba(255,255,255,.1)}}
+          .h{padding:6px 10px 4px;font-size:11px;font-weight:600;opacity:.55}
+          button{all:unset;box-sizing:border-box;display:flex;align-items:center;gap:10px;width:100%;padding:8px 10px;border-radius:8px;cursor:pointer}
+          button:hover,button:focus-visible{background:rgba(127,127,140,.16)}
+          .k{width:26px;height:26px;border-radius:7px;display:grid;place-items:center;background:rgba(127,127,140,.16);font-size:13px;flex:none}
+          .u{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+          .s{font-size:11px;opacity:.55;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}`),
+          mk('div', { class: 'm' }, mk('div', { class: 'h', text: 'Arco — mots de passe' }))
+        );
+        const box = root.querySelector('.m');
+        for (const a of list.slice(0, 6)) {
+          const b = document.createElement('button');
+          const k = document.createElement('span');
+          k.className = 'k';
+          k.textContent = '🔑';
+          const t = document.createElement('span');
+          t.style.minWidth = '0';
+          const u = document.createElement('div');
+          u.className = 'u';
+          u.textContent = a.username || '(sans identifiant)';
+          const s = document.createElement('div');
+          s.className = 's';
+          s.textContent = a.site;
+          t.append(u, s);
+          b.append(k, t);
+          b.addEventListener('mousedown', (e) => e.preventDefault()); // garde le focus sur le champ
+          b.addEventListener('click', () => fill(field, a.id));
+          box.append(b);
+        }
+        for (const t of ['mousedown', 'click', 'pointerdown']) host.addEventListener(t, (e) => e.stopPropagation());
+        document.documentElement.appendChild(host);
+        const r = field.getBoundingClientRect();
+        const below = r.bottom + 6 + box.offsetHeight < innerHeight;
+        host.style.transform = `translate(${Math.max(6, Math.min(r.left, innerWidth - box.offsetWidth - 6))}px, ${below ? r.bottom + 6 : Math.max(6, r.top - box.offsetHeight - 6)}px)`;
+        menu = { host, field };
+      }
+      const onFocus = async (e) => {
+        const el = e.composedPath()[0];
+        if (!(el instanceof HTMLInputElement) || el.readOnly || el.disabled) return;
+        const relevant = isPw(el) || (isUserish(el) && (pwFieldFor(el) || /username|email/.test(el.autocomplete || '')));
+        if (!relevant || el.autocomplete === 'new-password') return;
+        const list = await query();
+        if (list && list.length && document.activeElement && (document.activeElement === el || el.getRootNode().activeElement === el)) openMenu(el, list);
+      };
+      const onBlur = () => setTimeout(() => menu && menu.field !== document.activeElement && closeMenu(), 150);
+
+      return {
+        apply() {
+          if (started) return;
+          started = true;
+          document.addEventListener('submit', onSubmit, true);
+          window.addEventListener('click', onClick, true);
+          window.addEventListener('keydown', onKey, true);
+          document.addEventListener('focusin', onFocus, true);
+          document.addEventListener('focusout', onBlur, true);
+          window.addEventListener('scroll', closeMenu, { capture: true, passive: true });
+          window.addEventListener('pagehide', () => capture(document));
+        },
+      };
+    })()
+  );
+
+  // =====================================================================
+  // 5. Boost : CSS / JS perso du site (réglé dans Arco, page principale seulement)
+  // =====================================================================
+  if (isTop) {
+    let boostCss = '';
+    let jsDone = false;
+    modules.push({
+      apply(c) {
+        const b = c.boost && c.boost.enabled !== false ? c.boost : null;
+        const css = (b && b.css) || '';
+        if (css !== boostCss) {
+          setCSS('boost', false);
+          if (css) setCSS('boost', true, css);
+          boostCss = css;
+        }
+        // le JS ne tourne qu'une fois par chargement de page (dans le monde de la page)
+        if (b && b.js && !jsDone) {
+          jsDone = true;
+          onReady(() => webFrame.executeJavaScript(`try { ${b.js}\n} catch (e) { console.error('[Arco Boost]', e); }`).catch(() => {}));
+        }
+      },
+    });
+  }
+
+  // =====================================================================
+  // 6. Chrome Web Store : bouton « Ajouter à Arco » (le bouton de Google ne marche que dans Chrome)
+  // =====================================================================
+  if (isTop && host === 'chromewebstore.google.com') {
+    let ui = null;
+    const idOf = () => (/\/detail\/(?:[^/]+\/)?([a-p]{32})(?:[/?#]|$)/.exec(location.pathname + '/') || [])[1] || null;
+    function build() {
+      const el = document.createElement('arco-store');
+      el.style.cssText = 'all:initial;position:fixed;z-index:2147483647;right:24px;bottom:24px';
+      const root = el.attachShadow({ mode: 'closed' });
+      root.append(
+        styleTag(`
+        button{all:unset;cursor:pointer;display:flex;align-items:center;gap:10px;padding:12px 18px 12px 14px;border-radius:999px;
+          background:linear-gradient(135deg,#8b7cf6,#c77dff 60%,#ff8fb1);color:#fff;
+          font:600 14px/1 -apple-system,BlinkMacSystemFont,system-ui,sans-serif;box-shadow:0 10px 30px rgba(120,60,200,.35),0 0 0 1px rgba(255,255,255,.25) inset;
+          transition:transform .15s ease,filter .15s ease}
+        button:hover{transform:translateY(-1px);filter:brightness(1.06)}
+        button[disabled]{cursor:default;filter:saturate(.6);transform:none}
+        .i{width:22px;height:22px;border-radius:50%;background:rgba(255,255,255,.25);display:grid;place-items:center;font-size:15px}
+        .s{font-weight:500;font-size:12px;opacity:.85;display:block;margin-top:3px}`),
+        mk('button', null, mk('span', { class: 'i', text: '＋' }), mk('span', null, mk('span', { class: 't', text: 'Ajouter à Arco' }), mk('span', { class: 's' })))
+      );
+      const b = root.querySelector('button');
+      const t = root.querySelector('.t');
+      const s = root.querySelector('.s');
+      const set = (icon, title, sub, busy) => {
+        root.querySelector('.i').textContent = icon;
+        t.textContent = title;
+        s.textContent = sub || '';
+        s.style.display = sub ? '' : 'none';
+        b.disabled = !!busy;
+      };
+      set('＋', 'Ajouter à Arco');
+      b.addEventListener('click', async () => {
+        const id = idOf();
+        if (!id) return;
+        set('…', 'Installation…', 'Arco va te montrer ses permissions', true);
+        const r = await ipcRenderer.invoke('ext:install-from-store-page', id).catch((e) => ({ error: e.message }));
+        if (r && r.path) set('✓', 'Ajoutée à Arco', 'Bouton 🧩 en haut de la sidebar', true);
+        else if (r && r.error === 'cancel') set('＋', 'Ajouter à Arco');
+        else set('!', 'Installation impossible', (r && r.error) || '', false);
+      });
+      document.documentElement.appendChild(el);
+      return { el, reset: () => set('＋', 'Ajouter à Arco') };
+    }
+    let lastId = null;
+    const sync = () => {
+      const id = idOf();
+      if (!id) {
+        if (ui) ui.el.remove();
+        ui = null;
+        lastId = null;
+        return;
+      }
+      if (!ui) ui = build();
+      else if (!ui.el.isConnected) document.documentElement.appendChild(ui.el);
+      if (id !== lastId && lastId) ui.reset();
+      lastId = id;
+    };
+    let started = false;
+    modules.push({
+      apply() {
+        if (started) return;
+        started = true;
+        onReady(sync);
+        setInterval(sync, 800); // le Store est une appli d'une seule page : l'adresse change sans rechargement
+      },
+    });
+  }
+
+  // ---------- démarrage + mises à jour à chaud ----------
+  const applyAll = () => modules.forEach((m) => m.apply(cfg));
+  applyAll();
+  ipcRenderer.on('arco-addons:update', (_e, c) => {
+    cfg = Object.assign({}, cfg, c);
+    applyAll();
+  });
+})();
