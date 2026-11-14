@@ -18,6 +18,16 @@ exports.default = async function afterPack(context) {
     ? { builtAt: Date.now(), version: context.packager.appInfo.version, channel: 'github', repo: process.env.HEON_REPO || 'Andre27aj/heon-versions' }
     : { builtAt: Date.now(), version: context.packager.appInfo.version, channel: 'local', source: context.packager.projectDir };
   fs.writeFileSync(path.join(resources, 'arco-build.json'), JSON.stringify(info));
+
+  // Nom affiché « Héon » (Finder, Dock, Spotlight, barre de menus). Le nom technique du paquet reste
+  // « Heon » sans accent : un accent dans le nom du produit fait planter Electron au démarrage
+  // (il ne retrouve plus ses sous-programmes « … Helper »).
+  const strings = '"CFBundleDisplayName" = "Héon";\n"CFBundleName" = "Héon";\n';
+  for (const lang of ['fr', 'en', 'Base']) {
+    const dir = path.join(resources, `${lang}.lproj`);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'InfoPlist.strings'), strings, 'utf8');
+  }
   console.log(`  • arco-build.json écrit (${new Date(info.builtAt).toLocaleString('fr-FR')})`);
 
   const electronVersion = require('electron/package.json').version || '';

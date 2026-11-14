@@ -50,11 +50,10 @@ function main() {
     env: { ...process.env, HEON_CHANNEL: 'github', HEON_REPO: PUBLIC_REPO, CSC_IDENTITY_AUTO_DISCOVERY: 'false' },
   });
   const macDir = path.join(OUT, arch === 'arm64' ? 'mac-arm64' : 'mac');
-  const built = fs.readdirSync(macDir).find((n) => n.endsWith('.app'));
-  if (!built) throw new Error('Application compilée introuvable.');
-  // electron-builder retire l'accent du nom de dossier : le Finder et le Dock afficheraient « Heon »
-  const appName = `${pkg.productName || 'Héon'}.app`;
-  if (built !== appName) fs.renameSync(path.join(macDir, built), path.join(macDir, appName));
+  // Paquet « Heon.app » (sans accent : obligatoire pour Electron) ; macOS affiche « Héon »
+  // grâce au nom localisé écrit par build/after-pack.js.
+  const appName = fs.readdirSync(macDir).find((n) => n.endsWith('.app'));
+  if (!appName) throw new Error('Application compilée introuvable.');
   const app = path.join(macDir, appName);
 
   step('Signature anonyme (hardened runtime, sans identité ni e-mail)');

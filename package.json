@@ -1,6 +1,6 @@
 {
   "name": "arco",
-  "productName": "Héon",
+  "productName": "Heon",
   "version": "0.2.0",
   "description": "Héon — un navigateur à la Arc : sidebar verticale, espaces, onglets épinglés, barre de commande, split view.",
   "main": "main.js",
@@ -20,7 +20,7 @@
   },
   "build": {
     "appId": "com.andre.arco",
-    "productName": "Héon",
+    "productName": "Heon",
     "electronDist": "node_modules/electron/dist",
     "afterPack": "build/after-pack.js",
     "files": [
@@ -60,7 +60,8 @@
         "NSCameraUsageDescription": "Un site que tu visites (visio, appel…) veut utiliser la caméra. Héon te demande d’abord ton accord pour ce site.",
         "NSMicrophoneUsageDescription": "Un site que tu visites (visio, appel, dictée…) veut utiliser le micro. Héon te demande d’abord ton accord pour ce site.",
         "NSLocationUsageDescription": "Un site que tu visites veut connaître ta position. Héon te demande d’abord ton accord pour ce site.",
-        "CFBundleDisplayName": "Héon"
+        "CFBundleDisplayName": "Heon",
+        "LSHasLocalizedDisplayName": true
       },
       "type": "development",
       "hardenedRuntime": true,
@@ -75,8 +76,7 @@
       "enableNodeCliInspectArguments": false,
       "enableEmbeddedAsarIntegrityValidation": true,
       "onlyLoadAppFromAsar": true
-    },
-    "executableName": "Heon"
+    }
   },
   "allowScripts": {
     "electron@38.8.6": true
