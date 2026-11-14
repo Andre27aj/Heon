@@ -1008,6 +1008,38 @@ const { ipcRenderer, webFrame } = require('electron');
     window.addEventListener('auxclick', onClick, true);
   }
 
+  // =====================================================================
+  // 10. Onglet ouvert en arrière-plan : vidéos et sons en pause jusqu'à ce qu'on l'affiche
+  //     (une vidéo YouTube ouverte d'un ⌘+clic démarre quand on va sur l'onglet, pas avant).
+  // =====================================================================
+  {
+    let hold = !!cfg.mediaHold;
+    const held = new Set();
+    const stop = (m) => {
+      held.add(m);
+      try {
+        m.pause();
+      } catch (_) {}
+    };
+    // les événements média ne remontent pas, mais passent par la phase de capture
+    window.addEventListener(
+      'play',
+      (e) => {
+        if (hold && e.target instanceof HTMLMediaElement) stop(e.target);
+      },
+      true
+    );
+    ipcRenderer.on('arco-media:hold', (_e, on) => {
+      hold = !!on;
+      if (hold) {
+        document.querySelectorAll('video, audio').forEach((m) => !m.paused && stop(m));
+        return;
+      }
+      for (const m of held) if (m.isConnected && m.paused) m.play().catch(() => {});
+      held.clear();
+    });
+  }
+
   // ---------- démarrage + mises à jour à chaud ----------
   const applyAll = () => modules.forEach((m) => m.apply(cfg));
   applyAll();

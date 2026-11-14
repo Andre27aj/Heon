@@ -19,11 +19,15 @@ const CHANNELS = new Set([
   'ext:installed',
   'swipe',
   'engine:status',
+  'switcher',
+  'switcher:release',
+  'switcher:cancel',
 ]);
 
 contextBridge.exposeInMainWorld('arco', {
   platform: process.platform,
   load: () => ipcRenderer.invoke('state:load'),
+  thumb: (wcId) => ipcRenderer.invoke('tab:thumb', wcId),
   save: (s) => ipcRenderer.send('state:save', s),
   saveSync: (s) => ipcRenderer.sendSync('state:save-sync', s),
   saveHistory: (h) => ipcRenderer.send('history:save', h),
@@ -55,6 +59,7 @@ contextBridge.exposeInMainWorld('arco', {
     boostGet: (host) => ipcRenderer.invoke('arco-addons:boost-get', host),
     boostSet: (host, boost) => ipcRenderer.invoke('arco-addons:boost-set', host, boost),
     pip: (wcId, enter) => ipcRenderer.invoke('arco-addons:pip', wcId, enter),
+    mediaHold: (wcId, on) => ipcRenderer.send('arco-addons:media-hold', wcId, !!on),
   },
   passwords: {
     list: () => ipcRenderer.invoke('pw:list'),

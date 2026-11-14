@@ -94,6 +94,7 @@ function boostFor(host) {
 }
 
 // Config envoyée aux pages (pas tout le store : juste ce qui sert)
+const mediaHeld = new Set(); // ids des webContents dont les médias attendent l'affichage
 function pageConfig(topHost) {
   const h = (topHost || '').replace(/^www\./, '');
   return { ...store.enabled, speed: store.speeds[h] || 1, boost: boostFor(h) };
@@ -228,7 +229,8 @@ function setupIpc() {
 
   // Appelés par src/addons/page.js
   ipcMain.on('arco-addons:config', (e, topHost) => {
-    e.returnValue = pageConfig(typeof topHost === 'string' ? topHost : topHostOf(e.sender));
+    const c = pageConfig(typeof topHost === 'string' ? topHost : topHostOf(e.sender));
+    e.returnValue = mediaHeld.has(e.sender.id) ? { ...c, mediaHold: true } : c;
   });
   ipcMain.on('arco-addons:speed', (_e, topHost, rate) => {
     const h = String(topHost || '').replace(/^www\./, '');
@@ -272,6 +274,22 @@ function setupIpc() {
     save();
     broadcast(); // le CSS s'applique tout de suite ; le JS au prochain chargement
     return snapshot();
+  });
+  // Onglet ouvert en arrière-plan (⌘+clic, survol…) : ses vidéos et sons attendent qu'on l'affiche.
+  // La page (et chacune de ses iframes) le demande au démarrage ; si elle tourne déjà, on la prévient.
+  ipcMain.on('arco-addons:media-hold', (e, wcId, on) => {
+    if (!fromArco(e)) return;
+    const wc = webContents.fromId(Number(wcId));
+    if (!wc || wc.isDestroyed() || wc.hostWebContents !== e.sender) return;
+    if (on) {
+      if (!mediaHeld.has(wc.id)) wc.once('destroyed', () => mediaHeld.delete(wc.id));
+      mediaHeld.add(wc.id);
+    } else mediaHeld.delete(wc.id);
+    try {
+      for (const f of wc.mainFrame.framesInSubtree) f.send('arco-media:hold', !!on);
+    } catch (_) {
+      /* page en cours de fermeture */
+    }
   });
   ipcMain.handle('arco-addons:pip', (e, wcId, enter) => (fromArco(e) && store.enabled.autoPip ? pip(Number(wcId), !!enter) : false));
 }

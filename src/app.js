@@ -271,6 +271,9 @@ function setupChrome() {
   });
 
   A.on('command', handleCommand);
+  A.on('switcher', (dir) => switcherStep(dir < 0 ? -1 : 1));
+  A.on('switcher:release', () => switcherCommit());
+  A.on('switcher:cancel', () => switcherCancel());
   A.on('tab:open', (d) => {
     if (!d || !d.url) return;
     // lien venu d'une autre app avec une règle « ce site → cet espace », ou depuis Little Héon
@@ -876,6 +879,14 @@ const isPrivateTab = (id) => {
 // Image dans l'image auto (addon « autoPip », vérifié côté process principal) : la vidéo d'un onglet
 // qui quitte l'écran passe en petite fenêtre, et revient quand on retourne sur l'onglet.
 function autoPip(visible) {
+  // onglet ouvert en arrière-plan puis affiché : ses vidéos peuvent démarrer
+  for (const id of visible) {
+    const r = rt(id);
+    if (!r.hold) continue;
+    r.hold = false;
+    const v = views.get(id);
+    if (v) holdMedia(v.wv, false);
+  }
   // onglet réveillé au survol puis affiché : on lui rend le son
   for (const id of visible) {
     const r = rt(id);
@@ -901,6 +912,12 @@ function autoPip(visible) {
     const wc = wcId(id);
     if (wc != null) A.addons.pip(wc, false).catch(() => {});
   }
+}
+
+// Médias d'un onglet en attente (voir src/addons/page.js, module 10) ; sans effet avant l'attache
+function holdMedia(wv, on) {
+  const wc = safe(() => wv.getWebContentsId(), null);
+  if (wc != null) A.addons.mediaHold(wc, on);
 }
 
 // Logo de Héon (les trois arcs de l'icône), dans la couleur de l'espace : affiché quand l'espace n'a pas d'emoji
@@ -938,6 +955,7 @@ function ensureView(t) {
 function bindView(id, v) {
   const { wv } = v;
   const tab = () => state.tabs[id];
+  wv.addEventListener('did-attach', () => rt(id).hold && holdMedia(wv, true));
   wv.addEventListener('dom-ready', () => {
     const first = !v.ready;
     v.ready = true;
@@ -955,6 +973,7 @@ function bindView(id, v) {
   });
   wv.addEventListener('did-stop-loading', () => {
     rt(id).loading = false;
+    setTimeout(() => visibleIds().includes(id) && snapThumb(id), 700);
     v.progress.classList.remove('on');
     renderSoon();
   });
@@ -1081,6 +1100,7 @@ function destroyView(id) {
   const v = views.get(id);
   if (!v) return;
   if (ui.find && ui.find.id === id) closeFind();
+  thumbs.delete(id);
   v.pane.remove();
   views.delete(id);
   readers.delete(id);
@@ -1150,6 +1170,7 @@ function activate(id, opts = {}) {
   if (loc && loc.folderId) for (const f of C.folderChain(state, loc.folderId)) f.open = true;
   const prev = activeId();
   if (prev && prev !== id) state.tabs[prev].lastActive = Date.now();
+  if (prev && prev !== id && views.has(prev)) snapThumb(prev);
   if (prev !== id) closeFind();
   state.activeTabBySpace[state.activeSpaceId] = id;
   t.lastActive = Date.now();
@@ -1171,6 +1192,7 @@ function openUrl(url, opts = {}) {
     return t.id;
   }
   if (opts.background) {
+    rt(t.id).hold = true; // vidéos en pause tant qu'on n'est pas allé sur l'onglet
     ensureView(t);
     commit();
     return t.id;
@@ -1436,6 +1458,131 @@ function cycleTab(dir) {
   const i = order.indexOf(activeId());
   const j = i < 0 ? 0 : (i + dir + order.length) % order.length;
   activate(order[j]);
+}
+
+// ---------------------------------------------------------------------------
+// Ctrl+Tab : sélecteur d'onglets avec aperçus. Tant que Ctrl reste enfoncé, Tab avance
+// (Maj+Tab recule) parmi les onglets actifs, du plus récent au plus ancien ; relâcher Ctrl
+// va sur l'onglet choisi. Un Ctrl+Tab rapide revient donc à l'onglet précédent.
+// Les touches arrivent du process principal (main.js, bindTabSwitcher), même si une page a le focus.
+// ---------------------------------------------------------------------------
+const thumbs = new Map(); // id d'onglet → aperçu (data: PNG)
+
+function switcherIds() {
+  const act = activeId();
+  const ids = [...views.keys()].filter((id) => state.tabs[id] && C.locate(state, id));
+  ids.sort((a, b) => (a === act ? -1 : b === act ? 1 : (state.tabs[b].lastActive || 0) - (state.tabs[a].lastActive || 0)));
+  return ids.slice(0, 12);
+}
+
+function snapThumb(id) {
+  const v = views.get(id);
+  const wc = v && v.ready ? safe(() => v.wv.getWebContentsId(), null) : null;
+  if (wc == null) return Promise.resolve(thumbs.get(id) || null);
+  return A.thumb(wc)
+    .then((url) => {
+      if (url) thumbs.set(id, url);
+      return url || thumbs.get(id) || null;
+    })
+    .catch(() => thumbs.get(id) || null);
+}
+
+// Une page cachée ne peut pas être photographiée : on garde l'aperçu des onglets visibles
+// (après chargement, régulièrement tant que la fenêtre est au premier plan, et juste avant d'en partir).
+function snapVisible() {
+  if (document.hidden || !document.hasFocus()) return;
+  for (const id of visibleIds()) if (views.has(id)) snapThumb(id);
+}
+setInterval(snapVisible, 6000);
+
+function switcherStep(dir) {
+  if (ui.overlay && !ui.switcher) return; // une fenêtre de Héon (réglages, ⌘T…) est déjà ouverte
+  let sw = ui.switcher;
+  if (!sw) {
+    const ids = switcherIds();
+    if (ids.length < 2) return;
+    sw = ui.switcher = { ids, sel: dir > 0 ? 1 : ids.length - 1, el: null, timer: 0 };
+    // un Ctrl+Tab bref ne fait pas clignoter le sélecteur : il n'apparaît qu'après 120 ms
+    sw.timer = setTimeout(() => ui.switcher === sw && switcherShow(sw), 120);
+    window.addEventListener('blur', switcherCancel, { once: true });
+  } else {
+    const n = sw.ids.length;
+    sw.sel = (sw.sel + dir + n) % n;
+    if (!sw.el) {
+      clearTimeout(sw.timer);
+      switcherShow(sw);
+    }
+  }
+  switcherPaint(sw);
+}
+
+function switcherShow(sw) {
+  const cards = sw.ids.map((id, i) => {
+    const t = state.tabs[id];
+    const img = h('div', { class: 'sw-thumb' });
+    const paint = (url) => {
+      if (url) {
+        img.style.backgroundImage = `url("${url}")`;
+        img.style.backgroundColor = '#fff'; // fond par défaut d'une page web
+        img.replaceChildren();
+      }
+      else img.replaceChildren(h('div', { class: 'sw-big' }, faviconEl(t)));
+    };
+    paint(thumbs.get(id));
+    snapThumb(id).then((url) => ui.switcher === sw && paint(url));
+    const card = h(
+      'button',
+      { class: 'sw-card', dataset: { i: String(i) } },
+      img,
+      h('div', { class: 'sw-title' }, faviconEl(t), h('span', null, displayTitle(t) || C.hostOf(t.url) || 'Nouvel onglet'))
+    );
+    card.addEventListener('mouseenter', () => {
+      sw.sel = i;
+      switcherPaint(sw);
+    });
+    card.addEventListener('click', () => {
+      sw.sel = i;
+      switcherCommit();
+    });
+    return card;
+  });
+  // Le focus ne bouge pas : relâcher Ctrl doit arriver là où Ctrl a été enfoncé.
+  // Échap (annuler) et Entrée (valider) sont lus par le process principal.
+  sw.el = h('div', { class: 'switcher' }, h('div', { class: 'sw-grid' }, ...cards));
+  sw.el.addEventListener('mousedown', (e) => e.target === sw.el && switcherCancel());
+  document.body.append(sw.el);
+  switcherPaint(sw);
+}
+
+function switcherPaint(sw) {
+  if (!sw.el) return;
+  $$('.sw-card', sw.el).forEach((c, i) => {
+    c.classList.toggle('sel', i === sw.sel);
+    if (i === sw.sel) c.scrollIntoView({ block: 'nearest' });
+  });
+}
+
+function switcherClose() {
+  const sw = ui.switcher;
+  if (!sw) return null;
+  clearTimeout(sw.timer);
+  window.removeEventListener('blur', switcherCancel);
+  if (sw.el) sw.el.remove();
+  ui.switcher = null;
+  return sw;
+}
+
+function switcherCancel() {
+  if (switcherClose()) focusActive();
+}
+
+function switcherCommit() {
+  const sw = switcherClose();
+  if (!sw) return;
+  const id = sw.ids[sw.sel];
+  if (id && state.tabs[id]) {
+    activate(id); // (activate garde l'aperçu de l'onglet qu'on quitte)
+  } else focusActive();
 }
 
 function splitWith(otherId) {
@@ -2183,6 +2330,7 @@ function warmOnHover(el, id) {
       if (now - warmBudget.t > 5000) warmBudget = { n: 0, t: now };
       if (++warmBudget.n > 3) return; // pas plus de 3 réveils par 5 s (survol rapide de la liste)
       rt(id).warm = true;
+      rt(id).hold = true;
       const v = ensureView(t);
       if (v) v.wv.addEventListener('dom-ready', () => rt(id).warm && safe(() => v.wv.setAudioMuted(true)), { once: true });
     }, 110);
@@ -2222,7 +2370,11 @@ function prerenderStart(url, partition, auto) {
   const pane = h('div', { class: 'pane hidden prerender' }, progress, wv);
   Object.assign(pre, { url, partition, pane, wv, progress, ready: false, title: '', favicon: '', loading: true });
   const mine = () => pre.wv === wv;
-  wv.addEventListener('did-attach', () => mine() && safe(() => wv.setAudioMuted(true)));
+  wv.addEventListener('did-attach', () => {
+    if (!mine()) return;
+    safe(() => wv.setAudioMuted(true));
+    holdMedia(wv, true);
+  });
   wv.addEventListener('dom-ready', () => {
     if (!mine()) return;
     pre.ready = true;
@@ -2258,6 +2410,7 @@ function prerenderAdopt(t, partition) {
   Object.assign(pre, { url: null, partition: null, pane: null, wv: null, progress: null, ready: false, title: '', favicon: '', loading: false });
   views.set(t.id, v);
   bindView(t.id, v);
+  rt(t.id).hold = true; // ses médias attendaient : libérés dès qu'il s'affiche (autoPip)
   if (v.ready) safe(() => wv.setAudioMuted(!!rt(t.id).muted));
   else wv.addEventListener('dom-ready', () => safe(() => wv.setAudioMuted(!!rt(t.id).muted)), { once: true });
   rt(t.id).loading = loading;

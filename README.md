@@ -72,7 +72,8 @@ Code : `src/addons/main.js` (process principal : config, bloqueur, sessions) et 
 | ⌘D | Épingler / désépingler |
 | ⌘S | Sidebar |
 | ⌃⇧= | Split view |
-| ⌃Tab, ⌥⌘↑/↓ | Onglet suivant / précédent |
+| ⌃Tab (Ctrl tenu) | Sélecteur d'onglets avec aperçus, du plus récent au plus ancien ; relâcher Ctrl y va, Échap annule. Un ⌃Tab rapide revient à l'onglet précédent |
+| ⌥⌘↑/↓ | Onglet suivant / précédent |
 | ⌘1…9 | Aller à l'onglet n |
 | ⌥⌘←/→, ⌃1…9 | Espaces |
 | ⌘Y | Archive et historique |
@@ -82,7 +83,7 @@ Code : `src/addons/main.js` (process principal : config, bloqueur, sessions) et 
 | ⌥⌘R | Mode lecture |
 | ⌘P | Imprimer |
 | ⇧ clic | Ouvrir le lien dans Peek |
-| ⌘ clic (ou clic molette) | Ouvrir le lien dans un nouvel onglet en arrière-plan, même sur les sites qui gèrent leurs liens en JavaScript |
+| ⌘ clic (ou clic molette) | Ouvrir le lien dans un nouvel onglet en arrière-plan, même sur les sites qui gèrent leurs liens en JavaScript. Ses vidéos et sons attendent qu'on aille sur l'onglet |
 | ⇧⌘ clic | Ouvrir le lien dans un nouvel onglet et y aller |
 | ⌘N | Nouvelle fenêtre |
 | ⇧⌘N | Fenêtre de navigation privée |

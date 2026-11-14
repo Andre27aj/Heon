@@ -324,6 +324,34 @@ function handleExternalUrl(url) {
   openLittle(url);
 }
 
+// Ctrl+Tab : sélecteur d'onglets avec aperçus (comme ⌘+Tab sur macOS). Tant que Ctrl reste
+// enfoncé, chaque Tab avance d'un onglet ; relâcher Ctrl va sur l'onglet choisi.
+// Les touches sont lues ici, avant la page, pour marcher même quand un site a le focus.
+// Échap / Entrée pendant le choix : annuler / valider (ceux-là ne vont pas à la page).
+const switching = new WeakSet();
+function bindTabSwitcher(contents) {
+  contents.on('before-input-event', (ev, input) => {
+    if (input.type === 'keyDown' && input.key === 'Tab' && input.control && !input.meta && !input.alt) {
+      const w = contents.getType() === 'webview' ? hostWindowOf(contents) : isUiContents(contents) && BrowserWindow.fromWebContents(contents);
+      if (!w || !windows.has(w)) return;
+      // pas de preventDefault : Chromium ignorerait alors les touches relâchées ensuite,
+      // et on ne saurait plus quand Ctrl est lâché (Ctrl+Tab ne fait rien dans une page)
+      switching.add(w);
+      w.webContents.send('switcher', input.shift ? -1 : 1);
+    } else if (input.type === 'keyDown' && input.control && (input.key === 'Escape' || input.key === 'Enter')) {
+      const w = contents.getType() === 'webview' ? hostWindowOf(contents) : BrowserWindow.fromWebContents(contents);
+      if (!w || !switching.has(w)) return;
+      ev.preventDefault();
+      switching.delete(w);
+      w.webContents.send(input.key === 'Escape' ? 'switcher:cancel' : 'switcher:release');
+    } else if (input.type === 'keyUp' && input.key === 'Control') {
+      const w = contents.getType() === 'webview' ? hostWindowOf(contents) : BrowserWindow.fromWebContents(contents);
+      if (!w || !switching.has(w)) return;
+      switching.delete(w);
+      w.webContents.send('switcher:release');
+    }
+  });
+}
 // ---------- contenus web (onglets) ----------
 app.on('web-contents-created', (_e, contents) => {
   const type = contents.getType();
@@ -333,6 +361,7 @@ app.on('web-contents-created', (_e, contents) => {
   contents.on('will-attach-webview', (e) => {
     if (!isUiContents(contents)) e.preventDefault();
   });
+  if (type === 'webview' || type === 'window') bindTabSwitcher(contents);
   if (type !== 'webview') return;
 
   contents.setWindowOpenHandler(({ url, disposition, features }) => {
@@ -782,6 +811,20 @@ uiOn('peek:bind', (e, wcId) => {
   });
 });
 
+// aperçu d'un onglet pour le sélecteur (petite image)
+uiHandle('tab:thumb', async (e, wcId) => {
+  const wc = webContents.fromId(Number(wcId));
+  if (!wc || wc.isDestroyed() || wc.hostWebContents !== e.sender) return null;
+  try {
+    const img = await wc.capturePage(undefined, { stayHidden: true });
+    if (img.isEmpty()) return null;
+    // PNG : une page sans couleur de fond est transparente (en JPEG elle deviendrait noire)
+    return 'data:image/png;base64,' + img.resize({ width: 400, quality: 'good' }).toPNG().toString('base64');
+  } catch (_) {
+    return null;
+  }
+});
+
 // Impression d'un onglet de cette fenêtre (⌘P)
 uiOn('page:print', (e, wcId) => {
   const wc = webContents.fromId(Number(wcId));
@@ -945,8 +988,9 @@ function buildMenu() {
       label: 'Onglets',
       submenu: [
         item('Épingler / désépingler', 'CmdOrCtrl+D', 'pin'),
-        item('Onglet suivant', 'Ctrl+Tab', 'next-tab'),
-        item('Onglet précédent', 'Ctrl+Shift+Tab', 'prev-tab'),
+        // Ctrl+Tab est lu par bindTabSwitcher (sélecteur avec aperçus) : affiché ici, pas intercepté
+        item('Onglet suivant', 'Ctrl+Tab', 'next-tab', { registerAccelerator: false }),
+        item('Onglet précédent', 'Ctrl+Shift+Tab', 'prev-tab', { registerAccelerator: false }),
         hidden('Alt+CmdOrCtrl+Down', 'next-tab'),
         hidden('Alt+CmdOrCtrl+Up', 'prev-tab'),
         { type: 'separator' },

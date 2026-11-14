@@ -2335,3 +2335,85 @@ body.resizing .pane {
   margin-left: 4px;
   vertical-align: middle;
 }
+
+/* ---------- Ctrl+Tab : sélecteur d'onglets ---------- */
+.switcher {
+  position: fixed;
+  inset: 0;
+  z-index: 9000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  outline: none;
+  animation: swIn 0.14s var(--ease-out, ease-out);
+}
+.sw-grid {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+  max-width: min(1040px, 100%);
+  max-height: calc(100vh - 80px);
+  overflow-y: auto;
+  padding: 14px;
+  border-radius: 22px;
+  background: rgba(28, 28, 32, 0.72);
+  -webkit-backdrop-filter: blur(30px) saturate(1.8);
+  backdrop-filter: blur(30px) saturate(1.8);
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.35), inset 0 0 0 0.5px rgba(255, 255, 255, 0.14);
+}
+.sw-card {
+  all: unset;
+  box-sizing: border-box;
+  width: 230px;
+  padding: 8px;
+  border-radius: 14px;
+  cursor: default;
+  color: #fff;
+}
+.sw-card.sel {
+  background: rgba(255, 255, 255, 0.16);
+  box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, 0.55);
+}
+.sw-thumb {
+  aspect-ratio: 16 / 10;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.08) center top / cover no-repeat;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+.sw-big {
+  transform: scale(2);
+}
+.sw-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 8px;
+  font-size: 12px;
+  line-height: 16px;
+  min-width: 0;
+}
+.sw-title span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sw-title img,
+.sw-title .fav-fallback {
+  flex: none;
+}
+@keyframes swIn {
+  from {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .switcher {
+    animation: none;
+  }
+}
