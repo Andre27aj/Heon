@@ -95,6 +95,7 @@ async function init() {
   setupChrome();
   applySidebar();
   render();
+  setTimeout(warmFrequentSites, 1500);
   autoArchive();
   setInterval(autoArchive, 60e3);
   setInterval(sleepIdle, 3 * 60e3);
@@ -462,6 +463,7 @@ function renderFavorites() {
       faviconEl(t)
     );
     if (r.playing || r.muted) el.append(icon(r.muted ? 'muted' : 'speaker', 'play'));
+    if (!views.has(id)) warmOnHover(el, id);
     el.addEventListener('click', () => activate(id));
     el.addEventListener('auxclick', (e) => e.button === 1 && closeTab(id));
     el.addEventListener('contextmenu', (e) => {
@@ -560,6 +562,7 @@ function tabRow(id, zone, depth, folderId, index) {
   if (zone === 'today') row.append(actBtn('x', 'Fermer (⌘W)', () => closeTab(id)));
   else if (loaded) row.append(actBtn('minus', 'Mettre en veille', () => closeTab(id)));
 
+  if (!loaded) warmOnHover(row, id);
   row.addEventListener('click', (e) => {
     // ⇧ clic : plage d'onglets ; ⌘ clic : ajoute / retire un onglet de la sélection
     if (e.shiftKey || e.metaKey || e.ctrlKey) {
@@ -873,6 +876,14 @@ const isPrivateTab = (id) => {
 // Image dans l'image auto (addon « autoPip », vérifié côté process principal) : la vidéo d'un onglet
 // qui quitte l'écran passe en petite fenêtre, et revient quand on retourne sur l'onglet.
 function autoPip(visible) {
+  // onglet réveillé au survol puis affiché : on lui rend le son
+  for (const id of visible) {
+    const r = rt(id);
+    if (!r.warm) continue;
+    r.warm = false;
+    const v = views.get(id);
+    if (v && v.ready) safe(() => v.wv.setAudioMuted(!!r.muted));
+  }
   const before = ui.shown || [];
   ui.shown = visible.slice();
   const wcId = (id) => {
@@ -908,6 +919,8 @@ function ensureView(t) {
   let v = views.get(t.id);
   if (v) return v;
   const partition = partitionFor(t.id);
+  const adopted = prerenderAdopt(t, partition);
+  if (adopted) return adopted;
   const wv = document.createElement('webview');
   wv.setAttribute('allowpopups', '');
   wv.setAttribute('plugins', ''); // lecteur PDF
@@ -2066,12 +2079,26 @@ function openCmd(mode, prefill) {
   const list = h('div', { class: 'cmd-list' });
   const badge = mode === 'edit' ? h('span', { class: 'mode' }, 'Onglet actuel') : mode === 'split' ? h('span', { class: 'mode' }, 'Split view') : null;
   const box = h('div', { class: 'sheet cmd' }, h('div', { class: 'cmd-input' }, icon('search'), input, badge), list);
-  showOverlay(box);
+  // pas utilisé dans la seconde qui suit la fermeture : le pré-rendu est abandonné
+  showOverlay(box, { onClose: () => setTimeout(() => !ui.cmd && prerenderCancel(), 1500) });
   ui.cmd = { mode, input, list, items: [], sel: 0 };
   if (mode === 'edit') input.value = t.url;
   else if (prefill) input.value = prefill;
-  input.addEventListener('input', () => {
-    ui.cmd.sel = 0;
+  input.addEventListener('input', (e) => {
+    const c = ui.cmd;
+    c.sel = 0;
+    c.auto = null;
+    const typed = input.value;
+    // complète en ligne vers un site souvent visité (la partie ajoutée reste sélectionnée : il suffit de continuer à taper)
+    if (c.mode !== 'edit' && e.inputType && e.inputType.startsWith('insert') && input.selectionStart === typed.length) {
+      const ac = C.autocomplete(typed, history);
+      if (ac && ac.rest) {
+        c.auto = ac;
+        input.value = typed + ac.rest;
+        input.setSelectionRange(typed.length, input.value.length);
+      }
+    }
+    c.typed = typed;
     refreshCmd();
   });
   input.addEventListener('keydown', cmdKeys);
@@ -2083,7 +2110,7 @@ function openCmd(mode, prefill) {
 function refreshCmd() {
   const c = ui.cmd;
   if (!c) return;
-  c.items = buildResults(c.input.value.trim(), c.mode);
+  c.items = buildResults((c.typed != null ? c.typed : c.input.value).trim(), c.mode, c.auto);
   c.sel = Math.min(c.sel, Math.max(0, c.items.length - 1));
   c.list.replaceChildren();
   let section = null;
@@ -2109,6 +2136,135 @@ function refreshCmd() {
     el.addEventListener('click', () => runCmdItem(it));
     c.list.append(el);
   });
+  speculate();
+}
+
+// ---------------------------------------------------------------------------
+// vitesse : pré-connexion et pré-rendu de la suggestion choisie (comme la barre d'adresse de Chrome)
+// - pré-connexion (DNS + TLS) vers la suggestion sélectionnée et la 1re, dès qu'on tape ;
+// - pré-rendu : un site que tu visites souvent est chargé en coulisse (onglet caché, son coupé) ;
+//   Entrée l'affiche alors tout de suite. Abandonné s'il n'est pas utilisé.
+// ---------------------------------------------------------------------------
+const pre = { url: null, partition: null, pane: null, wv: null, progress: null, ready: false, title: '', favicon: '', loading: false, timer: 0 };
+let specT = 0;
+const newTabPartition = () => (PRIVATE_WIN ? `private-${PRIVATE_ID}` : spacePartition(space()));
+
+function speculate() {
+  clearTimeout(specT);
+  const c = ui.cmd;
+  if (!c) return;
+  const sel = c.items[c.sel];
+  const urls = [sel, c.items[0]].filter((it) => it && it.url && /^https?:/i.test(it.url)).map((it) => it.url);
+  if (!urls.length) return;
+  const partition = newTabPartition();
+  A.preconnect([...new Set(urls)], partition);
+  if (c.mode === 'edit' || !sel || !sel.url || sel.search) return;
+  specT = setTimeout(() => ui.cmd && prerenderStart(sel.url, partition, !!sel.auto), 220);
+}
+
+// Pré-rendu seulement pour une adresse https déjà visitée plusieurs fois (ou un favori / onglet épinglé connu)
+function worthPrerender(url, auto) {
+  if (!/^https:/i.test(url)) return false;
+  if (auto) return true; // complétion : site déjà visité au moins 2 fois
+  const he = histIndex.get(url) || histIndex.get(url + '/') || histIndex.get(url.replace(/\/$/, ''));
+  return !!(he && (he.visits || 0) >= 2);
+}
+
+// Onglet en veille survolé dans la sidebar : on commence à le charger (son coupé) avant le clic
+let warmBudget = { n: 0, t: 0 };
+function warmOnHover(el, id) {
+  let timer = 0;
+  el.addEventListener('mouseenter', () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      const t = state.tabs[id];
+      if (!t || views.has(id) || !/^https?:/i.test(t.url || '')) return;
+      const now = Date.now();
+      if (now - warmBudget.t > 5000) warmBudget = { n: 0, t: now };
+      if (++warmBudget.n > 3) return; // pas plus de 3 réveils par 5 s (survol rapide de la liste)
+      rt(id).warm = true;
+      const v = ensureView(t);
+      if (v) v.wv.addEventListener('dom-ready', () => rt(id).warm && safe(() => v.wv.setAudioMuted(true)), { once: true });
+    }, 110);
+  });
+  el.addEventListener('mouseleave', () => clearTimeout(timer));
+}
+
+// Au démarrage : connexions ouvertes vers les 6 sites les plus visités (ils s'ouvrent ensuite sans attente réseau)
+function warmFrequentSites() {
+  if (PRIVATE_WIN) return;
+  const byOrigin = new Map();
+  for (const e of history) {
+    if (!/^https:/i.test(e.url || '')) continue;
+    let o;
+    try {
+      o = new URL(e.url).origin;
+    } catch (_) {
+      continue;
+    }
+    byOrigin.set(o, (byOrigin.get(o) || 0) + (e.visits || 1));
+  }
+  const top = [...byOrigin].filter(([, n]) => n >= 3).sort((a, b) => b[1] - a[1]).slice(0, 6).map(([o]) => o);
+  if (top.length) A.preconnect(top.slice(0, 3), newTabPartition());
+  if (top.length > 3) A.preconnect(top.slice(3), newTabPartition());
+}
+
+function prerenderStart(url, partition, auto) {
+  if (pre.wv && pre.url === url && pre.partition === partition) return;
+  if (!worthPrerender(url, auto)) return;
+  prerenderCancel();
+  const wv = document.createElement('webview');
+  wv.setAttribute('allowpopups', '');
+  wv.setAttribute('plugins', '');
+  if (partition) wv.setAttribute('partition', partition);
+  wv.setAttribute('src', url);
+  const progress = h('div', { class: 'progress' });
+  const pane = h('div', { class: 'pane hidden prerender' }, progress, wv);
+  Object.assign(pre, { url, partition, pane, wv, progress, ready: false, title: '', favicon: '', loading: true });
+  const mine = () => pre.wv === wv;
+  wv.addEventListener('did-attach', () => mine() && safe(() => wv.setAudioMuted(true)));
+  wv.addEventListener('dom-ready', () => {
+    if (!mine()) return;
+    pre.ready = true;
+    safe(() => wv.setAudioMuted(true));
+  });
+  wv.addEventListener('page-title-updated', (e) => mine() && (pre.title = e.title));
+  wv.addEventListener('page-favicon-updated', (e) => mine() && e.favicons && e.favicons[0] && (pre.favicon = e.favicons[0]));
+  wv.addEventListener('did-stop-loading', () => mine() && (pre.loading = false));
+  wv.addEventListener('did-fail-load', (e) => mine() && e.isMainFrame && e.errorCode !== -3 && prerenderCancel());
+  $('#views').append(pane);
+  pre.timer = setTimeout(prerenderCancel, 30e3); // pas utilisé en 30 s : on libère
+}
+
+function prerenderCancel() {
+  clearTimeout(pre.timer);
+  if (pre.pane) pre.pane.remove();
+  Object.assign(pre, { url: null, partition: null, pane: null, wv: null, progress: null, ready: false, title: '', favicon: '', loading: false });
+}
+
+// Appelé par ensureView : si l'onglet demandé est celui qui a été pré-rendu, on le reprend tel quel
+function prerenderAdopt(t, partition) {
+  if (!pre.wv || pre.url !== t.url || pre.partition !== partition) return null;
+  clearTimeout(pre.timer);
+  const { pane, wv, progress } = pre;
+  pane.classList.remove('prerender');
+  pane.dataset.id = t.id;
+  const v = { pane, wv, progress, ready: pre.ready, err: null, partition };
+  const cur = pre.ready ? safe(() => wv.getURL(), '') : '';
+  if (cur && /^https?:/i.test(cur)) t.url = cur;
+  if (pre.title) t.title = pre.title;
+  if (pre.favicon) t.favicon = pre.favicon;
+  const loading = pre.loading;
+  Object.assign(pre, { url: null, partition: null, pane: null, wv: null, progress: null, ready: false, title: '', favicon: '', loading: false });
+  views.set(t.id, v);
+  bindView(t.id, v);
+  if (v.ready) safe(() => wv.setAudioMuted(!!rt(t.id).muted));
+  else wv.addEventListener('dom-ready', () => safe(() => wv.setAudioMuted(!!rt(t.id).muted)), { once: true });
+  rt(t.id).loading = loading;
+  if (loading) progress.classList.add('on');
+  if (!isPrivateTab(t.id)) recordHistory(t.url, t.title, true, t.favicon);
+  save();
+  return v;
 }
 
 function updateSel() {
@@ -2117,6 +2273,7 @@ function updateSel() {
     el.classList.toggle('sel', i === c.sel);
     if (i === c.sel) el.scrollIntoView({ block: 'nearest' });
   });
+  speculate();
 }
 
 function cmdKeys(e) {
@@ -2217,7 +2374,16 @@ function tabResult(id, run, section) {
   return { label: displayTitle(t), sub: C.hostOf(t.url), iconEl: faviconEl(t), kind: kindOf(id), section, run };
 }
 
-function buildResults(q, mode) {
+function buildResults(q, mode, auto) {
+  const items = buildResultsBase(q, mode);
+  if (!auto || mode === 'edit') return items;
+  // la complétion devient le 1er choix (Entrée y va)
+  const run = (m) => (m === 'split' ? openUrl(auto.url, { target: 'split' }) : openUrl(auto.url));
+  const first = { label: auto.display, sub: '', icon: 'globe', kind: 'Ouvrir', url: auto.url, auto: true, run };
+  return [first, ...items.filter((it) => it.url !== auto.url)];
+}
+
+function buildResultsBase(q, mode) {
   const engKey = state.settings.searchEngine;
   const eng = C.ENGINES[engKey] || C.ENGINES.google;
   const act = activeId();
@@ -2256,6 +2422,8 @@ function buildResults(q, mode) {
     sub: u.search ? `— ${eng.name}` : '',
     icon: u.search ? 'search' : 'globe',
     kind: mode === 'edit' ? 'Aller' : u.search ? 'Rechercher' : 'Ouvrir',
+    url: u.url,
+    search: !!u.search,
     run: openWith(u.url),
   };
 
@@ -2272,12 +2440,12 @@ function buildResults(q, mode) {
   for (const e of history) {
     if (openUrls.has(e.url)) continue;
     const s = Math.max(C.score(q, e.title), C.score(q, e.url) * 0.9);
-    if (s > 0) cands.push({ s: s + Math.min(5, Math.log2(1 + (e.visits || 1))), item: { label: e.title || e.url, sub: C.hostOf(e.url), iconEl: favImg(e.url, e.favicon, e.title), kind: 'Historique', run: openWith(e.url) } });
+    if (s > 0) cands.push({ s: s + Math.min(5, Math.log2(1 + (e.visits || 1))), item: { label: e.title || e.url, sub: C.hostOf(e.url), iconEl: favImg(e.url, e.favicon, e.title), kind: 'Historique', url: e.url, run: openWith(e.url) } });
   }
   for (const a of state.archive) {
     if (openUrls.has(a.url)) continue;
     const s = Math.max(C.score(q, a.title), C.score(q, a.url) * 0.85);
-    if (s > 0) cands.push({ s: s - 1, item: { label: a.title || a.url, sub: C.hostOf(a.url), iconEl: favImg(a.url, a.favicon, a.title), kind: 'Archive', run: () => (mode === 'new' ? restoreArchived(a) : openWith(a.url)(mode)) } });
+    if (s > 0) cands.push({ s: s - 1, item: { label: a.title || a.url, sub: C.hostOf(a.url), iconEl: favImg(a.url, a.favicon, a.title), kind: 'Archive', url: a.url, run: () => (mode === 'new' ? restoreArchived(a) : openWith(a.url)(mode)) } });
   }
   if (mode === 'new') {
     for (const a of actionList()) {

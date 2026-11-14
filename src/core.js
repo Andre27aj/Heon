@@ -538,6 +538,50 @@
     return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255 < 0.55;
   }
 
+  // Autocomplétion dans la barre (comme Chrome) : « you » → « youtube.com ».
+  // Seulement vers un site déjà visité au moins 2 fois. Renvoie { display, url, rest } ou null.
+  function autocomplete(q, history) {
+    const typed = String(q || '');
+    const ql = typed.toLowerCase();
+    if (ql.length < 1 || /\s/.test(ql) || /^[a-z]+:/.test(ql)) return null;
+    const hasPath = ql.includes('/');
+    const sites = new Map(); // display -> { visits, url }
+    for (const e of history || []) {
+      let u;
+      try {
+        u = new URL(e.url);
+      } catch (_) {
+        continue;
+      }
+      if (u.protocol !== 'https:' && u.protocol !== 'http:') continue;
+      const host = u.hostname.replace(/^www\./, '');
+      const v = e.visits || 1;
+      // le site (racine), cumulé sur toutes ses pages
+      const site = sites.get(host) || { visits: 0, url: `${u.protocol}//${u.host}/` };
+      site.visits += v;
+      sites.set(host, site);
+      if (hasPath && u.pathname.length > 1 && !u.search) {
+        const d = host + u.pathname.replace(/\/$/, '');
+        const page = sites.get(d) || { visits: 0, url: e.url };
+        page.visits += v;
+        sites.set(d, page);
+      }
+    }
+    let best = null;
+    for (const [display, x] of sites) {
+      if (x.visits < 2) continue;
+      const stripped = ql.replace(/^www\./, '');
+      const dl = display.toLowerCase();
+      if (!dl.startsWith(stripped) || dl === stripped) continue;
+      // plus visité d'abord, puis le plus court (la racine avant les pages)
+      if (!best || x.visits > best.visits || (x.visits === best.visits && display.length < best.display.length)) best = { display, ...x };
+    }
+    if (!best) return null;
+    const prefix = ql.startsWith('www.') ? 'www.' : '';
+    const full = prefix + best.display;
+    return { display: full, url: best.url, rest: full.slice(typed.length) };
+  }
+
   // Mot de passe fort façon Safari : 3 groupes de 6, une majuscule, un chiffre (~71 bits).
   // rnd(n) doit renvoyer un entier aléatoire sans biais dans [0, n).
   function strongPassword(rnd) {
@@ -602,5 +646,6 @@
     toHex,
     strongPassword,
     readerUrl,
+    autocomplete,
   };
 });

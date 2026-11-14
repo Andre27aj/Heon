@@ -934,6 +934,48 @@ const { ipcRenderer, webFrame } = require('electron');
     );
   }
 
+  // =====================================================================
+  // 8. Pré-connexion : un lien survolé (ou pressé) ouvre déjà sa connexion (DNS + TLS),
+  //    pour que la page suivante démarre sans attendre. Rien n'est chargé ni envoyé au site.
+  // =====================================================================
+  {
+    let hoverT = 0;
+    let lastOrigin = '';
+    const hrefOf = (e) => {
+      const a = e.composedPath().find((n) => n instanceof HTMLAnchorElement || (n instanceof Element && n.localName === 'area'));
+      const href = a && a.href;
+      return href && /^https?:/i.test(href) ? href : null;
+    };
+    const send = (href) => {
+      let o;
+      try {
+        o = new URL(href).origin;
+      } catch (_) {
+        return;
+      }
+      if (o === lastOrigin || o === location.origin) return; // même site : la connexion est déjà ouverte
+      lastOrigin = o;
+      ipcRenderer.send('net:preconnect-link', href);
+    };
+    document.addEventListener(
+      'mouseover',
+      (e) => {
+        clearTimeout(hoverT);
+        const href = hrefOf(e);
+        if (href) hoverT = setTimeout(() => send(href), 60);
+      },
+      { capture: true, passive: true }
+    );
+    document.addEventListener(
+      'pointerdown',
+      (e) => {
+        const href = e.button === 0 || e.button === 1 ? hrefOf(e) : null;
+        if (href) send(href);
+      },
+      { capture: true, passive: true }
+    );
+  }
+
   // ---------- démarrage + mises à jour à chaud ----------
   const applyAll = () => modules.forEach((m) => m.apply(cfg));
   applyAll();

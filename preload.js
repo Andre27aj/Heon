@@ -47,6 +47,7 @@ contextBridge.exposeInMainWorld('arco', {
   accentColor: () => ipcRenderer.invoke('system:accent'),
   widevine: () => ipcRenderer.invoke('widevine:status'),
   engine: (refresh) => ipcRenderer.invoke('engine:status', !!refresh),
+  preconnect: (urls, partition) => ipcRenderer.send('net:preconnect', urls, partition || ''),
   addons: {
     get: () => ipcRenderer.invoke('arco-addons:get'),
     set: (key, value) => ipcRenderer.invoke('arco-addons:set', key, value),

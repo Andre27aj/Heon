@@ -337,3 +337,19 @@ test('engine-status : branche maintenue, correctif, branche abandonnée', () => 
   assert.match(E.describe(old), /plus maintenu/);
   assert.strictEqual(E.analyze(feed, 'garbage'), null);
 });
+
+test('autocomplete : complète vers un site visité au moins 2 fois', () => {
+  const H = [
+    { url: 'https://www.youtube.com/watch?v=1', visits: 3 },
+    { url: 'https://github.com/', visits: 5 },
+    { url: 'https://github.com/Andre27aj/Heon', visits: 3 },
+    { url: 'https://gitlab.com/', visits: 1 },
+  ];
+  assert.strictEqual(C.autocomplete('you', H).rest, 'tube.com');
+  assert.strictEqual(C.autocomplete('git', H).url, 'https://github.com/');
+  assert.strictEqual(C.autocomplete('github.com/a', H).url, 'https://github.com/Andre27aj/Heon');
+  assert.strictEqual(C.autocomplete('gitl', H), null); // 1 seule visite
+  assert.strictEqual(C.autocomplete('github.com', H), null); // déjà complet
+  assert.strictEqual(C.autocomplete('a b', H), null);
+  assert.strictEqual(C.autocomplete('javascript:x', H), null);
+});

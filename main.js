@@ -391,6 +391,35 @@ ipcMain.on('nav:swipe', (e, d) => {
   sendTo(e.sender, 'swipe', { wcId: e.sender.id, dir, p: can ? Math.max(0, Math.min(1, Number(d.p) || 0)) : 0, done: !!d.done && can });
   if (d.done && can) goNav(e.sender, dir);
 });
+// Pré-connexion (comme Chrome) : DNS + TCP + TLS ouverts avant le clic, pour que la page arrive tout de suite.
+// Limité aux adresses http(s), une fois par origine toutes les 10 s.
+const preconnected = new Map(); // `${partition}|${origin}` -> horodatage
+function preconnect(ses, partition, url, sockets = 1) {
+  let origin;
+  try {
+    const u = new URL(String(url || ''));
+    if (u.protocol !== 'https:' && u.protocol !== 'http:') return;
+    origin = u.origin;
+  } catch (_) {
+    return;
+  }
+  const key = `${partition}|${origin}`;
+  const now = Date.now();
+  if (now - (preconnected.get(key) || 0) < 10e3) return;
+  preconnected.set(key, now);
+  if (preconnected.size > 500) for (const [k, t] of preconnected) if (now - t > 10e3) preconnected.delete(k);
+  try {
+    ses.preconnect({ url: origin, numSockets: Math.max(1, Math.min(4, sockets | 0)) });
+  } catch (_) {
+    /* session détruite */
+  }
+}
+// depuis une page : lien survolé ou pressé (session de l'onglet)
+ipcMain.on('net:preconnect-link', (e, url) => {
+  if (e.sender.getType() !== 'webview' || !e.sender.session) return;
+  preconnect(e.sender.session, e.sender.session.storagePath || 'mem', url);
+});
+
 ipcMain.on('peek:request', (e, url) => {
   if (!fromTabMainFrame(e) || !/^https?:/i.test(String(url || ''))) return;
   sendTo(e.sender, 'peek:open', { url: String(url), wcId: e.sender.id });
@@ -617,6 +646,13 @@ const uiOn = (ch, fn) =>
     e.returnValue = null;
   });
 const winOf = (e) => BrowserWindow.fromWebContents(e.sender) || activeWin();
+// depuis la barre de commande : URLs proposées (session de l'espace)
+uiOn('net:preconnect', (_e, urls, partition) => {
+  const p = String(partition || '');
+  if (p && !PARTITION_RE.test(p)) return;
+  const ses = p ? session.fromPartition(p) : session.defaultSession;
+  for (const u of (Array.isArray(urls) ? urls : [urls]).slice(0, 3)) preconnect(ses, p, u);
+});
 const syncOthers = (e, channel, data) => {
   for (const w of windows) if (alive(w) && w.webContents !== e.sender && !privateWins.has(w)) w.webContents.send(channel, data);
 };
