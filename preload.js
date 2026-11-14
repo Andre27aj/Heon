@@ -17,6 +17,7 @@ const CHANNELS = new Set([
   'update:ready',
   'security:blocked',
   'ext:installed',
+  'swipe',
 ]);
 
 contextBridge.exposeInMainWorld('arco', {
@@ -40,6 +41,9 @@ contextBridge.exposeInMainWorld('arco', {
   print: (wcId) => ipcRenderer.send('page:print', wcId),
   newWindow: () => ipcRenderer.send('window:new'),
   privateWindow: () => ipcRenderer.send('window:private'),
+  share: (url) => ipcRenderer.send('share:url', url),
+  handoff: (url) => ipcRenderer.send('handoff:set', url),
+  accentColor: () => ipcRenderer.invoke('system:accent'),
   widevine: () => ipcRenderer.invoke('widevine:status'),
   addons: {
     get: () => ipcRenderer.invoke('arco-addons:get'),
@@ -66,6 +70,7 @@ contextBridge.exposeInMainWorld('arco', {
     list: () => ipcRenderer.invoke('downloads:list'),
     open: (id) => ipcRenderer.invoke('downloads:open', id),
     reveal: (id) => ipcRenderer.invoke('downloads:reveal', id),
+    quickLook: (id) => ipcRenderer.invoke('downloads:quicklook', id),
     action: (id, action) => ipcRenderer.invoke('downloads:action', id, action),
     clear: () => ipcRenderer.invoke('downloads:clear'),
   },

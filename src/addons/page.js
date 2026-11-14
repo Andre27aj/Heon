@@ -768,6 +768,93 @@ const { ipcRenderer, webFrame } = require('electron');
     });
   }
 
+  // =====================================================================
+  // 7. Gestes façon Safari / iPhone
+  //    - balayage horizontal à deux doigts : page précédente / suivante (flèche qui suit le doigt)
+  //    - appui long sur un lien : aperçu (Peek), comme le « toucher prolongé » d'iOS
+  // =====================================================================
+  {
+    // --- balayage ---
+    let acc = 0;
+    let idleT = 0;
+    let fired = false;
+    const canScrollX = (path, dir) => {
+      for (const el of path) {
+        if (!(el instanceof Element)) continue;
+        const cs = getComputedStyle(el);
+        if (!/(auto|scroll)/.test(cs.overflowX) || el.scrollWidth <= el.clientWidth + 1) continue;
+        if (dir < 0 ? el.scrollLeft > 0 : el.scrollLeft + el.clientWidth < el.scrollWidth - 1) return true;
+      }
+      const se = document.scrollingElement;
+      if (se && se.scrollWidth > se.clientWidth + 1 && (dir < 0 ? se.scrollLeft > 0 : se.scrollLeft + se.clientWidth < se.scrollWidth - 1)) return true;
+      return false;
+    };
+    const reset = () => {
+      if (acc) ipcRenderer.send('nav:swipe', { dir: acc < 0 ? -1 : 1, p: 0, done: false });
+      acc = 0;
+      fired = false;
+    };
+    window.addEventListener(
+      'wheel',
+      (e) => {
+        if (!isTop || e.ctrlKey || e.metaKey || Math.abs(e.deltaX) < Math.abs(e.deltaY) * 1.6 || !e.deltaX) return;
+        const dir = e.deltaX < 0 ? -1 : 1; // -1 : vers la gauche = page précédente
+        if (canScrollX(e.composedPath(), dir)) return reset();
+        clearTimeout(idleT);
+        idleT = setTimeout(reset, 220);
+        if (fired) return;
+        if (acc && Math.sign(acc) !== dir) acc = 0;
+        acc += e.deltaX;
+        const p = Math.min(1, Math.abs(acc) / 160);
+        ipcRenderer.send('nav:swipe', { dir, p, done: false });
+        if (p >= 1) {
+          fired = true;
+          ipcRenderer.send('nav:swipe', { dir, p: 1, done: true });
+        }
+      },
+      { passive: true, capture: true }
+    );
+
+    // --- appui long sur un lien → aperçu ---
+    let pressT = 0;
+    let start = null;
+    let suppressClick = false;
+    const cancel = () => {
+      clearTimeout(pressT);
+      start = null;
+    };
+    window.addEventListener(
+      'pointerdown',
+      (e) => {
+        if (e.button !== 0 || e.shiftKey || e.metaKey || e.ctrlKey || e.altKey || e.pointerType === 'touch') return;
+        const a = e.composedPath().find((n) => n instanceof HTMLAnchorElement && n.href);
+        if (!a || !/^https?:/i.test(a.href)) return;
+        start = { x: e.clientX, y: e.clientY };
+        pressT = setTimeout(() => {
+          if (!start) return;
+          suppressClick = true;
+          start = null;
+          ipcRenderer.send('peek:request', a.href);
+        }, 520);
+      },
+      true
+    );
+    window.addEventListener('pointermove', (e) => start && Math.hypot(e.clientX - start.x, e.clientY - start.y) > 8 && cancel(), true);
+    window.addEventListener('pointerup', cancel, true);
+    window.addEventListener('scroll', cancel, { capture: true, passive: true });
+    window.addEventListener('dragstart', cancel, true);
+    window.addEventListener(
+      'click',
+      (e) => {
+        if (!suppressClick) return;
+        suppressClick = false;
+        e.preventDefault();
+        e.stopImmediatePropagation();
+      },
+      true
+    );
+  }
+
   // ---------- démarrage + mises à jour à chaud ----------
   const applyAll = () => modules.forEach((m) => m.apply(cfg));
   applyAll();

@@ -1,5 +1,5 @@
 // Héon — process principal Electron
-const { app, BrowserWindow, ipcMain, Menu, shell, dialog, session, clipboard, webContents } = require('electron');
+const { app, BrowserWindow, ipcMain, Menu, shell, dialog, session, clipboard, webContents, ShareMenu, Notification, systemPreferences } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -377,6 +377,31 @@ app.on('web-contents-created', (_e, contents) => {
   });
 
   contents.on('context-menu', (_e, p) => pageMenu(contents, p));
+  // pincer pour zoomer (trackpad), comme dans Safari
+  contents.on('dom-ready', () => contents.setVisualZoomLevelLimits(1, 4).catch(() => {}));
+});
+
+// ---------- gestes (envoyés par src/addons/page.js depuis la page principale d'un onglet) ----------
+const fromTabMainFrame = (e) => e.sender.getType() === 'webview' && e.senderFrame === e.sender.mainFrame;
+ipcMain.on('nav:swipe', (e, d) => {
+  if (!fromTabMainFrame(e) || !d) return;
+  const dir = d.dir < 0 ? -1 : 1;
+  const can = canNav(e.sender, dir);
+  sendTo(e.sender, 'swipe', { wcId: e.sender.id, dir, p: can ? Math.max(0, Math.min(1, Number(d.p) || 0)) : 0, done: !!d.done && can });
+  if (d.done && can) goNav(e.sender, dir);
+});
+ipcMain.on('peek:request', (e, url) => {
+  if (!fromTabMainFrame(e) || !/^https?:/i.test(String(url || ''))) return;
+  sendTo(e.sender, 'peek:open', { url: String(url), wcId: e.sender.id });
+});
+
+// Handoff : la page affichée est proposée sur l'iPhone / l'iPad (et inversement)
+app.on('continue-activity', (e, type, _info, details) => {
+  const url = details && details.webpageURL;
+  if (type === 'NSUserActivityTypeBrowsingWeb' && /^https?:/i.test(url || '')) {
+    e.preventDefault();
+    openInMain(url);
+  }
 });
 
 function canNav(contents, dir) {
@@ -404,6 +429,7 @@ function pageMenu(contents, p) {
       { label: 'Ouvrir dans Peek (⇧ clic)', click: () => sendTo(contents, 'peek:open', { url: p.linkURL, wcId: contents.id }) },
       { label: 'Ouvrir le lien en split view', click: () => sendTo(contents, 'tab:open', { url: p.linkURL, split: true }) },
       { label: 'Copier le lien', click: () => clipboard.writeText(security.cleanUrl(p.linkURL) || p.linkURL) },
+      ...(isMac && /^https?:/i.test(p.linkURL) ? [{ label: 'Partager', role: 'shareMenu', sharingItem: { urls: [security.cleanUrl(p.linkURL) || p.linkURL] } }] : []),
       { label: 'Enregistrer le lien sous…', click: () => contents.downloadURL(p.linkURL) },
       sep
     );
@@ -438,6 +464,7 @@ function pageMenu(contents, p) {
       { label: 'Recharger', click: () => contents.reload() },
       sep,
       { label: 'Copier l’URL de la page', click: () => clipboard.writeText(security.cleanUrl(pageUrl) || pageUrl) },
+      ...(isMac && /^https?:/i.test(pageUrl) ? [{ label: 'Partager', role: 'shareMenu', sharingItem: { urls: [security.cleanUrl(pageUrl) || pageUrl] } }] : []),
       ...(/^https?:/i.test(pageUrl) && !/translate\.(goog|google)/.test(pageUrl) ? [{ label: 'Traduire la page en français', click: () => contents.loadURL(translateUrl(pageUrl)) }] : []),
       { label: 'Imprimer…', click: () => contents.print({}, () => {}) },
       sep
@@ -730,6 +757,21 @@ uiHandle('ext:load', async (e) => {
   }
 });
 
+// Partager (AirDrop, Messages, Mail, Notes…) : menu de partage natif de macOS
+uiOn('share:url', (e, url) => {
+  if (!isMac || !/^https?:/i.test(String(url || ''))) return;
+  new ShareMenu({ urls: [security.cleanUrl(url) || url] }).popup({ window: winOf(e) });
+});
+// Handoff : l'onglet affiché devient l'activité en cours (rien pour la navigation privée)
+uiOn('handoff:set', (e, url) => {
+  if (!isMac) return;
+  const w = BrowserWindow.fromWebContents(e.sender);
+  if (w && w !== BrowserWindow.getFocusedWindow()) return;
+  if (/^https?:/i.test(String(url || '')) && !(w && privateWins.has(w))) app.setUserActivity('NSUserActivityTypeBrowsingWeb', {}, String(url));
+  else app.invalidateCurrentActivity();
+});
+uiHandle('system:accent', () => (isMac && systemPreferences.getAccentColor ? systemPreferences.getAccentColor() : null));
+
 // Fenêtres
 uiOn('window:new', () => createWindow());
 uiOn('window:private', () => createPrivateWindow());
@@ -919,7 +961,31 @@ if (!app.requestSingleInstanceLock()) {
       },
     }); // le bloqueur se charge en arrière-plan
     passwords.init({ userData, isUi, getWin: activeWin, send: (ch, data, wc) => sendTo(wc, ch, data) });
-    downloads.init({ userData, isUi, broadcast: broadcastUi, getWin: activeWin });
+    downloads.init({
+      userData,
+      isUi,
+      broadcast: broadcastUi,
+      getWin: activeWin,
+      onDone: (d) => {
+        if (d.state !== 'completed') return;
+        if (isMac && app.dock) app.dock.downloadFinished(d.path); // la pile Téléchargements du Dock rebondit
+        // Héon en arrière-plan : notification macOS
+        if (!BrowserWindow.getFocusedWindow() && Notification.isSupported() && !d.private) {
+          const n = new Notification({ title: 'Téléchargement terminé', body: d.name, silent: false });
+          n.on('click', () => shell.showItemInFolder(d.path));
+          n.show();
+        }
+      },
+    });
+    // Dock : clic droit sur l'icône
+    if (isMac && app.dock) {
+      app.dock.setMenu(
+        Menu.buildFromTemplate([
+          { label: 'Nouvelle fenêtre', click: () => createWindow() },
+          { label: 'Nouvelle fenêtre de navigation privée', click: () => createPrivateWindow() },
+        ])
+      );
+    }
     extensions.init({
       isUi,
       getWin: activeWin,

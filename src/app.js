@@ -293,6 +293,30 @@ function setupChrome() {
     save();
     toast(`Extension « ${r.name} » ajoutée — bouton 🧩 en haut de la sidebar`, { ms: 5000, action: { label: 'Ouvrir', run: () => extensionsMenu($('#btn-ext')) } });
   });
+  // balayage à deux doigts : flèche qui suit le geste (comme Safari), puis page précédente / suivante
+  A.on('swipe', (d) => {
+    if (!d) return;
+    let pane = null;
+    for (const [, v] of views) if (safe(() => v.wv.getWebContentsId(), -1) === d.wcId) pane = v.pane;
+    if (!pane) return;
+    let el = pane.querySelector('.swipe-arrow');
+    if (!el) {
+      el = h('div', { class: 'swipe-arrow' }, icon('arrowLeft'));
+      pane.append(el);
+    }
+    el.classList.toggle('right', d.dir > 0);
+    el.replaceChildren(icon(d.dir > 0 ? 'arrowRight' : 'arrowLeft'));
+    el.style.setProperty('--p', d.p);
+    el.classList.toggle('show', d.p > 0.02);
+    el.classList.toggle('ready', d.p >= 1);
+    clearTimeout(el._t);
+    if (d.done || d.p === 0) el._t = setTimeout(() => el.classList.remove('show', 'ready'), d.done ? 260 : 0);
+  });
+  // Handoff : en revenant sur cette fenêtre, son onglet redevient l'activité proposée à l'iPhone
+  window.addEventListener('focus', () => A.handoff(ui.handoffUrl || null));
+  A.accentColor()
+    .then((c) => c && document.documentElement.style.setProperty('--accent', '#' + String(c).slice(0, 6)))
+    .catch(() => {});
   A.on('state:sync', applyRemoteState);
   A.on('history:sync', applyRemoteHistory);
   A.on('update:ready', (u) =>
@@ -366,7 +390,13 @@ function render() {
   layoutViews();
   updateNav();
   const t = state.tabs[activeId()];
-  document.title = t ? `${displayTitle(t)} — Héon` : 'Héon';
+  document.title = t ? `${displayTitle(t)} — Héon` : PRIVATE_WIN ? 'Navigation privée — Héon' : 'Héon';
+  // Handoff : l'onglet affiché est proposé sur l'iPhone / l'iPad (jamais en navigation privée)
+  const handoff = t && !PRIVATE_WIN && !isPrivateTab(t.id) && /^https?:/i.test(t.url) ? t.url : null;
+  if (handoff !== ui.handoffUrl) {
+    ui.handoffUrl = handoff;
+    if (document.hasFocus()) A.handoff(handoff);
+  }
 }
 
 function applyTheme() {
@@ -2161,6 +2191,7 @@ function actionList() {
       { label: 'Renommer l’onglet', icon: 'tab', run: () => renameTab(id) },
       { label: 'Rechercher dans la page', icon: 'search', hint: k('⌘F', 'Ctrl+F'), run: openFind },
       { label: 'Imprimer', icon: 'file', hint: k('⌘P', 'Ctrl+P'), run: printActive },
+      ...(isMac && /^https?:/i.test(t.url) ? [{ label: 'Partager… (AirDrop, Messages, Mail…)', icon: 'share', run: () => A.share(t.url) }] : []),
       ...(/^https?:/i.test(t.url) ? [{ label: 'Traduire la page', icon: 'translate', hint: k('⌥⌘T', 'Ctrl+Alt+T'), run: translateActive }] : []),
       ...(/^https?:/i.test(t.url) ? [{ label: `Booster ${C.hostOf(t.url)} (CSS / JS perso)`, icon: 'sparkle', run: () => openBoost() }] : []),
       ...(/^https?:/i.test(t.url) ? [{ label: 'Ouvrir dans Peek', icon: 'tab', run: () => openPeek(t.url) }] : []),
@@ -2987,7 +3018,10 @@ function openDownloads() {
               actions.push(d.paused ? btn('play', 'Reprendre', () => A.downloads.action(d.id, 'resume')) : btn('pause', 'Pause', () => A.downloads.action(d.id, 'pause')));
               actions.push(btn('x', 'Annuler', () => A.downloads.action(d.id, 'cancel')));
             } else {
-              if (d.state === 'completed' && d.exists !== false) actions.push(btn('search', 'Afficher dans le Finder', () => A.downloads.reveal(d.id)));
+              if (d.state === 'completed' && d.exists !== false) {
+                actions.push(btn('eye', 'Coup d’œil (barre d’espace)', () => A.downloads.quickLook(d.id)));
+                actions.push(btn('search', 'Afficher dans le Finder', () => A.downloads.reveal(d.id)));
+              }
               actions.push(btn('x', 'Retirer de la liste', () => A.downloads.action(d.id, 'remove')));
             }
             const row = h(
@@ -3004,6 +3038,15 @@ function openDownloads() {
               ...actions
             );
             if (d.state === 'completed' && d.exists !== false) row.addEventListener('dblclick', () => A.downloads.open(d.id).then(downloadResult));
+            // barre d'espace sur une ligne : Quick Look, comme dans le Finder
+            row.setAttribute('tabindex', '0');
+            row.addEventListener('keydown', (e) => {
+              if (e.key === ' ' && d.state === 'completed' && d.exists !== false) {
+                e.preventDefault();
+                A.downloads.quickLook(d.id);
+              }
+            });
+            row.addEventListener('mouseenter', () => row.focus({ preventScroll: true }));
             if (d.state === 'completed' && d.exists !== false) row.title = 'Double-clic pour ouvrir';
             return row;
           })

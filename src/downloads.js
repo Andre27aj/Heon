@@ -118,6 +118,11 @@ function attach(ses) {
       d.end = Date.now();
       if (state === 'completed') quarantine(d.path, d.url);
       broadcast('downloads:done', { id, name: d.name, state, path: d.path });
+      try {
+        onDone(d);
+      } catch (_) {
+        /* Dock / notification indisponibles */
+      }
       push(true);
       save();
     });
@@ -175,6 +180,14 @@ function setupIpc() {
     push(true);
     return true;
   });
+  // Quick Look (barre d'espace dans le Finder)
+  ipcMain.handle('downloads:quicklook', (e, id) => {
+    const d = isUi(e) && find(id);
+    if (!d || !fs.existsSync(d.path)) return false;
+    const w = BrowserWindow.fromWebContents(e.sender);
+    if (w) w.previewFile(d.path, d.name);
+    return true;
+  });
   ipcMain.handle('downloads:clear', (e) => {
     if (!isUi(e)) return false;
     list = list.filter((d) => d.state === 'progressing');
@@ -184,9 +197,11 @@ function setupIpc() {
   });
 }
 
+let onDone = () => {};
 function init(opts) {
   dataDir = opts.userData;
   isUi = opts.isUi;
+  if (opts.onDone) onDone = opts.onDone;
   broadcast = opts.broadcast;
   getWin = opts.getWin;
   load();
