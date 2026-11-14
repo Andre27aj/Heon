@@ -53,7 +53,13 @@ function newer(a, b) {
 // ---------- canal local ----------
 async function checkLocal(own) {
   if (!own.source) return null;
-  const candidate = path.join(own.source, 'dist', process.arch === 'arm64' ? 'mac-arm64' : 'mac', path.basename(bundlePath()));
+  const distDir = path.join(own.source, 'dist', process.arch === 'arm64' ? 'mac-arm64' : 'mac');
+  let candidate = path.join(distDir, path.basename(bundlePath()));
+  if (!fs.existsSync(candidate)) {
+    const any = (fs.existsSync(distDir) ? fs.readdirSync(distDir) : []).find((n) => n.endsWith('.app'));
+    if (!any) return null;
+    candidate = path.join(distDir, any);
+  }
   const info = readInfo(candidate);
   if (!info || !(info.builtAt > own.builtAt) || path.resolve(candidate) === bundlePath()) return null;
   const [mine, theirs] = await Promise.all([codesignInfo(bundlePath()), codesignInfo(candidate)]);
