@@ -82,6 +82,8 @@ Code : `src/addons/main.js` (process principal : config, bloqueur, sessions) et 
 | ⌥⌘R | Mode lecture |
 | ⌘P | Imprimer |
 | ⇧ clic | Ouvrir le lien dans Peek |
+| ⌘ clic (ou clic molette) | Ouvrir le lien dans un nouvel onglet en arrière-plan, même sur les sites qui gèrent leurs liens en JavaScript |
+| ⇧⌘ clic | Ouvrir le lien dans un nouvel onglet et y aller |
 | ⌘N | Nouvelle fenêtre |
 | ⇧⌘N | Fenêtre de navigation privée |
 | ⌃⌘N | Nouvel espace |

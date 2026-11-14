@@ -976,6 +976,38 @@ const { ipcRenderer, webFrame } = require('electron');
     );
   }
 
+  // =====================================================================
+  // 9. ⌘+clic (ou clic molette) sur un lien : nouvel onglet en arrière-plan, sans quitter la page.
+  //    Les liens ordinaires le font déjà, mais beaucoup de sites (React, applis web) gèrent leurs
+  //    liens en JavaScript et changent alors la page courante : on passe avant eux.
+  //    ⌘+Maj+clic : nouvel onglet affiché tout de suite (comme Chrome et Safari).
+  // =====================================================================
+  {
+    const mac = navigator.platform.startsWith('Mac');
+    const linkOf = (e) => {
+      const a = e.composedPath().find((n) => n instanceof HTMLAnchorElement || (n instanceof Element && n.localName === 'area'));
+      if (!a || a.hasAttribute('download')) return null;
+      const href = a.href;
+      if (!href || !/^https?:/i.test(href)) return null;
+      // simple ancre dans la même page (#section) : on laisse le site faire
+      const here = location.href.split('#')[0];
+      if (href.includes('#') && href.split('#')[0] === here) return null;
+      return href;
+    };
+    const onClick = (e) => {
+      if (!e.isTrusted || e.altKey) return; // ⌥+clic = télécharger
+      const mod = e.type === 'auxclick' ? e.button === 1 : e.button === 0 && (mac ? e.metaKey : e.ctrlKey);
+      if (!mod) return;
+      const href = linkOf(e);
+      if (!href) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      ipcRenderer.send('link:open-tab', href, !!e.shiftKey);
+    };
+    window.addEventListener('click', onClick, true);
+    window.addEventListener('auxclick', onClick, true);
+  }
+
   // ---------- démarrage + mises à jour à chaud ----------
   const applyAll = () => modules.forEach((m) => m.apply(cfg));
   applyAll();

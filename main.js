@@ -420,6 +420,15 @@ ipcMain.on('net:preconnect-link', (e, url) => {
   preconnect(e.sender.session, e.sender.session.storagePath || 'mem', url);
 });
 
+// ⌘+clic sur un lien dans une page (src/addons/page.js) : onglet en arrière-plan,
+// ou affiché si Maj est aussi enfoncé. Seuls de vrais clics (isTrusted) l'envoient.
+ipcMain.on('link:open-tab', (e, url, foreground) => {
+  if (e.sender.getType() !== 'webview') return;
+  const u = String(url || '');
+  if (!/^https?:/i.test(u) || u.length > 8192) return;
+  sendTo(e.sender, 'tab:open', { url: u, background: !foreground });
+});
+
 ipcMain.on('peek:request', (e, url) => {
   if (!fromTabMainFrame(e) || !/^https?:/i.test(String(url || ''))) return;
   sendTo(e.sender, 'peek:open', { url: String(url), wcId: e.sender.id });
