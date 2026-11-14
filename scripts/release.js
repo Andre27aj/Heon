@@ -69,6 +69,17 @@ function main() {
   const build = JSON.parse(fs.readFileSync(path.join(app, 'Contents', 'Resources', 'arco-build.json'), 'utf8'));
   if (build.source || build.channel !== 'github') throw new Error('arco-build.json contient un chemin local : arrêt.');
 
+  step('Vérification : l’app démarre');
+  {
+    const { spawnSync } = require('child_process');
+    // Démarre l'app 8 s. Un plantage (signal, code ≠ 0) arrête tout. Si une autre instance tourne déjà,
+    // celle-ci lui passe la main et quitte avec le code 0 : c'est aussi un démarrage réussi.
+    const exe = path.join(app, 'Contents', 'MacOS', fs.readdirSync(path.join(app, 'Contents', 'MacOS'))[0]);
+    const r = spawnSync('/bin/sh', ['-c', `"${exe}" >/dev/null 2>&1 & P=$!; sleep 8; if kill -0 $P 2>/dev/null; then kill $P; exit 0; fi; wait $P; exit $?`]);
+    if (r.status !== 0) throw new Error(`L’app plante au démarrage (code ${r.status}) : rien n’est publié.`);
+    console.log('  ✓ démarre correctement');
+  }
+
   step('Archives');
   const zip = path.join(OUT, `${base}.zip`);
   sh('/usr/bin/ditto', ['-c', '-k', '--sequesterRsrc', '--keepParent', app, zip]);
