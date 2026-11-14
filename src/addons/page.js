@@ -569,7 +569,7 @@ const { ipcRenderer, webFrame } = require('electron');
         const key = username + '\u0000' + pw.value;
         if (key === lastSent) return;
         lastSent = key;
-        ipcRenderer.send('pw:captured', { username, password: pw.value });
+        ipcRenderer.send('pw:captured', { username, password: pw.value, generated: !!generated && pw.value === generated });
       }
       const onSubmit = (e) => capture(e.target instanceof HTMLFormElement ? e.target : document);
       const onClick = (e) => {
@@ -602,11 +602,13 @@ const { ipcRenderer, webFrame } = require('electron');
         if (menu) menu.host.remove();
         menu = null;
       }
-      function openMenu(field, list) {
+      // coque du menu (shadow DOM fermé : la page ne peut ni le lire ni le styler)
+      function menuShell(field, title) {
         closeMenu();
         const host = document.createElement('arco-pw');
         host.style.cssText = 'all:initial;position:fixed;z-index:2147483647;top:0;left:0';
         const root = host.attachShadow({ mode: 'closed' });
+        const box = mk('div', { class: 'm' }, mk('div', { class: 'h', text: title }));
         root.append(
           styleTag(`
           .m{min-width:220px;max-width:320px;padding:4px;border-radius:12px;background:rgba(250,250,252,.96);color:#111;
@@ -618,39 +620,116 @@ const { ipcRenderer, webFrame } = require('electron');
           button:hover,button:focus-visible{background:rgba(127,127,140,.16)}
           .k{width:26px;height:26px;border-radius:7px;display:grid;place-items:center;background:rgba(127,127,140,.16);font-size:13px;flex:none}
           .u{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-          .s{font-size:11px;opacity:.55;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}`),
-          mk('div', { class: 'm' }, mk('div', { class: 'h', text: 'Héon — mots de passe' }))
+          .s{font-size:11px;opacity:.55;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+          .g{font:600 13px/1.2 ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:.02em;opacity:1;color:#1a7f37}
+          @media (prefers-color-scheme: dark){.g{color:#5fd47a}}
+          .t{min-width:0}`),
+          box
         );
-        const box = root.querySelector('.m');
-        for (const a of list.slice(0, 6)) {
-          const b = document.createElement('button');
-          const k = document.createElement('span');
-          k.className = 'k';
-          k.textContent = '🔑';
-          const t = document.createElement('span');
-          t.style.minWidth = '0';
-          const u = document.createElement('div');
-          u.className = 'u';
-          u.textContent = a.username || '(sans identifiant)';
-          const s = document.createElement('div');
-          s.className = 's';
-          s.textContent = a.site;
-          t.append(u, s);
-          b.append(k, t);
-          b.addEventListener('mousedown', (e) => e.preventDefault()); // garde le focus sur le champ
-          b.addEventListener('click', () => fill(field, a.id));
-          box.append(b);
-        }
         for (const t of ['mousedown', 'click', 'pointerdown']) host.addEventListener(t, (e) => e.stopPropagation());
-        document.documentElement.appendChild(host);
-        const r = field.getBoundingClientRect();
-        const below = r.bottom + 6 + box.offsetHeight < innerHeight;
-        host.style.transform = `translate(${Math.max(6, Math.min(r.left, innerWidth - box.offsetWidth - 6))}px, ${below ? r.bottom + 6 : Math.max(6, r.top - box.offsetHeight - 6)}px)`;
-        menu = { host, field };
+        return { host, box, show() {
+          document.documentElement.appendChild(host);
+          const r = field.getBoundingClientRect();
+          const below = r.bottom + 6 + box.offsetHeight < innerHeight;
+          host.style.transform = `translate(${Math.max(6, Math.min(r.left, innerWidth - box.offsetWidth - 6))}px, ${below ? r.bottom + 6 : Math.max(6, r.top - box.offsetHeight - 6)}px)`;
+          menu = { host, field };
+        } };
       }
+      function menuItem(iconText, title, sub, subClass, onPick) {
+        const b = mk('button', null, mk('span', { class: 'k', text: iconText }), mk('span', { class: 't' }, mk('div', { class: 'u', text: title }), mk('div', { class: 's' + (subClass ? ' ' + subClass : ''), text: sub })));
+        b.addEventListener('mousedown', (e) => e.preventDefault()); // garde le focus sur le champ
+        b.addEventListener('click', onPick);
+        return b;
+      }
+      function openMenu(field, list) {
+        const m = menuShell(field, 'Héon — mots de passe');
+        for (const a of list.slice(0, 6)) m.box.append(menuItem('🔑', a.username || '(sans identifiant)', a.site, '', () => fill(field, a.id)));
+        m.show();
+      }
+
+      // --- mot de passe fort (comme Safari : « kidfu7-xyqTep-mophaz ») ---
+      function rnd(n) {
+        // tirage sans biais
+        const a = new Uint32Array(1);
+        const lim = Math.floor(0x100000000 / n) * n;
+        let x;
+        do {
+          crypto.getRandomValues(a);
+          x = a[0];
+        } while (x >= lim);
+        return x % n;
+      }
+      function strongPassword(max) {
+        const L = 'abcdefghijkmnopqrstuvwxyz';
+        const D = '23456789';
+        if (max && max < 20) {
+          // champ limité : alphanumérique dense, au moins une majuscule et un chiffre
+          const A = L + L.toUpperCase() + D;
+          const n = Math.max(8, max);
+          const c = Array.from({ length: n }, () => A[rnd(A.length)]);
+          c[rnd(n)] = D[rnd(D.length)];
+          let up;
+          do up = rnd(n);
+          while (/\d/.test(c[up]));
+          c[up] = L[rnd(L.length)].toUpperCase();
+          return c.join('').slice(0, max);
+        }
+        const c = Array.from({ length: 18 }, () => L[rnd(L.length)]);
+        const dig = rnd(18);
+        let up;
+        do up = rnd(18);
+        while (up === dig);
+        c[dig] = D[rnd(D.length)];
+        c[up] = c[up].toUpperCase();
+        return [c.slice(0, 6), c.slice(6, 12), c.slice(12)].map((g) => g.join('')).join('-');
+      }
+      const NEW_RE = /new|nouv|confirm|repeat|retype|again|verif|create|cr[ée]e|choos|choisi|regist|inscri|sign.?up|join/i;
+      const OLD_RE = /current|old|actuel|ancien|existing/i;
+      const labelOf = (el) => `${el.name} ${el.id} ${el.placeholder} ${el.getAttribute('aria-label') || ''}`;
+      const isCurrentPw = (el) => el.autocomplete === 'current-password' || OLD_RE.test(labelOf(el));
+      function isNewPw(el) {
+        if (!isPw(el) || isCurrentPw(el)) return false;
+        if (el.autocomplete === 'new-password') return true;
+        if (NEW_RE.test(labelOf(el))) return true;
+        const scope = scopeOf(el);
+        if ([...scope.querySelectorAll('input[type=password]')].filter(visible).length >= 2) return true;
+        const f = el.form;
+        return !!(f && NEW_RE.test(`${f.id} ${f.name} ${f.getAttribute('action') || ''} ${f.className}`));
+      }
+      let generated = '';
+      function useGenerated(field, pw) {
+        generated = pw;
+        const targets = [...scopeOf(field).querySelectorAll('input[type=password]')].filter((i) => visible(i) && !isCurrentPw(i) && (i === field || !i.value));
+        for (const t of targets) setValue(t, pw);
+        setValue(field, pw);
+        closeMenu();
+        // enregistré tout de suite : si l'inscription échoue après, le mot de passe n'est pas perdu
+        const u = userFieldFor(field);
+        ipcRenderer.send('pw:captured', { username: (u && u.value) || lastUser(), password: pw, generated: true });
+        lastSent = ((u && u.value) || lastUser()) + '\u0000' + pw;
+      }
+      function openGenMenu(field) {
+        const max = field.maxLength > 0 ? field.maxLength : 0;
+        let pw = strongPassword(max);
+        const m = menuShell(field, 'Héon — mot de passe fort');
+        const sub = () => m.box.querySelector('.s.g');
+        m.box.append(
+          menuItem('🔐', 'Utiliser un mot de passe fort', pw, 'g', () => useGenerated(field, pw)),
+          menuItem('↻', 'En générer un autre', 'Enregistré automatiquement dans Héon', '', () => {
+            pw = strongPassword(max);
+            sub().textContent = pw;
+          })
+        );
+        m.show();
+      }
+
       const onFocus = async (e) => {
         const el = e.composedPath()[0];
         if (!(el instanceof HTMLInputElement) || el.readOnly || el.disabled) return;
+        if (isNewPw(el)) {
+          if (!el.value || el.value === generated) openGenMenu(el);
+          return;
+        }
         const relevant = isPw(el) || (isUserish(el) && (pwFieldFor(el) || /username|email/.test(el.autocomplete || '')));
         if (!relevant || el.autocomplete === 'new-password') return;
         const list = await query();

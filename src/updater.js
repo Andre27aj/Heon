@@ -167,4 +167,6 @@ function init(opts) {
   setInterval(check, (ownInfo() || {}).channel === 'github' ? 3600e3 : 10 * 60e3).unref();
 }
 
-module.exports = { init, check, newer, RELEASE_PUBLIC_KEY };
+const channel = () => (ownInfo() || {}).channel || (app.isPackaged ? 'local' : 'dev');
+
+module.exports = { init, check, newer, channel, RELEASE_PUBLIC_KEY };

@@ -2,7 +2,7 @@
 // Chiffrés avec safeStorage (clé gardée dans le trousseau macOS), stockés dans passwords.json.
 // Les pages (src/addons/page.js, monde isolé) ne reçoivent un mot de passe que pour l'origine
 // réelle de la frame qui le demande (vérifiée ici, côté navigateur) et après un clic de l'utilisateur.
-const { ipcMain, safeStorage, systemPreferences, dialog, clipboard } = require('electron');
+const { app, ipcMain, safeStorage, systemPreferences, dialog, clipboard, shell } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
@@ -32,14 +32,23 @@ function save() {
     console.error('passwords: save failed', e);
   }
 }
-const enc = (s) => safeStorage.encryptString(String(s)).toString('base64');
-const dec = (b) => {
+// API asynchrone (les méthodes synchrones disparaissent avec Electron 46). Même clé du trousseau
+// « Arco Safe Storage » : les mots de passe chiffrés avant restent lisibles.
+let availableP = null;
+const available = () => (availableP ||= Promise.resolve(safeStorage.isAsyncEncryptionAvailable()).catch(() => false));
+const enc = async (s) => (await safeStorage.encryptStringAsync(String(s))).toString('base64');
+async function dec(b, entry) {
   try {
-    return safeStorage.decryptString(Buffer.from(b, 'base64'));
+    const { result, shouldReEncrypt } = await safeStorage.decryptStringAsync(Buffer.from(b, 'base64'));
+    if (shouldReEncrypt && entry) {
+      entry.password = await enc(result);
+      save();
+    }
+    return result;
   } catch (_) {
     return null;
   }
-};
+}
 
 // ---------- origines ----------
 let getDomain = (h) => h;
@@ -78,42 +87,50 @@ const frameOrigin = (e) => originOf((e.senderFrame && e.senderFrame.url) || '');
 // ---------- IPC pages ----------
 function setupIpc() {
   // Liste des identifiants (jamais les mots de passe) pour la frame qui demande
-  ipcMain.handle('pw:query', (e) => {
+  ipcMain.handle('pw:query', async (e) => {
     const origin = frameOrigin(e);
-    if (!origin || !safeStorage.isEncryptionAvailable()) return [];
+    if (!origin || !(await available())) return [];
     return matches(origin).map((x) => ({ id: x.id, username: x.username, site: new URL(x.origin).hostname }));
   });
   // Mot de passe d'un compte : uniquement si le compte correspond à l'origine de la frame
-  ipcMain.handle('pw:fill', (e, id) => {
+  ipcMain.handle('pw:fill', async (e, id) => {
     const origin = frameOrigin(e);
     if (!origin) return null;
     const x = matches(origin).find((m) => m.id === id);
     if (!x) return null;
-    const password = dec(x.password);
+    const password = await dec(x.password, x);
     if (password == null) return null;
     x.used = Date.now();
     save();
     return { username: x.username, password };
   });
   // Formulaire envoyé avec un mot de passe : proposer de l'enregistrer
-  ipcMain.on('pw:captured', (e, data) => {
+  ipcMain.on('pw:captured', async (e, data) => {
     const origin = frameOrigin(e);
     if (!origin || !data || typeof data.password !== 'string' || !data.password || data.password.length > 512) return;
-    if (!safeStorage.isEncryptionAvailable() || db.never.includes(origin)) return;
-    if (e.sender.session && !e.sender.session.isPersistent()) return; // espace privé : rien n'est gardé
     const username = String(data.username || '').slice(0, 256);
+    const priv = e.sender.session && !e.sender.session.isPersistent();
+    if (!(await available())) return;
+    // mot de passe fort proposé par Héon : enregistré d'office (sauf en navigation privée, où l'on demande)
+    if (data.generated && !priv) {
+      const r = await saveGenerated(origin, username, data.password);
+      if (r) sendUI('pw:offer', { saved: true, host: hostOf(origin), username: r.username, update: r.updated }, e.sender);
+      return;
+    }
+    if (priv && !data.generated) return; // espace privé : rien n'est gardé
+    if (db.never.includes(origin)) return;
     const existing = db.entries.find((x) => x.origin === origin && x.username === username);
-    if (existing && dec(existing.password) === data.password) return; // déjà connu
+    if (existing && (await dec(existing.password, existing)) === data.password) return; // déjà connu
     for (const [k, p] of pending) if (p.origin === origin && p.username === username) pending.delete(k);
     const id = crypto.randomUUID();
-    pending.set(id, { origin, username, password: data.password });
+    pending.set(id, { origin, username, password: data.password, generated: !!data.generated });
     setTimeout(() => pending.delete(id), 5 * 60e3);
-    sendUI('pw:offer', { id, host: hostOf(origin), username, update: !!existing }, e.sender); // vers la fenêtre de cet onglet
+    sendUI('pw:offer', { id, host: hostOf(origin), username, update: !!existing, generated: !!data.generated }, e.sender); // vers la fenêtre de cet onglet
   });
 
   // ---------- IPC interface de Héon ----------
   const fromArco = (e) => isUi(e);
-  ipcMain.handle('pw:answer', (e, id, answer) => {
+  ipcMain.handle('pw:answer', async (e, id, answer) => {
     if (!fromArco(e)) return false;
     const p = pending.get(id);
     pending.delete(id);
@@ -122,16 +139,18 @@ function setupIpc() {
       if (!db.never.includes(p.origin)) db.never.push(p.origin);
     } else if (answer === 'save') {
       const existing = db.entries.find((x) => x.origin === p.origin && x.username === p.username);
-      if (existing) Object.assign(existing, { password: enc(p.password), updated: Date.now() });
-      else db.entries.push({ id: crypto.randomUUID(), origin: p.origin, username: p.username, password: enc(p.password), created: Date.now(), updated: Date.now() });
+      const password = await enc(p.password);
+      if (existing) Object.assign(existing, { password, updated: Date.now() });
+      else db.entries.push({ id: crypto.randomUUID(), origin: p.origin, username: p.username, password, created: Date.now(), updated: Date.now() });
     }
     save();
     return true;
   });
-  ipcMain.handle('pw:list', (e) => {
+  ipcMain.handle('pw:list', async (e) => {
     if (!fromArco(e)) return null;
     return {
-      available: safeStorage.isEncryptionAvailable(),
+      available: await available(),
+      applePasswords: fs.existsSync(APPLE_PASSWORDS),
       entries: db.entries.map((x) => ({ id: x.id, host: hostOf(x.origin), origin: x.origin, username: x.username, updated: x.updated || x.created })).sort((a, b) => a.host.localeCompare(b.host)),
       never: [...db.never],
     };
@@ -142,7 +161,7 @@ function setupIpc() {
     const x = db.entries.find((m) => m.id === id);
     if (!x) return null;
     if (!(await unlock(copy ? 'copier un mot de passe' : 'afficher un mot de passe'))) return { denied: true };
-    const password = dec(x.password);
+    const password = await dec(x.password, x);
     if (password == null) return null;
     if (copy) {
       clipboard.writeText(password);
@@ -164,20 +183,116 @@ function setupIpc() {
     save();
     return true;
   });
-  ipcMain.handle('pw:import-csv', async (e) => {
+  ipcMain.handle('pw:import-csv', async (e, source) => {
     if (!fromArco(e)) return null;
+    const apple = source === 'apple';
     const r = await dialog.showOpenDialog(getWin(), {
-      title: 'Fichier CSV exporté (Chrome, Safari, Firefox, Bitwarden, 1Password…)',
+      title: apple ? 'Fichier exporté depuis l’app Mots de passe' : 'Fichier CSV exporté (Mots de passe d’Apple, Chrome, Firefox, Bitwarden, 1Password…)',
+      defaultPath: app.getPath('downloads'),
       properties: ['openFile'],
       filters: [{ name: 'CSV', extensions: ['csv'] }],
     });
     if (r.canceled || !r.filePaths[0]) return { error: 'cancel' };
     try {
-      return importCsv(fs.readFileSync(r.filePaths[0], 'utf8'));
+      const res = await importCsv(fs.readFileSync(r.filePaths[0], 'utf8'));
+      if (!res.error) plainFile = r.filePaths[0]; // fichier en clair : on proposera de le mettre à la corbeille
+      return { ...res, file: path.basename(r.filePaths[0]) };
     } catch (err) {
       return { error: err.message };
     }
   });
+
+  // Export au format de l'app Mots de passe d'Apple (Title,URL,Username,Password,Notes,OTPAuth),
+  // que Mots de passe, Safari, Chrome, Firefox et Bitwarden savent tous importer.
+  ipcMain.handle('pw:export-csv', async (e) => {
+    if (!fromArco(e)) return null;
+    if (!db.entries.length) return { error: 'Aucun mot de passe à exporter.' };
+    if (!(await unlock('exporter tes mots de passe'))) return { error: 'cancel' };
+    const r = await dialog.showSaveDialog(getWin(), {
+      title: 'Exporter les mots de passe',
+      defaultPath: path.join(app.getPath('downloads'), 'Mots de passe Héon.csv'),
+      filters: [{ name: 'CSV', extensions: ['csv'] }],
+    });
+    if (r.canceled || !r.filePath) return { error: 'cancel' };
+    const rows = [['Title', 'URL', 'Username', 'Password', 'Notes', 'OTPAuth']];
+    let skipped = 0;
+    for (const x of db.entries) {
+      const password = await dec(x.password, x);
+      if (password == null) {
+        skipped++;
+        continue;
+      }
+      rows.push([`${hostOf(x.origin)} (${x.username || ''})`, x.origin + '/', x.username || '', password, '', '']);
+    }
+    try {
+      fs.writeFileSync(r.filePath, toCsv(rows), { mode: 0o600 });
+    } catch (err) {
+      return { error: err.message };
+    }
+    plainFile = r.filePath;
+    return { count: rows.length - 1, skipped, file: path.basename(r.filePath) };
+  });
+
+  // Met à la corbeille le dernier fichier en clair importé/exporté (jamais un autre chemin)
+  ipcMain.handle('pw:trash-plain', async (e) => {
+    if (!fromArco(e) || !plainFile) return false;
+    const f = plainFile;
+    plainFile = null;
+    try {
+      await shell.trashItem(f);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  });
+  ipcMain.handle('pw:reveal-plain', (e) => {
+    if (!fromArco(e) || !plainFile || !fs.existsSync(plainFile)) return false;
+    shell.showItemInFolder(plainFile);
+    return true;
+  });
+
+  ipcMain.handle('pw:open-apple', async (e) => {
+    if (!fromArco(e)) return false;
+    if (!fs.existsSync(APPLE_PASSWORDS)) return false;
+    return !(await shell.openPath(APPLE_PASSWORDS));
+  });
+}
+
+const APPLE_PASSWORDS = '/System/Applications/Passwords.app';
+
+// Enregistre un mot de passe généré. Il est d'abord envoyé au moment où on l'utilise (identifiant
+// parfois encore vide), puis à l'envoi du formulaire : on complète alors la même entrée au lieu d'en créer une 2e.
+async function saveGenerated(origin, username, password) {
+  const now = Date.now();
+  for (const x of db.entries) {
+    if (x.origin !== origin || !x.generated || now - (x.created || 0) > 30 * 60e3) continue;
+    if ((await dec(x.password, x)) !== password) continue;
+    if (username && x.username !== username) {
+      // un compte du même nom existe déjà : son ancien mot de passe est remplacé
+      const dup = db.entries.find((y) => y !== x && y.origin === origin && y.username === username);
+      if (dup) db.entries = db.entries.filter((y) => y !== dup);
+      x.username = username;
+      x.updated = now;
+      save();
+      return { username, updated: !!dup };
+    }
+    return null; // rien de neuf
+  }
+  const enc_ = await enc(password);
+  const existing = db.entries.find((x) => x.origin === origin && x.username === username);
+  if (existing) Object.assign(existing, { password: enc_, updated: now, generated: true, created: now });
+  else db.entries.push({ id: crypto.randomUUID(), origin, username, password: enc_, created: now, updated: now, generated: true });
+  save();
+  return { username, updated: !!existing };
+}
+let plainFile = null;
+
+function toCsv(rows) {
+  const cell = (v) => {
+    const s = String(v ?? '');
+    return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+  };
+  return rows.map((r) => r.map(cell).join(',')).join('\n') + '\n';
 }
 
 const hostOf = (o) => {
@@ -258,18 +373,18 @@ function csvToEntries(text) {
   return out;
 }
 
-function importCsv(text) {
-  if (!safeStorage.isEncryptionAvailable()) return { error: 'Chiffrement indisponible sur ce Mac.' };
+async function importCsv(text) {
+  if (!(await available())) return { error: 'Chiffrement indisponible sur ce Mac.' };
   let added = 0;
   let updated = 0;
   for (const { origin, username, password } of csvToEntries(text)) {
     const existing = db.entries.find((x) => x.origin === origin && x.username === username);
     if (existing) {
-      existing.password = enc(password);
+      existing.password = await enc(password);
       existing.updated = Date.now();
       updated++;
     } else {
-      db.entries.push({ id: crypto.randomUUID(), origin, username, password: enc(password), created: Date.now(), updated: Date.now() });
+      db.entries.push({ id: crypto.randomUUID(), origin, username, password: await enc(password), created: Date.now(), updated: Date.now() });
       added++;
     }
   }
@@ -287,4 +402,4 @@ function init(opts) {
   setupIpc();
 }
 
-module.exports = { init, parseCsv, csvToEntries, originOf };
+module.exports = { init, parseCsv, csvToEntries, originOf, toCsv };

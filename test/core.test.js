@@ -262,3 +262,78 @@ test('applyBookmarksImport : favoris d’un navigateur rangés dans un dossier �
   const m = C.migrate(JSON.parse(JSON.stringify(s)));
   assert.strictEqual(C.allTabIds(m).length, 2);
 });
+
+// ---------------------------------------------------------------------------
+// mots de passe forts, mode lecture, moteur
+// ---------------------------------------------------------------------------
+const nodeCrypto = require('node:crypto');
+const E = require('../src/engine-status.js');
+
+test('strongPassword : format Safari, une majuscule, un chiffre', () => {
+  for (let i = 0; i < 500; i++) {
+    const p = C.strongPassword((n) => nodeCrypto.randomInt(n));
+    assert.match(p, /^[a-zA-Z2-9]{6}-[a-zA-Z2-9]{6}-[a-zA-Z2-9]{6}$/);
+    assert.strictEqual((p.match(/[A-Z]/g) || []).length, 1, p);
+    assert.strictEqual((p.match(/\d/g) || []).length, 1, p);
+  }
+});
+
+test('readerUrl : seulement http(s), images data: raster', () => {
+  assert.strictEqual(C.readerUrl('/a.png', 'https://x.com/b/', true), 'https://x.com/a.png');
+  assert.strictEqual(C.readerUrl('javascript:alert(1)', 'https://x.com'), null);
+  assert.strictEqual(C.readerUrl(' JAVASCRIPT:alert(1)', 'https://x.com'), null);
+  assert.strictEqual(C.readerUrl('data:text/html,<script>', 'https://x.com', true), null);
+  assert.strictEqual(C.readerUrl('data:image/svg+xml;base64,PHN2Zz4=', 'https://x.com', true), null);
+  assert.strictEqual(C.readerUrl('data:image/png;base64,iVBORw0KGgo=', 'https://x.com', true), 'data:image/png;base64,iVBORw0KGgo=');
+  assert.strictEqual(C.readerUrl('data:image/png;base64,iVBORw0KGgo=', 'https://x.com', false), null);
+  assert.strictEqual(C.readerUrl('file:///etc/passwd', 'https://x.com'), null);
+  assert.strictEqual(C.readerUrl('', 'https://x.com'), null);
+});
+
+test('CSV au format Mots de passe d’Apple : aller-retour', () => {
+  // passwords.js charge electron : on n'importe que ses fonctions pures via un faux module
+  const Module = require('node:module');
+  const orig = Module._load;
+  Module._load = function (req, ...rest) {
+    return req === 'electron' ? {} : orig.call(this, req, ...rest);
+  };
+  let P;
+  try {
+    P = require('../src/passwords.js');
+  } finally {
+    Module._load = orig;
+  }
+  const csv = P.toCsv([
+    ['Title', 'URL', 'Username', 'Password', 'Notes', 'OTPAuth'],
+    ['x.com (a)', 'https://x.com/', 'a@b.c', 'p,"q"\nr', '', ''],
+  ]);
+  const back = P.csvToEntries(csv);
+  assert.deepStrictEqual(back, [{ origin: 'https://x.com', username: 'a@b.c', password: 'p,"q"\nr' }]);
+});
+
+test('engine-status : branche maintenue, correctif, branche abandonnée', () => {
+  const feed = [
+    { version: '47.0.0-nightly.20261113', date: '2026-11-13' },
+    { version: '45.3.2', date: '2026-11-12', chrome: '156' },
+    { version: '45.3.1', date: '2026-11-01', chrome: '156' },
+    { version: '45.3.0', date: '2026-10-20', chrome: '156' },
+    { version: '44.11.3', date: '2026-11-12', chrome: '152' },
+    { version: '43.8.10', date: '2026-11-12', chrome: '150' },
+    { version: '42.11.18', date: '2026-10-21', chrome: '148' },
+    { version: '38.8.6', date: '2026-01-10', chrome: '140' },
+  ];
+  const now = Date.parse('2026-11-14');
+  const ok = E.analyze(feed, '45.3.2', now);
+  assert.strictEqual(ok.level, 'ok');
+  assert.deepStrictEqual(ok.supportedMajors, [45, 44, 43]);
+  const patch = E.analyze(feed, '45.3.0', now);
+  assert.strictEqual(patch.level, 'patch');
+  assert.strictEqual(patch.behind, 2);
+  assert.strictEqual(patch.target, '45.3.2');
+  assert.strictEqual(patch.lateDays, 13);
+  const old = E.analyze(feed, '38.8.6', now);
+  assert.strictEqual(old.level, 'unsupported');
+  assert.strictEqual(old.target, '45.3.2');
+  assert.match(E.describe(old), /plus maintenu/);
+  assert.strictEqual(E.analyze(feed, 'garbage'), null);
+});

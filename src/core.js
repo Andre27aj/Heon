@@ -538,6 +538,35 @@
     return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255 < 0.55;
   }
 
+  // Mot de passe fort façon Safari : 3 groupes de 6, une majuscule, un chiffre (~71 bits).
+  // rnd(n) doit renvoyer un entier aléatoire sans biais dans [0, n).
+  function strongPassword(rnd) {
+    const L = 'abcdefghijkmnopqrstuvwxyz';
+    const D = '23456789';
+    const c = Array.from({ length: 18 }, () => L[rnd(L.length)]);
+    const dig = rnd(18);
+    let up;
+    do up = rnd(18);
+    while (up === dig);
+    c[dig] = D[rnd(D.length)];
+    c[up] = c[up].toUpperCase();
+    return [c.slice(0, 6), c.slice(6, 12), c.slice(12)].map((g) => g.join('')).join('-');
+  }
+
+  // Adresse autorisée dans le mode lecture : http(s) seulement (et images data: raster pour <img>)
+  function readerUrl(raw, base, isImg) {
+    const v = String(raw == null ? '' : raw).trim();
+    if (!v) return null;
+    if (isImg && /^data:image\/(png|jpe?g|gif|webp|avif);base64,[a-z0-9+/=\s]+$/i.test(v)) return v.length < 2e6 ? v : null;
+    try {
+      const u = new URL(v, base);
+      if (u.protocol !== 'https:' && u.protocol !== 'http:') return null;
+      return u.href.length <= 4096 ? u.href : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
   return {
     PALETTE,
     ENGINES,
@@ -571,5 +600,7 @@
     hexToRgb,
     isDark,
     toHex,
+    strongPassword,
+    readerUrl,
   };
 });

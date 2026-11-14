@@ -6,6 +6,7 @@ const os = require('os');
 const { parseArcSidebar } = require('./src/core.js');
 const addons = require('./src/addons/main.js');
 const passwords = require('./src/passwords.js');
+const engine = require('./src/engine.js');
 const importers = require('./src/importers.js');
 const security = require('./src/security.js');
 const downloads = require('./src/downloads.js');
@@ -465,6 +466,7 @@ function pageMenu(contents, p) {
       sep,
       { label: 'Copier l’URL de la page', click: () => clipboard.writeText(security.cleanUrl(pageUrl) || pageUrl) },
       ...(isMac && /^https?:/i.test(pageUrl) ? [{ label: 'Partager', role: 'shareMenu', sharingItem: { urls: [security.cleanUrl(pageUrl) || pageUrl] } }] : []),
+      ...(/^https?:/i.test(pageUrl) ? [{ label: 'Mode lecture', click: () => sendTo(contents, 'command', 'reader') }] : []),
       ...(/^https?:/i.test(pageUrl) && !/translate\.(goog|google)/.test(pageUrl) ? [{ label: 'Traduire la page en français', click: () => contents.loadURL(translateUrl(pageUrl)) }] : []),
       { label: 'Imprimer…', click: () => contents.print({}, () => {}) },
       sep
@@ -867,6 +869,7 @@ function buildMenu() {
       submenu: [
         item('Afficher/masquer la sidebar', 'CmdOrCtrl+S', 'toggle-sidebar'),
         item('Split view', 'Ctrl+Shift+=', 'split'),
+        item('Mode lecture', 'Alt+CmdOrCtrl+R', 'reader'),
         item('Traduire la page', 'Alt+CmdOrCtrl+T', 'translate'),
         { type: 'separator' },
         item('Recharger', 'CmdOrCtrl+R', 'reload'),
@@ -994,6 +997,7 @@ if (!app.requestSingleInstanceLock()) {
       onInstalled: (wc, r) => sendTo(wc, 'ext:installed', { path: r.path, name: r.name }), // l'interface la mémorise
     });
     updater.init({ isUi, broadcast: broadcastUi });
+    engine.init({ isUi, broadcast: broadcastUi, userData, channel: updater.channel() });
     setupSession(session.defaultSession);
     buildMenu();
     for (const p of (liveState && liveState.settings && liveState.settings.extensions) || []) {

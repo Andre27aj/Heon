@@ -31,6 +31,16 @@ function bump(v, how) {
 function main() {
   const [how = 'patch', notesArg] = process.argv.slice(2);
   if (!fs.existsSync(KEY)) throw new Error(`Clé de signature introuvable : ${KEY}`);
+
+  // pas de version publique sur un moteur en retard de correctifs de sécurité
+  step('Moteur (Electron / Chromium)');
+  try {
+    sh('node', ['scripts/engine.js']);
+  } catch (e) {
+    if (e.status === 1 && !process.env.HEON_ALLOW_OLD_ENGINE)
+      throw new Error('Electron n’est pas à jour : lance « npm run engine -- update », teste, puis relance la publication (HEON_ALLOW_OLD_ENGINE=1 pour forcer).');
+    if (e.status !== 1) console.log('  (vérification impossible, on continue)');
+  }
   const pkgFile = path.join(ROOT, 'package.json');
   const pkg = JSON.parse(fs.readFileSync(pkgFile, 'utf8'));
   const version = bump(pkg.version, how);

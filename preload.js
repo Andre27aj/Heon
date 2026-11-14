@@ -18,6 +18,7 @@ const CHANNELS = new Set([
   'security:blocked',
   'ext:installed',
   'swipe',
+  'engine:status',
 ]);
 
 contextBridge.exposeInMainWorld('arco', {
@@ -45,6 +46,7 @@ contextBridge.exposeInMainWorld('arco', {
   handoff: (url) => ipcRenderer.send('handoff:set', url),
   accentColor: () => ipcRenderer.invoke('system:accent'),
   widevine: () => ipcRenderer.invoke('widevine:status'),
+  engine: (refresh) => ipcRenderer.invoke('engine:status', !!refresh),
   addons: {
     get: () => ipcRenderer.invoke('arco-addons:get'),
     set: (key, value) => ipcRenderer.invoke('arco-addons:set', key, value),
@@ -59,7 +61,11 @@ contextBridge.exposeInMainWorld('arco', {
     reveal: (id, copy) => ipcRenderer.invoke('pw:reveal', id, copy),
     remove: (id) => ipcRenderer.invoke('pw:delete', id),
     forgetNever: (origin) => ipcRenderer.invoke('pw:forget-never', origin),
-    importCsv: () => ipcRenderer.invoke('pw:import-csv'),
+    importCsv: (source) => ipcRenderer.invoke('pw:import-csv', source),
+    exportCsv: () => ipcRenderer.invoke('pw:export-csv'),
+    trashPlain: () => ipcRenderer.invoke('pw:trash-plain'),
+    revealPlain: () => ipcRenderer.invoke('pw:reveal-plain'),
+    openApple: () => ipcRenderer.invoke('pw:open-apple'),
   },
   browsers: {
     detect: () => ipcRenderer.invoke('browser:detect'),

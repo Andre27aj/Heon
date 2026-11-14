@@ -35,6 +35,9 @@ npm run dist          # → dist/mac-arm64/Héon.app (ta copie, signée avec ton
 - **Peek** : ⇧ clic sur un lien (ou clic droit → « Ouvrir dans Peek ») l'ouvre dans une fenêtre flottante ; Échap ferme, ⌘↩ ou « Ouvrir en onglet » le garde
 - **Image dans l’image automatique** : la vidéo d'un onglet qu'on quitte continue en petite fenêtre, et revient quand on y retourne (désactivable dans Addons)
 - **Mots de passe** (⌥⌘P) : proposition d'enregistrement à la connexion, remplissage au clic dans le champ, chiffrés avec le trousseau macOS (`safeStorage`), Touch ID pour afficher/copier, import CSV (Chrome, Safari, Firefox, Bitwarden, 1Password)
+- **Mot de passe fort** : dans un champ « nouveau mot de passe » (inscription, changement), Héon propose un mot de passe façon Safari (`kidfu7-xyqTep-mophaz`), remplit les deux champs et l'enregistre aussitôt. Aussi dans la barre de commande (copié)
+- **App Mots de passe d'Apple** : import (Fichier › Exporter tous les mots de passe… dans Mots de passe, puis « Importer depuis Mots de passe… » dans Héon) et export au format d'Apple pour les retrouver sur l'iPhone ; Héon propose ensuite de mettre le fichier en clair à la corbeille
+- **Mode lecture** (⌥⌘R, clic droit ou barre de commande) : l'article seul, en serif, avec taille du texte, police et thèmes Clair / Sépia / Gris / Nuit (Readability de Mozilla)
 - **Boosts** : ton CSS / JS sur n'importe quel site (clic droit → « Booster ce site… », ou ⌘T). Le CSS s'applique tout de suite, le JS à chaque chargement
 - **Import Chrome / Brave / Edge / Vivaldi / Safari** : favoris (dans un dossier épinglé) + historique. Safari demande « Accès complet au disque » pour Héon
 - **PDF** dans les onglets (lecteur intégré de Chromium) et **impression** (⌘P)
@@ -75,6 +78,7 @@ Code : `src/addons/main.js` (process principal : config, bloqueur, sessions) et 
 | ⇧⌘A | Addons |
 | ⇧⌘P | Espace privé |
 | ⌥⌘P | Mots de passe |
+| ⌥⌘R | Mode lecture |
 | ⌘P | Imprimer |
 | ⇧ clic | Ouvrir le lien dans Peek |
 | ⌘N | Nouvelle fenêtre |
@@ -92,7 +96,9 @@ Code : `src/addons/main.js` (process principal : config, bloqueur, sessions) et 
 - **HTTPS uniquement** (avertissement si un site ne le propose pas), **DNS chiffré** (Cloudflare, Quad9), **liens nettoyés** (paramètres de pistage retirés), **anti-hameçonnage / malware** (listes phishing-filter et URLhaus, mises à jour tous les 2 jours), bloqueur de pubs et traqueurs
 - **Permissions** : demandées site par site, refusées par défaut, jamais pour un site en http ; périphériques USB/HID/série refusés ; une page web doit demander avant d'ouvrir une autre app
 - **Téléchargements** mis en quarantaine macOS (Gatekeeper vérifie avant ouverture), confirmation avant d'ouvrir un programme
-- **Mots de passe** chiffrés (trousseau), Touch ID pour les afficher, jamais proposés sur une autre origine que la leur
+- **Mots de passe** chiffrés (trousseau), Touch ID pour les afficher, jamais proposés sur une autre origine que la leur ; Touch ID aussi avant un export
+- **Mode lecture** : l'article est reconstruit balise par balise avec une liste blanche (ni script, ni style, ni attribut de la page ; liens et images en http(s) seulement)
+- **Moteur surveillé** : Héon compare chaque jour sa version d'Electron/Chromium aux versions maintenues et prévient (notification + barre de commande › « État du moteur ») si un correctif sort ou si la branche n'est plus maintenue. `npm run engine` affiche l'état, `npm run engine -- update` met Electron à niveau, et `npm run release` refuse de publier sur un moteur en retard
 - Réglages dans **Addons et sécurité** (⇧⌘A)
 
 ## Netflix, Disney+, Prime Video (Widevine)
@@ -100,7 +106,7 @@ Code : `src/addons/main.js` (process principal : config, bloqueur, sessions) et 
 L'Electron standard n'a pas Widevine. Pour l'activer :
 
 ```bash
-npm run widevine          # remplace Electron par la version castlabs (même 38.8.6, + Widevine)
+npm run widevine          # remplace Electron par la version castlabs (même version majeure, + Widevine)
 python3 -m pip install --upgrade castlabs-evs
 python3 -m castlabs_evs.account signup   # compte gratuit castlabs, une seule fois
 npm run dist              # signe l'app pour Widevine (VMP) automatiquement (build/after-pack.js)
@@ -119,9 +125,18 @@ npm run release -- minor "Nouveautés…"   # 0.2.1 → 0.3.0 avec ces notes
 
 Le script compile la version publique (signature anonyme : ni e-mail ni chemin local dans l’app), fabrique le `.dmg` (installation) et le `.zip` (mises à jour), signe le `.zip` avec la clé Ed25519 `~/.config/heon/release-key.pem` — **à garder, jamais sur GitHub** (sans elle, plus de mise à jour possible) —, publie la release sur heon-versions, puis pousse le code et le tag sur heon. Les Héon installés depuis GitHub vérifient cette signature avant d’installer une mise à jour.
 
+## Mettre le moteur à jour
+
+```bash
+npm run engine              # état : à jour / correctif disponible / branche plus maintenue
+npm run engine -- update    # installe la version recommandée d'Electron + aligne Widevine + tests
+npm start                   # vérifier
+npm run dist                # ta copie, ou : npm run release (tout le monde)
+```
+
 ## Données
 
-`~/Library/Application Support/Arco/` : `state.json` (espaces, onglets), `history.json`, `permissions.json`, `addons.json` (addons activés, vitesses par site, sites sans bloqueur, boosts), `passwords.json` (chiffré), `downloads.json`, `security-lists.json`, `extensions/` (installées depuis le Chrome Web Store), `adblock-engine.bin`, `arc-backup-StorableSidebar.json`. Les profils séparés sont dans `Partitions/space-…`.
+`~/Library/Application Support/Arco/` : `state.json` (espaces, onglets), `history.json`, `permissions.json`, `addons.json` (addons activés, vitesses par site, sites sans bloqueur, boosts), `passwords.json` (chiffré), `engine-status.json`, `downloads.json`, `security-lists.json`, `extensions/` (installées depuis le Chrome Web Store), `adblock-engine.bin`, `arc-backup-StorableSidebar.json`. Les profils séparés sont dans `Partitions/space-…`.
 
 ## Limites connues
 

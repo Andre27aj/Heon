@@ -263,6 +263,7 @@ function setupChrome() {
         closeOverlay();
       } else if (ui.find) closeFind(true);
       else if (ui.peekView) closePeek();
+      else if (readers.has(activeId()) && e.target.closest && e.target.closest('.reader')) closeReader(activeId());
       else clearSelection();
     }
     if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && ui.peekView && !ui.overlay) ui.peekView.open();
@@ -294,6 +295,10 @@ function setupChrome() {
     toast(`Extension « ${r.name} » ajoutée — bouton 🧩 en haut de la sidebar`, { ms: 5000, action: { label: 'Ouvrir', run: () => extensionsMenu($('#btn-ext')) } });
   });
   // balayage à deux doigts : flèche qui suit le geste (comme Safari), puis page précédente / suivante
+  A.on('engine:status', (st) => {
+    if (!st || st.level === 'ok') return;
+    toast(st.level === 'unsupported' ? 'Moteur de Héon plus maintenu : mets Electron à jour' : 'Correctif de sécurité Electron disponible', { ms: 12000, action: { label: 'Détails', run: () => showEngine(st) } });
+  });
   A.on('swipe', (d) => {
     if (!d) return;
     let pane = null;
@@ -1065,6 +1070,7 @@ function destroyView(id) {
   if (ui.find && ui.find.id === id) closeFind();
   v.pane.remove();
   views.delete(id);
+  readers.delete(id);
   const r = runtime.get(id);
   if (r) {
     r.loading = false;
@@ -2169,7 +2175,9 @@ function actionList() {
     { label: 'Réglages', icon: 'settings', hint: k('⌘,', 'Ctrl+,'), run: openSettings },
     { label: 'Addons', icon: 'bolt', hint: k('⇧⌘A', 'Ctrl+Maj+A'), run: openAddons },
     { label: 'Nouvel espace privé', icon: 'space', hint: k('⇧⌘P', 'Ctrl+Maj+P'), run: newPrivateSpace },
-    { label: 'Mots de passe', icon: 'settings', hint: k('⌥⌘P', 'Ctrl+Alt+P'), run: openPasswords },
+    { label: 'Mots de passe', icon: 'key', hint: k('⌥⌘P', 'Ctrl+Alt+P'), run: openPasswords },
+    { label: 'Générer un mot de passe fort (copié)', icon: 'key', run: copyStrongPassword },
+    { label: 'État du moteur (Electron / Chromium)', icon: 'shield', run: () => showEngine(null, true) },
     { label: 'Importer depuis un autre navigateur (Chrome, Safari…)', icon: 'download', run: importBrowser },
     { label: 'Téléchargements', icon: 'download', hint: k('⌥⌘L', 'Ctrl+Alt+L'), run: openDownloads },
     { label: 'Nouvelle fenêtre', icon: 'window', hint: k('⌘N', 'Ctrl+N'), run: () => A.newWindow() },
@@ -2192,6 +2200,7 @@ function actionList() {
       { label: 'Rechercher dans la page', icon: 'search', hint: k('⌘F', 'Ctrl+F'), run: openFind },
       { label: 'Imprimer', icon: 'file', hint: k('⌘P', 'Ctrl+P'), run: printActive },
       ...(isMac && /^https?:/i.test(t.url) ? [{ label: 'Partager… (AirDrop, Messages, Mail…)', icon: 'share', run: () => A.share(t.url) }] : []),
+      ...(/^https?:/i.test(t.url) ? [{ label: readers.has(t.id) ? 'Quitter le mode lecture' : 'Mode lecture', icon: 'book', hint: k('⌥⌘R', 'Ctrl+Alt+R'), run: toggleReader }] : []),
       ...(/^https?:/i.test(t.url) ? [{ label: 'Traduire la page', icon: 'translate', hint: k('⌥⌘T', 'Ctrl+Alt+T'), run: translateActive }] : []),
       ...(/^https?:/i.test(t.url) ? [{ label: `Booster ${C.hostOf(t.url)} (CSS / JS perso)`, icon: 'sparkle', run: () => openBoost() }] : []),
       ...(/^https?:/i.test(t.url) ? [{ label: 'Ouvrir dans Peek', icon: 'tab', run: () => openPeek(t.url) }] : []),
@@ -2780,6 +2789,7 @@ async function openBoost(hostArg) {
 // mots de passe
 // ---------------------------------------------------------------------------
 function passwordOffer(o) {
+  if (o.saved) return toast(`Mot de passe fort enregistré pour ${o.host}${o.username ? ' (' + o.username + ')' : ''}`, { ms: 4500 });
   const old = $('#pw-offer');
   if (old) old.remove();
   const answer = (a) => {
@@ -2793,7 +2803,7 @@ function passwordOffer(o) {
   const el = h(
     'div',
     { id: 'pw-offer', class: 'sheet' },
-    h('div', { class: 'pw-head' }, h('span', { class: 'pw-ico' }, '🔑'), h('div', { class: 'pw-txt' }, h('div', { class: 'pw-t' }, o.update ? 'Mettre à jour le mot de passe ?' : 'Enregistrer le mot de passe ?'), h('div', { class: 'pw-s' }, `${o.username || '(sans identifiant)'} · ${o.host}`)), close),
+    h('div', { class: 'pw-head' }, h('span', { class: 'pw-ico' }, '🔑'), h('div', { class: 'pw-txt' }, h('div', { class: 'pw-t' }, o.update ? 'Mettre à jour le mot de passe ?' : o.generated ? 'Enregistrer le mot de passe fort ?' : 'Enregistrer le mot de passe ?'), h('div', { class: 'pw-s' }, `${o.username || '(sans identifiant)'} · ${o.host}`)), close),
     h('div', { class: 'pw-actions' }, never, save)
   );
   save.addEventListener('click', () => answer('save'));
@@ -2862,16 +2872,34 @@ async function openPasswords() {
     );
   };
   search.addEventListener('input', draw);
+  const refresh = async () => {
+    const fresh = await A.passwords.list();
+    if (fresh) Object.assign(data, fresh);
+    draw();
+  };
   const imp = h('button', { class: 'btn left' }, icon('download'), 'Importer un CSV…');
   imp.addEventListener('click', async () => {
     const r = await A.passwords.importCsv();
     if (!r || r.error === 'cancel') return;
     if (r.error) return toast('Import impossible : ' + r.error, { ms: 6000 });
-    toast(`${r.added} ajouté${r.added > 1 ? 's' : ''}, ${r.updated} mis à jour`);
-    const fresh = await A.passwords.list();
-    if (fresh) Object.assign(data, fresh);
-    draw();
+    await refresh();
+    offerTrashPlain(`${r.added} ajouté${r.added > 1 ? 's' : ''}, ${r.updated} mis à jour.`);
   });
+  const gen = h('button', { class: 'btn' }, icon('key'), 'Générer');
+  gen.addEventListener('click', copyStrongPassword);
+  let appleBox = null;
+  if (data.applePasswords) {
+    const aImp = h('button', { class: 'btn' }, 'Importer depuis Mots de passe…');
+    const aExp = h('button', { class: 'btn' }, 'Exporter vers Mots de passe…');
+    aImp.addEventListener('click', () => appleImport());
+    aExp.addEventListener('click', () => appleExport());
+    appleBox = h(
+      'div',
+      { class: 'apple-pw' },
+      h('div', { class: 'addon-group' }, 'App Mots de passe d’Apple (iPhone, iPad, iCloud)'),
+      h('div', { class: 'apple-pw-row' }, h('span', { class: 'muted' }, 'Fais passer tes mots de passe d’un côté à l’autre.'), h('span', { class: 'flex' }), aImp, aExp)
+    );
+  }
   const neverBox = data.never.length
     ? h(
         'div',
@@ -2894,9 +2922,338 @@ async function openPasswords() {
     : null;
   const close = h('button', { class: 'btn primary' }, 'Fermer');
   close.addEventListener('click', () => closeOverlay());
-  showOverlay(h('div', { class: 'sheet modal wide' }, h('h2', null, 'Mots de passe'), info, h('div', { style: { height: '10px' } }), search, list, neverBox, h('div', { class: 'actions' }, imp, close)));
+  showOverlay(h('div', { class: 'sheet modal wide' }, h('h2', null, 'Mots de passe'), info, h('div', { style: { height: '10px' } }), search, list, appleBox, neverBox, h('div', { class: 'actions' }, imp, gen, close)));
   draw();
   search.focus();
+}
+
+// Mot de passe fort façon Safari (« kidfu7-xyqTep-mophaz »), copié 60 s
+function copyStrongPassword() {
+  const pw = C.strongPassword((n) => {
+    const a = new Uint32Array(1);
+    const lim = Math.floor(0x100000000 / n) * n;
+    do crypto.getRandomValues(a);
+    while (a[0] >= lim);
+    return a[0] % n;
+  });
+  A.copy(pw);
+  setTimeout(() => navigator.clipboard && navigator.clipboard.readText().then((t) => t === pw && A.copy(''), () => {}), 60e3);
+  toast(`Copié : ${pw}`, { ms: 5000 });
+}
+
+// Un CSV contient les mots de passe en clair : on propose de le mettre à la corbeille
+function offerTrashPlain(lead, extra) {
+  const trash = h('button', { class: 'btn primary' }, 'Mettre à la corbeille');
+  const keep = h('button', { class: 'btn' }, 'Garder le fichier');
+  const reveal = h('button', { class: 'btn left' }, 'Afficher dans le Finder');
+  trash.addEventListener('click', async () => {
+    const ok = await A.passwords.trashPlain();
+    toast(ok ? 'Fichier mis à la corbeille — pense à la vider' : 'Impossible de supprimer le fichier', { ms: 4500 });
+    openPasswords();
+  });
+  keep.addEventListener('click', () => openPasswords());
+  reveal.addEventListener('click', () => A.passwords.revealPlain());
+  showOverlay(
+    h(
+      'div',
+      { class: 'sheet modal' },
+      h('h2', null, 'Fichier en clair'),
+      h('p', { class: 'lead' }, lead),
+      extra || null,
+      h('p', { class: 'muted' }, 'Ce fichier CSV contient tes mots de passe sans chiffrement : n’importe quelle app ou personne qui y a accès peut les lire. Supprime-le dès que tu n’en as plus besoin.'),
+      h('div', { class: 'actions' }, reveal, keep, trash)
+    )
+  );
+}
+
+function appleSteps(steps) {
+  return h('ol', { class: 'steps' }, ...steps.map((x) => h('li', null, ...[].concat(x))));
+}
+
+function appleImport() {
+  const open = h('button', { class: 'btn small' }, 'Ouvrir Mots de passe');
+  open.addEventListener('click', () => A.passwords.openApple());
+  const pick = h('button', { class: 'btn primary' }, 'Choisir le fichier exporté…');
+  const back = h('button', { class: 'btn' }, 'Retour');
+  back.addEventListener('click', () => openPasswords());
+  pick.addEventListener('click', async () => {
+    const r = await A.passwords.importCsv('apple');
+    if (!r || r.error === 'cancel') return;
+    if (r.error) return toast('Import impossible : ' + r.error, { ms: 6000 });
+    offerTrashPlain(`${r.added} mot${r.added > 1 ? 's' : ''} de passe ajouté${r.added > 1 ? 's' : ''}, ${r.updated} mis à jour depuis « ${r.file} ».`);
+  });
+  showOverlay(
+    h(
+      'div',
+      { class: 'sheet modal' },
+      h('h2', null, 'Importer depuis Mots de passe'),
+      h('p', { class: 'lead' }, 'Récupère dans Héon les mots de passe de ton trousseau iCloud (ceux de ton iPhone, de Safari…).'),
+      appleSteps([
+        ['Ouvre l’app Mots de passe et déverrouille-la. ', open],
+        'Dans la barre des menus : Fichier › Exporter tous les mots de passe…, puis enregistre le fichier (par exemple dans Téléchargements).',
+        'Reviens ici et choisis ce fichier. Héon le chiffre aussitôt avec ton trousseau, puis te propose de le supprimer.',
+      ]),
+      h('div', { class: 'actions' }, back, pick)
+    )
+  );
+}
+
+async function appleExport() {
+  const r = await A.passwords.exportCsv();
+  if (!r || r.error === 'cancel') return;
+  if (r.error) return toast('Export impossible : ' + r.error, { ms: 6000 });
+  const open = h('button', { class: 'btn small' }, 'Ouvrir Mots de passe');
+  open.addEventListener('click', () => A.passwords.openApple());
+  offerTrashPlain(
+    `${r.count} mot${r.count > 1 ? 's' : ''} de passe exporté${r.count > 1 ? 's' : ''} dans « ${r.file} »${r.skipped ? ` (${r.skipped} illisible${r.skipped > 1 ? 's' : ''} ignoré${r.skipped > 1 ? 's' : ''})` : ''}.`,
+    appleSteps([
+      ['Ouvre l’app Mots de passe. ', open],
+      'Dans la barre des menus : Fichier › Importer des mots de passe…, puis choisis ce fichier. Ils arrivent sur ton iPhone via iCloud.',
+      'Une fois l’import terminé, mets le fichier à la corbeille (bouton ci-dessous).',
+    ])
+  );
+}
+
+// État du moteur : version d'Electron/Chromium face aux versions maintenues
+async function showEngine(st, refresh) {
+  if (!st) {
+    toast('Vérification du moteur…', { key: 'engine' });
+    st = await A.engine(refresh).catch(() => null);
+  }
+  const copy = h('button', { class: 'btn left' }, 'Copier la commande');
+  copy.addEventListener('click', () => {
+    A.copy('npm run engine -- update');
+    toast('Commande copiée');
+  });
+  const ok = h('button', { class: 'btn primary' }, 'Fermer');
+  ok.addEventListener('click', () => closeOverlay());
+  const title = !st ? 'Moteur' : st.level === 'ok' ? 'Moteur à jour' : st.level === 'patch' ? 'Correctif disponible' : 'Moteur plus maintenu';
+  showOverlay(
+    h(
+      'div',
+      { class: 'sheet modal' },
+      h('h2', null, title),
+      h('p', { class: 'lead' }, st ? st.text : 'Impossible de joindre la liste des versions d’Electron.'),
+      st ? h('p', { class: 'muted' }, `Héon : Electron ${st.current}${st.chrome ? ` (Chromium ${st.chrome})` : ''}. Dernière version : Electron ${st.newest} (Chromium ${st.newestChrome}).`) : null,
+      st && st.level !== 'ok'
+        ? h('p', null, 'Dans le Terminal, dossier du projet : ', h('code', null, 'npm run engine -- update'), ', puis ', h('code', null, 'npm run release'), ' pour que tout le monde reçoive la version corrigée.')
+        : null,
+      h('div', { class: 'actions' }, st && st.level !== 'ok' ? copy : null, ok)
+    )
+  );
+}
+
+// ---------------------------------------------------------------------------
+// mode lecture — article extrait par Readability (Mozilla), puis reconstruit nœud par nœud
+// avec une liste blanche stricte : aucun script, style ni attribut de la page n'arrive dans Héon.
+// ---------------------------------------------------------------------------
+const readers = new Map(); // tabId -> { el, off }
+const READER_KEEP = new Set('p h1 h2 h3 h4 h5 h6 a em strong b i u s sub sup small mark code pre kbd samp blockquote q cite ul ol li dl dt dd figure figcaption img table thead tbody tfoot tr th td caption hr br abbr time del ins'.split(' '));
+const READER_DROP = new Set('script style link meta base iframe frame frameset object embed applet form input button select textarea option svg math video audio source track canvas noscript template dialog'.split(' '));
+const readerPrefs = (() => {
+  const d = { size: 19, font: 'serif', theme: 'auto' };
+  try {
+    return { ...d, ...JSON.parse(localStorage.getItem('heon:reader') || '{}') };
+  } catch (_) {
+    return d;
+  }
+})();
+const saveReaderPrefs = () => {
+  try {
+    localStorage.setItem('heon:reader', JSON.stringify(readerPrefs));
+  } catch (_) {
+    /* stockage indisponible */
+  }
+};
+
+function readerBuild(src, base) {
+  const frag = document.createDocumentFragment();
+  for (const n of src.childNodes) {
+    if (n.nodeType === 3) {
+      frag.append(document.createTextNode(n.nodeValue));
+      continue;
+    }
+    if (n.nodeType !== 1) continue;
+    const tag = n.localName;
+    if (READER_DROP.has(tag)) continue;
+    if (!READER_KEEP.has(tag)) {
+      frag.append(readerBuild(n, base)); // balise inconnue : on garde seulement son contenu
+      continue;
+    }
+    const el = document.createElement(tag);
+    if (tag === 'img') {
+      const u = C.readerUrl(n.getAttribute('src'), base, true);
+      if (!u) continue;
+      el.src = u;
+      el.alt = (n.getAttribute('alt') || '').slice(0, 300);
+      el.loading = 'lazy';
+      el.referrerPolicy = 'no-referrer';
+      el.draggable = false;
+    } else if (tag === 'a') {
+      const u = C.readerUrl(n.getAttribute('href'), base, false);
+      if (u) {
+        el.dataset.href = u;
+        el.title = u;
+      }
+    } else if ((tag === 'td' || tag === 'th') && /^\d{1,2}$/.test(n.getAttribute('colspan') || '')) el.colSpan = +n.getAttribute('colspan');
+    if (tag === 'abbr' && n.getAttribute('title')) el.title = n.getAttribute('title').slice(0, 200);
+    el.append(readerBuild(n, base));
+    frag.append(el);
+  }
+  return frag;
+}
+
+// Rend absolues les adresses avant Readability (le document analysé n'a pas l'URL de la page)
+function readerAbsolutize(doc, base) {
+  for (const img of doc.querySelectorAll('img')) {
+    const lazy = img.getAttribute('data-src') || img.getAttribute('data-lazy-src') || img.getAttribute('data-original');
+    const set = img.getAttribute('srcset') || img.getAttribute('data-srcset');
+    const best = set ? set.split(',').map((x) => x.trim().split(/\s+/)[0]).filter(Boolean).pop() : null;
+    const cur = img.getAttribute('src') || '';
+    if (lazy || ((!cur || cur.startsWith('data:')) && best)) img.setAttribute('src', lazy || best);
+    img.removeAttribute('srcset');
+  }
+  for (const a of doc.querySelectorAll('[href],[src]')) {
+    for (const k of ['href', 'src']) {
+      const v = a.getAttribute(k);
+      if (v == null || /^(data|#)/i.test(v)) continue;
+      try {
+        a.setAttribute(k, new URL(v, base).href);
+      } catch (_) {
+        a.removeAttribute(k);
+      }
+    }
+  }
+}
+
+async function toggleReader() {
+  const id = activeId();
+  if (!id) return;
+  if (readers.has(id)) return closeReader(id);
+  const v = views.get(id);
+  if (!v || !v.ready) return toast('La page charge encore, réessaie dans un instant');
+  const page = await Promise.resolve(
+    safe(() => v.wv.executeJavaScript('({ html: document.documentElement.outerHTML, url: location.href, lang: document.documentElement.lang || "" })'))
+  ).catch(() => null);
+  if (!page || typeof page.html !== 'string' || !/^https?:/i.test(page.url || '')) return toast('Mode lecture indisponible sur cette page');
+  if (page.html.length > 12e6) return toast('Page trop lourde pour le mode lecture');
+  let article = null;
+  try {
+    const doc = new DOMParser().parseFromString(page.html, 'text/html');
+    readerAbsolutize(doc, page.url);
+    article = new Readability(doc, { charThreshold: 400, keepClasses: false }).parse();
+  } catch (e) {
+    console.warn('reader:', e);
+  }
+  if (!article || !article.content || (article.textContent || '').trim().length < 300) return toast('Pas d’article à lire sur cette page');
+  openReader(id, article, page.url, page.lang);
+}
+
+function openReader(id, article, url, lang) {
+  const v = views.get(id);
+  if (!v) return;
+  const body = new DOMParser().parseFromString(article.content, 'text/html').body;
+  const words = (article.textContent || '').trim().split(/\s+/).length;
+  const minutes = Math.max(1, Math.round(words / 230));
+  const meta = [article.siteName || C.hostOf(url), `${minutes} min de lecture`].filter(Boolean).join(' · ');
+  const art = h(
+    'article',
+    { class: 'reader-article', lang: (lang || '').slice(0, 20) || null },
+    h('div', { class: 'reader-meta' }, meta),
+    h('h1', { class: 'reader-title' }, article.title || C.hostOf(url)),
+    article.byline ? h('div', { class: 'reader-byline' }, article.byline) : null,
+    h('div', { class: 'reader-body' }, readerBuild(body, url))
+  );
+  const btn = (label, tip, cls2) => h('button', { class: cls('reader-btn', cls2), title: tip }, label);
+  const smaller = btn('A', 'Texte plus petit (⌘−)', 'small');
+  const bigger = btn('A', 'Texte plus grand (⌘+)', 'big');
+  const font = btn(readerPrefs.font === 'serif' ? 'Serif' : 'Sans', 'Police');
+  const themes = ['auto', 'light', 'sepia', 'gray', 'night'].map((t) => {
+    const b = h('button', { class: cls('reader-theme', 't-' + t, readerPrefs.theme === t && 'on'), title: { auto: 'Automatique', light: 'Clair', sepia: 'Sépia', gray: 'Gris', night: 'Nuit' }[t] });
+    b.addEventListener('click', () => {
+      readerPrefs.theme = t;
+      saveReaderPrefs();
+      apply();
+    });
+    return b;
+  });
+  const close = h('button', { class: 'reader-btn icon', title: 'Quitter le mode lecture (⌥⌘R ou Échap)' }, icon('x'));
+  const scroller = h('div', { class: 'reader-scroll', tabindex: '-1' }, art);
+  const progress = h('div', { class: 'reader-progress' });
+  const el = h(
+    'div',
+    { class: 'reader' },
+    h('div', { class: 'reader-bar' }, smaller, bigger, h('span', { class: 'reader-sep' }), font, h('span', { class: 'reader-sep' }), ...themes, h('span', { class: 'flex' }), close),
+    progress,
+    scroller
+  );
+  const apply = () => {
+    el.style.setProperty('--reader-size', readerPrefs.size + 'px');
+    el.dataset.theme = readerPrefs.theme;
+    el.dataset.font = readerPrefs.font;
+    font.textContent = readerPrefs.font === 'serif' ? 'Serif' : 'Sans';
+    themes.forEach((b, i) => b.classList.toggle('on', ['auto', 'light', 'sepia', 'gray', 'night'][i] === readerPrefs.theme));
+  };
+  const resize = (d) => {
+    readerPrefs.size = Math.max(14, Math.min(32, readerPrefs.size + d));
+    saveReaderPrefs();
+    apply();
+  };
+  smaller.addEventListener('click', () => resize(-1));
+  bigger.addEventListener('click', () => resize(1));
+  font.addEventListener('click', () => {
+    readerPrefs.font = readerPrefs.font === 'serif' ? 'sans' : 'serif';
+    saveReaderPrefs();
+    apply();
+  });
+  close.addEventListener('click', () => closeReader(id));
+  scroller.addEventListener(
+    'scroll',
+    () => {
+      const max = scroller.scrollHeight - scroller.clientHeight;
+      progress.style.transform = `scaleX(${max > 0 ? scroller.scrollTop / max : 0})`;
+    },
+    { passive: true }
+  );
+  el.addEventListener('keydown', (e) => {
+    if ((e.metaKey || e.ctrlKey) && (e.key === '=' || e.key === '+')) (e.preventDefault(), resize(1));
+    else if ((e.metaKey || e.ctrlKey) && e.key === '-') (e.preventDefault(), resize(-1));
+  });
+  // liens : ouverts dans l'onglet (⌘ clic : nouvel onglet en arrière-plan)
+  art.addEventListener('click', (e) => {
+    const a = e.target.closest('a[data-href]');
+    if (!a) return;
+    e.preventDefault();
+    if (e.metaKey || e.ctrlKey || e.button === 1) openUrl(a.dataset.href, { background: true });
+    else {
+      closeReader(id);
+      navigate(id, a.dataset.href);
+    }
+  });
+  art.addEventListener('auxclick', (e) => {
+    const a = e.target.closest('a[data-href]');
+    if (a && e.button === 1) openUrl(a.dataset.href, { background: true });
+  });
+  // la page change sous le mode lecture : on le referme
+  const onNav = () => closeReader(id);
+  v.wv.addEventListener('did-navigate', onNav);
+  apply();
+  v.pane.append(el);
+  readers.set(id, { el, off: () => v.wv.removeEventListener('did-navigate', onNav) });
+  requestAnimationFrame(() => {
+    el.classList.add('show');
+    scroller.focus();
+  });
+}
+
+function closeReader(id) {
+  const r = readers.get(id);
+  if (!r) return;
+  readers.delete(id);
+  r.off();
+  r.el.classList.remove('show');
+  setTimeout(() => r.el.remove(), 220);
+  if (id === activeId()) focusActive();
 }
 
 // ---------------------------------------------------------------------------
@@ -3421,6 +3778,8 @@ function handleCommand(cmd) {
       return openDownloads();
     case 'translate':
       return translateActive();
+    case 'reader':
+      return toggleReader();
     case 'extensions':
       return openExtensions();
     case 'new-space':
