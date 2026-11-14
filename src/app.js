@@ -1,4 +1,4 @@
-// Arco — interface (renderer)
+// Héon — interface (renderer)
 'use strict';
 
 const A = window.arco;
@@ -32,7 +32,7 @@ const histIndex = new Map();
 const views = new Map(); // tabId -> { pane, wv, progress, ready, err }
 const runtime = new Map(); // tabId -> { loading, playing, muted, zoom }
 const closedStack = [];
-const ui = { overlay: null, cmd: null, find: null, renaming: false, peek: false, slide: 0, drag: null, dropTarget: null, queued: false };
+const ui = { overlay: null, cmd: null, find: null, renaming: false, peek: false, slide: 0, drag: null, dropTarget: null, queued: false, sel: new Set(), selAnchor: null };
 
 const space = () => C.getSpace(state, state.activeSpaceId) || state.spaces[0];
 const activeId = () => {
@@ -82,7 +82,7 @@ async function init() {
     state.onboarded = true;
     history = [];
     document.body.classList.add('private-window');
-    document.title = 'Navigation privée — Arco';
+    document.title = 'Navigation privée — Héon';
   } else {
     const loaded = await A.load().catch(() => null);
     state = C.migrate(loaded && loaded.state);
@@ -263,6 +263,7 @@ function setupChrome() {
         closeOverlay();
       } else if (ui.find) closeFind(true);
       else if (ui.peekView) closePeek();
+      else clearSelection();
     }
     if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && ui.peekView && !ui.overlay) ui.peekView.open();
   });
@@ -270,22 +271,22 @@ function setupChrome() {
   A.on('command', handleCommand);
   A.on('tab:open', (d) => {
     if (!d || !d.url) return;
-    // lien venu d'une autre app avec une règle « ce site → cet espace », ou depuis Little Arco
+    // lien venu d'une autre app avec une règle « ce site → cet espace », ou depuis Little Héon
     if (d.spaceId && C.getSpace(state, d.spaceId)) setSpace(d.spaceId);
     openUrl(d.url, { background: !!d.background, target: d.split ? 'split' : undefined });
   });
-  // site dangereux bloqué par Arco : avertissement à la place de la page
+  // site dangereux bloqué par Héon : avertissement à la place de la page
   A.on('security:blocked', (d) => {
     if (!d) return;
     for (const [id, v] of views) if (safe(() => v.wv.getWebContentsId(), -1) === d.wcId) return showSecurityPane(id, d);
     if (ui.peekView && safe(() => ui.peekView.wv.getWebContentsId(), -1) === d.wcId) {
       const t = activeId();
       closePeek(true);
-      toast(`${d.host} est signalé comme dangereux : Arco ne l’a pas ouvert.`, { ms: 6000 });
+      toast(`${d.host} est signalé comme dangereux : Héon ne l’a pas ouvert.`, { ms: 6000 });
       return t;
     }
   });
-  // extension installée depuis le bouton « Ajouter à Arco » du Chrome Web Store
+  // extension installée depuis le bouton « Ajouter à Héon » du Chrome Web Store
   A.on('ext:installed', (r) => {
     if (!r || !r.path) return;
     if (!state.settings.extensions.includes(r.path)) state.settings.extensions.push(r.path);
@@ -295,7 +296,7 @@ function setupChrome() {
   A.on('state:sync', applyRemoteState);
   A.on('history:sync', applyRemoteHistory);
   A.on('update:ready', (u) =>
-    toast('Une nouvelle version d’Arco est prête.', { key: 'update', ms: 60000, action: { label: 'Redémarrer', run: () => A.updates.apply() } })
+    toast(u && u.version ? `Héon ${u.version} est prête.` : 'Une nouvelle version de Héon est prête.', { key: 'update', ms: 120000, action: { label: 'Redémarrer', run: () => A.updates.apply() } })
   );
   A.on('tab:search', (text) => openUrl(searchUrl(text)));
   A.on('peek:open', (d) => d && d.url && openPeek(d.url, d.wcId));
@@ -365,7 +366,7 @@ function render() {
   layoutViews();
   updateNav();
   const t = state.tabs[activeId()];
-  document.title = t ? `${displayTitle(t)} — Arco` : 'Arco';
+  document.title = t ? `${displayTitle(t)} — Héon` : 'Héon';
 }
 
 function applyTheme() {
@@ -503,7 +504,7 @@ function tabRow(id, zone, depth, folderId, index) {
   const loaded = views.has(id);
   const inSplit = !!state.split && (state.split.a === id || state.split.b === id);
   const row = h('div', {
-    class: cls('row tab', id === activeId() && 'active', zone !== 'today' && !loaded && 'unloaded'),
+    class: cls('row tab', id === activeId() && 'active', zone !== 'today' && !loaded && 'unloaded', ui.sel.has(id) && 'selected'),
     draggable: 'true',
     title: `${displayTitle(t)}\n${t.url}`,
     dataset: { id, kind: 'tab', zone, folder: folderId || '', index },
@@ -525,7 +526,13 @@ function tabRow(id, zone, depth, folderId, index) {
   else if (loaded) row.append(actBtn('minus', 'Mettre en veille', () => closeTab(id)));
 
   row.addEventListener('click', (e) => {
+    // ⇧ clic : plage d'onglets ; ⌘ clic : ajoute / retire un onglet de la sélection
+    if (e.shiftKey || e.metaKey || e.ctrlKey) {
+      e.preventDefault();
+      return selectTab(id, e);
+    }
     if (e.detail === 2) return renameTab(id);
+    clearSelection();
     activate(id);
   });
   row.addEventListener('auxclick', (e) => {
@@ -536,11 +543,140 @@ function tabRow(id, zone, depth, folderId, index) {
   });
   row.addEventListener('contextmenu', (e) => {
     e.preventDefault();
+    if (ui.sel.size > 1 && ui.sel.has(id)) return multiTabMenu(selectedIds());
+    clearSelection();
     tabMenu(id);
   });
   row.addEventListener('dragstart', (e) => dragStart(e, 'tab', id));
   row.addEventListener('dragend', dragEnd);
   return row;
+}
+
+// ---------------------------------------------------------------------------
+// sélection de plusieurs onglets
+// ---------------------------------------------------------------------------
+const sidebarOrder = () => $$('#sidebar .row.tab').map((r) => r.dataset.id);
+const selectedIds = () => sidebarOrder().filter((x) => ui.sel.has(x) && state.tabs[x]);
+function selectTab(id, e) {
+  const order = sidebarOrder();
+  if (e.shiftKey) {
+    const act = activeId();
+    const anchor = ui.selAnchor && order.includes(ui.selAnchor) ? ui.selAnchor : act && order.includes(act) ? act : id;
+    const a = order.indexOf(anchor);
+    const b = order.indexOf(id);
+    if (!(e.metaKey || e.ctrlKey)) ui.sel.clear();
+    for (const x of order.slice(Math.min(a, b), Math.max(a, b) + 1)) ui.sel.add(x);
+    ui.selAnchor = anchor;
+  } else {
+    if (!ui.sel.size && activeId() && order.includes(activeId())) ui.sel.add(activeId());
+    if (ui.sel.has(id)) ui.sel.delete(id);
+    else ui.sel.add(id);
+    ui.selAnchor = id;
+  }
+  renderSoon();
+  if (ui.sel.size > 1) toast(`${ui.sel.size} onglets sélectionnés — clic droit pour les actions, ⌘W pour fermer`, { key: 'sel', ms: 2200 });
+}
+function clearSelection() {
+  if (!ui.sel.size) return;
+  ui.sel.clear();
+  ui.selAnchor = null;
+  renderSoon();
+}
+// onglets entraînés par un glisser : toute la sélection si l'onglet en fait partie
+const dragGroup = (id) => (ui.sel.size > 1 && ui.sel.has(id) ? selectedIds() : [id]);
+
+function closeMany(ids) {
+  const act = activeId();
+  const wasActive = ids.includes(act);
+  for (const id of ids) {
+    const t = state.tabs[id];
+    const loc = t && C.locate(state, id);
+    if (!t || !loc) continue;
+    if (loc.zone === 'today') {
+      if (!isPrivateTab(id)) closedStack.push({ url: t.url, title: t.title, favicon: t.favicon, spaceId: loc.spaceId, index: loc.index });
+      forgetTab(id);
+      removeTab(id);
+    } else {
+      // épinglé / favori : mis en veille, comme ⌘W
+      destroyView(id);
+      if (t.pinnedUrl) t.url = t.pinnedUrl;
+    }
+  }
+  if (closedStack.length > 50) closedStack.splice(0, closedStack.length - 50);
+  if (wasActive) state.activeTabBySpace[state.activeSpaceId] = null;
+  clearSelection();
+  afterRemoval(wasActive);
+  toast(`${ids.length} onglets fermés`, { ms: 2500, action: { label: 'Rouvrir', run: () => ids.forEach(() => reopenClosed()) } });
+}
+
+// Place une liste d'onglets à un endroit, dans leur ordre (le premier à `target.index`, les autres à la suite)
+function moveTabsTo(ids, target) {
+  let next = target.index;
+  for (const id of ids) {
+    C.moveTab(state, id, { ...target, index: next });
+    const loc = C.locate(state, id);
+    next = loc && next != null ? loc.index + 1 : null;
+  }
+}
+
+async function multiTabMenu(ids) {
+  if (!ids.length) return;
+  const locs = ids.map((id) => C.locate(state, id)).filter(Boolean);
+  const anyToday = locs.some((l) => l.zone === 'today');
+  const anyPinned = locs.some((l) => l.zone === 'pinned');
+  const others = state.spaces.filter((s) => s.id !== state.activeSpaceId && !s.private);
+  const n = ids.length;
+  const items = [
+    n === 2 ? { id: 'split', label: 'Ouvrir côte à côte (split view)' } : null,
+    n === 2 ? { type: 'separator' } : null,
+    anyToday ? { id: 'pin', label: `Épingler les ${n} onglets` } : null,
+    anyPinned ? { id: 'unpin', label: `Désépingler les ${n} onglets` } : null,
+    { id: 'folder', label: 'Nouveau dossier avec ces onglets' },
+    { id: 'fav', label: 'Ajouter aux favoris' },
+    others.length ? { label: 'Déplacer vers', submenu: others.map((s) => ({ id: 'move:' + s.id, label: (s.emoji ? s.emoji + '  ' : '') + s.name })) } : null,
+    { type: 'separator' },
+    { id: 'copy', label: `Copier les ${n} liens` },
+    { type: 'separator' },
+    { id: 'close', label: `Fermer les ${n} onglets` },
+  ].filter(Boolean);
+  const c = await A.menu(items);
+  if (!c) return;
+  const sp = space();
+  if (c === 'close') return closeMany(ids);
+  if (c === 'copy') {
+    A.copy(ids.map((id) => state.tabs[id].url).join('\n'));
+    return toast(`${n} liens copiés`, { ms: 1500, key: 'copy' });
+  }
+  if (c === 'split') {
+    activate(ids[0]);
+    clearSelection();
+    return splitWith(ids[1]);
+  }
+  if (c === 'pin') moveTabsTo(ids, { zone: 'pinned', spaceId: sp.id, index: null });
+  else if (c === 'unpin') moveTabsTo(ids, { zone: 'today', spaceId: sp.id, index: 0 });
+  else if (c === 'fav') moveTabsTo(ids, { zone: 'fav', index: null });
+  else if (c === 'folder') {
+    const f = C.createFolder('Nouveau dossier');
+    sp.pinned.unshift(f);
+    moveTabsTo(ids, { zone: 'pinned', spaceId: sp.id, folderId: f.id, index: null });
+    clearSelection();
+    commit();
+    return renameFolder(f.id);
+  } else if (c.startsWith('move:')) {
+    const to = c.slice(5);
+    const wasActive = ids.includes(activeId());
+    for (const id of ids) {
+      const loc = C.locate(state, id);
+      if (!loc || loc.zone === 'fav') continue;
+      C.moveTab(state, id, { zone: loc.zone === 'today' ? 'today' : 'pinned', spaceId: to, index: null });
+    }
+    if (wasActive) state.activeTabBySpace[state.activeSpaceId] = null;
+    toast(`${n} onglets déplacés vers ${C.getSpace(state, to).name}`, { ms: 2000 });
+    clearSelection();
+    return afterRemoval(wasActive);
+  }
+  clearSelection();
+  commit();
 }
 
 function folderRow(f, depth, parentId, index) {
@@ -721,7 +857,7 @@ function autoPip(visible) {
   }
 }
 
-// Logo d'Arco (les trois arcs de l'icône), dans la couleur de l'espace : affiché quand l'espace n'a pas d'emoji
+// Logo de Héon (les trois arcs de l'icône), dans la couleur de l'espace : affiché quand l'espace n'a pas d'emoji
 function arcoMark() {
   const el = h('div', { class: 'big arco-mark' });
   el.innerHTML =
@@ -831,7 +967,7 @@ function bindView(id, v) {
   });
   wv.addEventListener('did-fail-load', async (e) => {
     if (!e.isMainFrame || e.errorCode === -3) return;
-    // échec dû à la sécurité d'Arco ? (site dangereux bloqué, ou site sans HTTPS)
+    // échec dû à la sécurité de Héon ? (site dangereux bloqué, ou site sans HTTPS)
     const why = await A.security.why(safe(() => wv.getWebContentsId(), -1), e.validatedURL).catch(() => null);
     if (why && why.kind !== 'https' && e.errorCode === -20) return showSecurityPane(id, why);
     if (why && why.kind === 'https') return showSecurityPane(id, why);
@@ -852,7 +988,7 @@ function showPaneError(id, msg, sub) {
   v.err = h('div', { class: 'pane-error' }, h('div', { class: 'big' }, '🛰️'), h('div', { class: 'msg' }, msg), h('div', { class: 'sub' }, sub), btn);
   v.pane.append(v.err);
 }
-// Page bloquée par Arco : site d'hameçonnage / malware, ou site qui ne répond pas en HTTPS
+// Page bloquée par Héon : site d'hameçonnage / malware, ou site qui ne répond pas en HTTPS
 function showSecurityPane(id, why) {
   const v = views.get(id);
   if (!v) return;
@@ -878,8 +1014,8 @@ function showSecurityPane(id, why) {
       'div',
       { class: 'sub' },
       danger
-        ? 'Il peut essayer de voler tes mots de passe ou tes données bancaires, ou d’installer un programme malveillant. Arco a bloqué la page.'
-        : 'Arco a essayé la version chiffrée (HTTPS) sans succès. En HTTP, ce que tu envoies ou lis sur ce site peut être vu ou modifié sur le réseau.'
+        ? 'Il peut essayer de voler tes mots de passe ou tes données bancaires, ou d’installer un programme malveillant. Héon a bloqué la page.'
+        : 'Héon a essayé la version chiffrée (HTTPS) sans succès. En HTTP, ce que tu envoies ou lis sur ce site peut être vu ou modifié sur le réseau.'
     ),
     h('div', { class: 'row-btns' }, go, back)
   );
@@ -946,6 +1082,7 @@ function setSpace(id) {
 
 function switchSpace(id) {
   if (!setSpace(id)) return;
+  ui.sel.clear();
   commit();
   focusActive();
 }
@@ -1455,7 +1592,7 @@ function editSpace(id) {
       field('Nom', name),
       field('Icône', h('div', { class: 'inline' }, emoji, emojiBtn)),
       field('Couleur', sw),
-      existing && existing.private ? h('p', { class: 'lead' }, '🕶️ Espace privé : rien n’est gardé (historique, cookies, onglets). Tout disparaît à sa fermeture ou en quittant Arco.') : h('div', { class: 'addon-list' }, iso),
+      existing && existing.private ? h('p', { class: 'lead' }, '🕶️ Espace privé : rien n’est gardé (historique, cookies, onglets). Tout disparaît à sa fermeture ou en quittant Héon.') : h('div', { class: 'addon-list' }, iso),
       h('div', { class: 'actions' }, del, cancel, ok)
     ),
     { onClose: applyTheme }
@@ -1781,13 +1918,20 @@ function onDrop(e) {
   if (t.type === 'space') {
     const dest = C.getSpace(state, t.spaceId);
     if (drag.kind === 'tab') {
-      const loc = C.locate(state, drag.id);
-      if (!loc || loc.zone === 'fav') return;
-      const zone = loc.zone === 'today' ? 'today' : 'pinned';
-      const wasActive = activeId() === drag.id;
-      C.moveTab(state, drag.id, { zone, spaceId: t.spaceId, index: zone === 'today' ? 0 : null });
+      const group = dragGroup(drag.id);
+      const wasActive = group.includes(activeId());
+      let moved = 0;
+      for (const id of group) {
+        const loc = C.locate(state, id);
+        if (!loc || loc.zone === 'fav') continue;
+        const zone = loc.zone === 'today' ? 'today' : 'pinned';
+        C.moveTab(state, id, { zone, spaceId: t.spaceId, index: zone === 'today' ? moved : null });
+        moved++;
+      }
+      if (!moved) return;
       if (wasActive) state.activeTabBySpace[state.activeSpaceId] = null;
-      toast(`Déplacé vers ${dest.name}`, { ms: 1800 });
+      clearSelection();
+      toast(moved > 1 ? `${moved} onglets déplacés vers ${dest.name}` : `Déplacé vers ${dest.name}`, { ms: 1800 });
       return afterRemoval(wasActive);
     }
     C.moveFolder(state, drag.id, { zone: 'pinned', spaceId: t.spaceId });
@@ -1795,8 +1939,13 @@ function onDrop(e) {
     return commit();
   }
   const target = { zone: t.zone, spaceId: state.activeSpaceId, folderId: t.folderId || null, index: t.index };
-  if (drag.kind === 'tab') C.moveTab(state, drag.id, target);
-  else C.moveFolder(state, drag.id, target);
+  if (drag.kind === 'tab') {
+    const group = dragGroup(drag.id);
+    if (group.length > 1) {
+      moveTabsTo(group, target);
+      clearSelection();
+    } else C.moveTab(state, drag.id, target);
+  } else C.moveFolder(state, drag.id, target);
   if (t.folderId) {
     const f = C.findFolder(state, t.folderId);
     if (f) f.node.open = true;
@@ -1997,7 +2146,7 @@ function actionList() {
     { label: 'Nouvelle fenêtre de navigation privée', icon: 'shield', hint: k('⇧⌘N', 'Ctrl+Maj+N'), run: () => A.privateWindow() },
     { label: 'Extensions', icon: 'puzzle', run: openExtensions },
     { label: 'Ajouter une extension du Chrome Web Store', icon: 'puzzle', run: addExtensionFromStore },
-    { label: 'Liens des autres apps (Little Arco, règles)', icon: 'link', run: openLinkSettings },
+    { label: 'Liens des autres apps (Little Héon, règles)', icon: 'link', run: openLinkSettings },
     { label: 'Rouvrir l’onglet fermé', icon: 'reset', hint: k('⇧⌘T', 'Ctrl+Maj+T'), run: reopenClosed },
     { label: 'Effacer les onglets du jour', icon: 'archive', run: clearToday },
     { label: 'Définir comme navigateur par défaut', icon: 'globe', run: setDefaultBrowser },
@@ -2317,7 +2466,7 @@ function openSettings() {
             closeOverlay(true);
             openPasswords();
           }),
-          b('link', 'Liens des autres apps (Little Arco, règles par site)', () => {
+          b('link', 'Liens des autres apps (Little Héon, règles par site)', () => {
             closeOverlay(true);
             openLinkSettings();
           }),
@@ -2439,7 +2588,7 @@ async function openAddons() {
       h(
         'div',
         { class: 'addon-list' },
-        addonRow('🔒', 'HTTPS uniquement', 'Les sites passent en connexion chiffrée. Si un site ne la propose pas, Arco te prévient avant de continuer.', en.httpsOnly, set('httpsOnly')),
+        addonRow('🔒', 'HTTPS uniquement', 'Les sites passent en connexion chiffrée. Si un site ne la propose pas, Héon te prévient avant de continuer.', en.httpsOnly, set('httpsOnly')),
         addonRow('🎣', 'Protection contre l’hameçonnage et les malwares', 'Bloque les sites signalés (listes publiques mises à jour tous les 2 jours) avec un avertissement.', en.phishing, set('phishing')),
         addonRow('🧹', 'Liens nettoyés', 'Retire les paramètres de pistage des adresses (utm_…, fbclid, gclid…).', en.cleanLinks, set('cleanLinks')),
         addonRow('🛰️', 'DNS chiffré', 'Les noms de sites sont résolus en DNS-over-HTTPS (Cloudflare, Quad9) : ton fournisseur d’accès ne voit plus les sites demandés.', en.secureDns, set('secureDns'))
@@ -2549,7 +2698,7 @@ function newPrivateSpace() {
   state.spaces.push(sp);
   setSpace(sp.id);
   commit();
-  toast('Espace privé : ni historique, ni cookies gardés. Il disparaît en quittant Arco.', { ms: 5000 });
+  toast('Espace privé : ni historique, ni cookies gardés. Il disparaît en quittant Héon.', { ms: 5000 });
   openCmd('new');
 }
 
@@ -2678,7 +2827,7 @@ async function openPasswords() {
               del
             );
           })
-        : [h('div', { class: 'pw-empty' }, q ? 'Aucun résultat' : 'Aucun mot de passe. Arco propose de les enregistrer quand tu te connectes à un site, ou importe un fichier CSV.')])
+        : [h('div', { class: 'pw-empty' }, q ? 'Aucun résultat' : 'Aucun mot de passe. Héon propose de les enregistrer quand tu te connectes à un site, ou importe un fichier CSV.')])
     );
   };
   search.addEventListener('input', draw);
@@ -2771,7 +2920,7 @@ function fullDiskAccessHelp(name, retry) {
       h(
         'p',
         { class: 'lead' },
-        `macOS protège les fichiers de ${name}. Dans Réglages Système › Confidentialité et sécurité › Accès complet au disque, active Arco (ajoute-le avec « + » depuis le dossier Applications), puis reviens et clique sur Réessayer. Arco devra peut-être être relancé.`
+        `macOS protège les fichiers de ${name}. Dans Réglages Système › Confidentialité et sécurité › Accès complet au disque, active Héon (ajoute-le avec « + » depuis le dossier Applications), puis reviens et clique sur Réessayer. Héon devra peut-être être relancé.`
       ),
       h('div', { class: 'actions' }, open, again)
     )
@@ -2940,7 +3089,7 @@ async function openExtensions() {
       'div',
       { class: 'sheet modal wide' },
       h('h2', null, 'Extensions'),
-      h('div', { class: 'muted' }, 'Arco gère une partie des extensions Chrome : certaines fonctions peuvent manquer. Elles marchent dans les espaces au profil commun.'),
+      h('div', { class: 'muted' }, 'Héon gère une partie des extensions Chrome : certaines fonctions peuvent manquer. Elles marchent dans les espaces au profil commun.'),
       h('div', { class: 'pw-list' }, ...(rows.length ? rows : [h('div', { class: 'pw-empty' }, 'Aucune extension. Ajoute-en une depuis le Chrome Web Store.')])),
       h('div', { class: 'actions' }, add, folder, close)
     )
@@ -2965,7 +3114,7 @@ function openLinkSettings() {
   const mode = h(
     'select',
     null,
-    h('option', { value: 'little', selected: s.externalLinks !== 'tab' ? '' : null }, 'Dans Little Arco (petite fenêtre rapide)'),
+    h('option', { value: 'little', selected: s.externalLinks !== 'tab' ? '' : null }, 'Dans Little Héon (petite fenêtre rapide)'),
     h('option', { value: 'tab', selected: s.externalLinks === 'tab' ? '' : null }, 'Dans un nouvel onglet')
   );
   mode.addEventListener('change', () => {
@@ -3015,7 +3164,7 @@ function openLinkSettings() {
       'div',
       { class: 'sheet modal' },
       h('h2', null, 'Liens des autres apps'),
-      h('p', { class: 'lead' }, 'Quand tu cliques un lien dans Mail, Discord, Messages… (Arco doit être ton navigateur par défaut).'),
+      h('p', { class: 'lead' }, 'Quand tu cliques un lien dans Mail, Discord, Messages… (Héon doit être ton navigateur par défaut).'),
       field('Ouvrir les liens', mode),
       field('Règles : ce site s’ouvre directement dans cet espace', h('div', null, rules, add)),
       h('div', { class: 'actions' }, close)
@@ -3034,7 +3183,7 @@ async function showWelcome() {
       'div',
       { class: 'sheet modal welcome' },
       h('div', { class: 'hero' }, '🌈'),
-      h('h2', null, 'Bienvenue dans Arco'),
+      h('h2', null, 'Bienvenue dans Héon'),
       h(
         'p',
         { class: 'lead' },
@@ -3079,7 +3228,7 @@ async function importArc() {
 
 async function setDefaultBrowser() {
   const r = await A.setDefaultBrowser();
-  if (!r.packaged) toast('Il faut la version empaquetée d’Arco (npm run dist) pour être navigateur par défaut.', { ms: 6000 });
+  if (!r.packaged) toast('Il faut la version empaquetée de Héon (npm run dist) pour être navigateur par défaut.', { ms: 6000 });
   else toast(r.ok ? 'Confirme dans la fenêtre macOS pour finaliser.' : 'Refusé — vérifie dans Réglages Système › Bureau et Dock.', { ms: 6000 });
 }
 
@@ -3169,6 +3318,7 @@ function handleCommand(cmd) {
     case 'close-tab':
       if (ui.overlay) return closeOverlay();
       if (ui.find) return closeFind(true);
+      if (ui.sel.size > 1) return closeMany(selectedIds());
       return activeId() && closeTab(activeId());
     case 'reopen':
       return reopenClosed();

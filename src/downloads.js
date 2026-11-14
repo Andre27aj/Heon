@@ -1,4 +1,4 @@
-// Arco — téléchargements (process principal)
+// Héon — téléchargements (process principal)
 // Liste (progression, pause, annulation, ouverture), mise en quarantaine macOS des fichiers reçus
 // (Gatekeeper les vérifie à l'ouverture) et confirmation avant d'ouvrir un programme.
 const { app, ipcMain, shell, dialog, BrowserWindow } = require('electron');
@@ -57,7 +57,7 @@ function quarantine(p, url) {
   const ts = Math.floor(Date.now() / 1000).toString(16);
   execFile('/usr/bin/xattr', ['-p', 'com.apple.quarantine', p], (err) => {
     if (!err) return; // déjà marqué par Chromium
-    execFile('/usr/bin/xattr', ['-w', 'com.apple.quarantine', `${flags};${ts};Arco;${crypto.randomUUID().toUpperCase()}`, p], () => {});
+    execFile('/usr/bin/xattr', ['-w', 'com.apple.quarantine', `${flags};${ts};Héon;${crypto.randomUUID().toUpperCase()}`, p], () => {});
   });
   // provenance (affichée par Finder › Lire les informations)
   if (url && /^https?:/i.test(url)) execFile('/usr/bin/xattr', ['-w', 'com.apple.metadata:kMDItemWhereFroms', url, p], () => {});

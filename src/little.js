@@ -1,5 +1,5 @@
-// Little Arco — petite fenêtre pour les liens venus d'autres apps.
-// « Ouvrir dans Arco » l'envoie dans un espace (menu) ; sinon on lit et on ferme.
+// Little Héon — petite fenêtre pour les liens venus d'autres apps.
+// « Ouvrir dans Héon » l'envoie dans un espace (menu) ; sinon on lit et on ferme.
 (function () {
   const A = window.arco;
   const $ = (s) => document.querySelector(s);
@@ -24,7 +24,7 @@
   $('#caret').append(window.icon('chevron'));
   $('#fav').src = fav(safeUrl);
   $('#host').textContent = host(safeUrl);
-  $('#title').textContent = host(safeUrl) || 'Little Arco';
+  $('#title').textContent = host(safeUrl) || 'Little Héon';
 
   const current = () => {
     try {
@@ -52,8 +52,14 @@
   }
   $('#open').addEventListener('click', openIn);
   $('#copy').addEventListener('click', () => A.copy(current()));
+  // ⌘O : ouvrir tout de suite dans l'espace actuel de la fenêtre principale (sans choisir)
+  const openHere = () => A.little.promote(current(), null);
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) openIn();
+    if (e.key.toLowerCase() === 'o' && (e.metaKey || e.ctrlKey)) {
+      e.preventDefault();
+      openHere();
+    }
   });
   // commandes du menu de l'app quand cette fenêtre a le focus
   A.on('command', (cmd) => {
@@ -63,6 +69,7 @@
     else if (cmd === 'forward' && wv.canGoForward()) wv.goForward();
     else if (cmd === 'copy-url') A.copy(current());
     else if (cmd === 'new-tab' || cmd === 'location') openIn();
+    else if (cmd === 'open-in-main') openHere();
   });
   wv.focus();
 })();

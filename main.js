@@ -1,4 +1,4 @@
-// Arco — process principal Electron
+// Héon — process principal Electron
 const { app, BrowserWindow, ipcMain, Menu, shell, dialog, session, clipboard, webContents } = require('electron');
 const path = require('path');
 const fs = require('fs');
@@ -19,7 +19,15 @@ app.enableSandbox();
 const PARTITION_RE = /^(persist:space|private)-[\w-]+$/;
 
 const isMac = process.platform === 'darwin';
+// Nom affiché : Héon. Nom interne : « Arco », gardé exprès — c'est sous ce nom que sont rangées
+// les données (~/Library/Application Support/Arco) et la clé de chiffrement du trousseau
+// (« Arco Safe Storage ») qui protège cookies et mots de passe. Le changer = tout perdre.
 app.setName('Arco');
+{
+  const ud = app.getPath('userData');
+  if (path.basename(ud) !== 'Arco' && /^(Héon|Héon|Heon)$/.test(path.basename(ud))) app.setPath('userData', path.join(path.dirname(ud), 'Arco'));
+}
+app.setAboutPanelOptions({ applicationName: 'Héon' });
 
 // UA propre : sans "Electron/x" ni "arco/x" (certains sites bloquent sinon)
 const cleanUA = (ua) => ua.replace(/\s?Electron\/\S+/i, '').replace(/\s?arco\/\S+/i, '');
@@ -56,9 +64,9 @@ async function widevineReady() {
 
 // ---------- connexion Google ----------
 // Google refuse la connexion dans les navigateurs Electron (« Ce navigateur ou cette application
-// ne sont peut-être pas sécurisés »). Sur sa page de connexion seulement, Arco se présente comme
+// ne sont peut-être pas sécurisés »). Sur sa page de connexion seulement, Héon se présente comme
 // un Firefox récent (navigateur accepté) : en-têtes HTTP et navigator.userAgent cohérents, sans
-// "client hints" Chromium. Le reste du web voit le vrai Chrome/Chromium d'Arco.
+// "client hints" Chromium. Le reste du web voit le vrai Chrome/Chromium de Héon.
 const GOOGLE_LOGIN = /^https:\/\/accounts\.google\.com\//i;
 const firefoxUA = (() => {
   // Firefox sort toutes les 4 semaines : 128 le 9 juillet 2024. On reste 2 versions en arrière.
@@ -99,12 +107,12 @@ let liveHistory;
 
 // ---------- fenêtres ----------
 const windows = new Set(); // fenêtres principales
-const littles = new Set(); // fenêtres Little Arco
+const littles = new Set(); // fenêtres Little Héon
 let lastFocused = null;
 const UI_DIR = path.join(__dirname, 'src');
 
-// Seule l'interface d'Arco (pages locales de src/, frame principale) peut appeler les IPC sensibles.
-// Une page web — même compromise — ne peut ni lire l'état, ni les mots de passe, ni piloter Arco.
+// Seule l'interface de Héon (pages locales de src/, frame principale) peut appeler les IPC sensibles.
+// Une page web — même compromise — ne peut ni lire l'état, ni les mots de passe, ni piloter Héon.
 function isUiContents(wc) {
   if (!wc || wc.isDestroyed() || wc.getType() !== 'window') return false;
   try {
@@ -125,7 +133,7 @@ function activeWin() {
   return mainWin();
 }
 function send(channel, ...args) {
-  // raccourcis du menu : vers la fenêtre au premier plan (Little Arco compris)
+  // raccourcis du menu : vers la fenêtre au premier plan (Little Héon compris)
   const f = BrowserWindow.getFocusedWindow();
   const w = f && littles.has(f) ? f : activeWin();
   if (alive(w)) w.webContents.send(channel, ...args);
@@ -135,7 +143,7 @@ function sendWhenReady(w, channel, ...args) {
   if (w.webContents.isLoading()) w.webContents.once('did-finish-load', () => w.webContents.send(channel, ...args));
   else w.webContents.send(channel, ...args);
 }
-// Fenêtre qui affiche ce contenu web (onglet <webview>) ; Little Arco renvoie vers la fenêtre principale
+// Fenêtre qui affiche ce contenu web (onglet <webview>) ; Little Héon renvoie vers la fenêtre principale
 function hostWindowOf(contents) {
   const host = contents && contents.hostWebContents;
   const w = host ? BrowserWindow.fromWebContents(host) : contents ? BrowserWindow.fromWebContents(contents) : null;
@@ -197,7 +205,7 @@ function createPrivateWindow() {
     minWidth: 720,
     minHeight: 460,
     show: false,
-    title: 'Navigation privée — Arco',
+    title: 'Navigation privée — Héon',
     ...macChrome(),
     ...(isMac ? { vibrancy: 'under-window', backgroundColor: '#00000000' } : { backgroundColor: '#1c1c22' }),
     webPreferences: uiPrefs(),
@@ -235,7 +243,7 @@ function createWindow() {
     minWidth: 720,
     minHeight: 460,
     show: false,
-    title: 'Arco',
+    title: 'Héon',
     ...macChrome(),
     webPreferences: uiPrefs(),
   });
@@ -264,9 +272,9 @@ function createWindow() {
   return w;
 }
 
-// ---------- Little Arco ----------
+// ---------- Little Héon ----------
 // Un lien venu d'une autre app (Mail, Discord…) s'ouvre dans une petite fenêtre rapide.
-// Depuis là : « Ouvrir dans Arco » (dans l'espace de son choix) ou fermer.
+// Depuis là : « Ouvrir dans Héon » (dans l'espace de son choix) ou fermer.
 function openLittle(url) {
   const lw = new BrowserWindow({
     width: 980,
@@ -274,7 +282,7 @@ function openLittle(url) {
     minWidth: 480,
     minHeight: 320,
     show: false,
-    title: 'Little Arco',
+    title: 'Little Héon',
     ...macChrome(14, 15),
     webPreferences: uiPrefs(),
   });
@@ -298,12 +306,12 @@ function openInMain(url, spaceId) {
   w.focus();
 }
 
-// Lien externe : règle de l'utilisateur (ce site → cet espace), sinon Little Arco (ou un onglet)
+// Lien externe : règle de l'utilisateur (ce site → cet espace), sinon Little Héon (ou un onglet)
 function handleExternalUrl(url) {
   if (!/^https?:|^file:/i.test(url || '')) return;
   if (!app.isReady()) return pendingUrls.push(url);
   if (!windows.size) {
-    // Arco ouvert sans fenêtre (macOS) : on recrée la fenêtre, puis on traite le lien
+    // Héon ouvert sans fenêtre (macOS) : on recrée la fenêtre, puis on traite le lien
     const w = createWindow();
     return w.webContents.once('did-finish-load', () => handleExternalUrl(url));
   }
@@ -320,7 +328,7 @@ app.on('web-contents-created', (_e, contents) => {
   const type = contents.getType();
   // onglets et petites fenêtres de connexion (« Se connecter avec Google » ouvre une popup)
   if (type === 'webview' || type === 'window') googleLoginUA(contents);
-  // jamais de <webview> ailleurs que dans l'interface d'Arco
+  // jamais de <webview> ailleurs que dans l'interface de Héon
   contents.on('will-attach-webview', (e) => {
     if (!isUiContents(contents)) e.preventDefault();
   });
@@ -572,7 +580,7 @@ function arcSidebarCandidates() {
   return out;
 }
 
-// ---------- IPC (interface d'Arco uniquement) ----------
+// ---------- IPC (interface de Héon uniquement) ----------
 const uiHandle = (ch, fn) => ipcMain.handle(ch, (e, ...a) => (isUi(e) ? fn(e, ...a) : null));
 const uiOn = (ch, fn) =>
   ipcMain.on(ch, (e, ...a) => {
@@ -744,16 +752,16 @@ function buildMenu() {
     const r = await updater.check();
     if (!r) {
       const w = activeWin();
-      dialog.showMessageBox(w, { type: 'info', message: 'Arco est à jour.', detail: app.isPackaged ? 'Aucune version plus récente compilée dans le dossier du projet.' : 'Mode développement : pas de mise à jour.' });
+      dialog.showMessageBox(w, { type: 'info', message: 'Héon est à jour.', detail: app.isPackaged ? 'Aucune version plus récente compilée dans le dossier du projet.' : 'Mode développement : pas de mise à jour.' });
     }
   };
   const template = [
     ...(isMac
       ? [
           {
-            label: 'Arco',
+            label: 'Héon',
             submenu: [
-              { role: 'about', label: 'À propos d’Arco' },
+              { role: 'about', label: 'À propos de Héon' },
               { label: 'Rechercher des mises à jour…', click: checkUpdates },
               { type: 'separator' },
               item('Réglages…', 'CmdOrCtrl+,', 'settings'),
@@ -765,11 +773,11 @@ function buildMenu() {
               { type: 'separator' },
               { role: 'services' },
               { type: 'separator' },
-              { role: 'hide', label: 'Masquer Arco' },
+              { role: 'hide', label: 'Masquer Héon' },
               { role: 'hideOthers', label: 'Masquer les autres' },
               { role: 'unhide', label: 'Tout afficher' },
               { type: 'separator' },
-              { role: 'quit', label: 'Quitter Arco' },
+              { role: 'quit', label: 'Quitter Héon' },
             ],
           },
         ]
@@ -781,6 +789,7 @@ function buildMenu() {
         { label: 'Nouvelle fenêtre', accelerator: 'CmdOrCtrl+N', click: () => createWindow() },
         { label: 'Nouvelle fenêtre de navigation privée', accelerator: 'CmdOrCtrl+Shift+N', click: () => createPrivateWindow() },
         item('Ouvrir une adresse…', 'CmdOrCtrl+L', 'location'),
+        item('Ouvrir le lien dans la fenêtre principale', 'CmdOrCtrl+O', 'open-in-main'),
         item('Nouvel espace', 'Ctrl+CmdOrCtrl+N', 'new-space'),
         item('Nouvel espace privé', 'CmdOrCtrl+Shift+P', 'new-private'),
         item('Nouveau dossier', 'CmdOrCtrl+Alt+N', 'new-folder'),
@@ -827,7 +836,7 @@ function buildMenu() {
         item('Taille réelle', 'CmdOrCtrl+0', 'zoom-reset'),
         { type: 'separator' },
         item('Outils de développement (page)', isMac ? 'Alt+Cmd+I' : 'Ctrl+Shift+I', 'devtools'),
-        { label: 'Outils de développement (Arco)', accelerator: isMac ? 'Alt+Cmd+Shift+I' : 'Ctrl+Alt+Shift+I', click: () => alive(activeWin()) && activeWin().webContents.toggleDevTools() },
+        { label: 'Outils de développement (Héon)', accelerator: isMac ? 'Alt+Cmd+Shift+I' : 'Ctrl+Alt+Shift+I', click: () => alive(activeWin()) && activeWin().webContents.toggleDevTools() },
         { type: 'separator' },
         { role: 'togglefullscreen', label: 'Plein écran' },
       ],

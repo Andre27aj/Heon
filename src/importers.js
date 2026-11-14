@@ -1,4 +1,4 @@
-// Arco — import des favoris et de l'historique d'autres navigateurs (process principal)
+// Héon — import des favoris et de l'historique d'autres navigateurs (process principal)
 // Chrome / Brave / Edge / Vivaldi : fichier « Bookmarks » (JSON) + base « History » (SQLite).
 // Safari : Bookmarks.plist + History.db (protégés par macOS : « Accès complet au disque »).
 const path = require('path');

@@ -1,4 +1,4 @@
-// Arco — sécurité (process principal)
+// Héon — sécurité (process principal)
 // - HTTPS uniquement : les pages en http:// passent en https:// (sauf réseau local) ; si le site ne
 //   répond pas en https, l'onglet propose de continuer en http (pour ce site, jusqu'à la fermeture).
 // - Liens nettoyés : retire les paramètres de pistage (utm_*, fbclid, gclid…) des adresses visitées.
@@ -197,7 +197,7 @@ function init(opts) {
   setupIpc(opts.isUi);
   configureDns(getFlags().secureDns !== false);
   if (getFlags().phishing !== false) loadLists();
-  setInterval(() => getFlags().phishing !== false && loadLists(), 12 * 3600e3).unref(); // Arco ouvert longtemps
+  setInterval(() => getFlags().phishing !== false && loadLists(), 12 * 3600e3).unref(); // Héon ouvert longtemps
 }
 
 module.exports = { init, preRequest, cleanUrl, parseList, dangerOf, configureDns, loadLists, _reset: () => (domains.clear(), prefixes.clear()) };

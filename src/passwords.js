@@ -1,4 +1,4 @@
-// Arco — gestionnaire de mots de passe (process principal)
+// Héon — gestionnaire de mots de passe (process principal)
 // Chiffrés avec safeStorage (clé gardée dans le trousseau macOS), stockés dans passwords.json.
 // Les pages (src/addons/page.js, monde isolé) ne reçoivent un mot de passe que pour l'origine
 // réelle de la frame qui le demande (vérifiée ici, côté navigateur) et après un clic de l'utilisateur.
@@ -111,7 +111,7 @@ function setupIpc() {
     sendUI('pw:offer', { id, host: hostOf(origin), username, update: !!existing }, e.sender); // vers la fenêtre de cet onglet
   });
 
-  // ---------- IPC interface d'Arco ----------
+  // ---------- IPC interface de Héon ----------
   const fromArco = (e) => isUi(e);
   ipcMain.handle('pw:answer', (e, id, answer) => {
     if (!fromArco(e)) return false;
@@ -198,7 +198,7 @@ async function unlock(reason) {
     return false; // annulé ou échec
   }
   // Pas de Touch ID : simple confirmation
-  const r = await dialog.showMessageBox(getWin(), { type: 'warning', buttons: ['Continuer', 'Annuler'], defaultId: 1, cancelId: 1, message: `Arco veut ${reason}.` });
+  const r = await dialog.showMessageBox(getWin(), { type: 'warning', buttons: ['Continuer', 'Annuler'], defaultId: 1, cancelId: 1, message: `Héon veut ${reason}.` });
   return r.response === 0;
 }
 

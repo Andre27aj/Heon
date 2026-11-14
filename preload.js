@@ -1,5 +1,5 @@
 // Pont sécurisé entre l'UI (renderer) et le process principal.
-// Chargé seulement dans les fenêtres d'Arco (jamais dans les pages web). Le process principal
+// Chargé seulement dans les fenêtres de Héon (jamais dans les pages web). Le process principal
 // vérifie en plus que chaque appel vient bien de l'interface (src/*.html).
 const { contextBridge, ipcRenderer } = require('electron');
 

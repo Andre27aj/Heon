@@ -1,4 +1,4 @@
-// Arco — addons (script injecté dans chaque page et chaque iframe, monde isolé)
+// Héon — addons (script injecté dans chaque page et chaque iframe, monde isolé)
 // Préchargé par la session (src/addons/main.js) : tourne avant les scripts du site,
 // sans exposer quoi que ce soit à la page.
 'use strict';
@@ -7,7 +7,7 @@ const { ipcRenderer, webFrame } = require('electron');
 (function () {
   if (!/^https?:$/.test(location.protocol)) return;
 
-  // Page de connexion Google : Arco s'y présente comme Firefox (voir main.js). Firefox n'a pas
+  // Page de connexion Google : Héon s'y présente comme Firefox (voir main.js). Firefox n'a pas
   // navigator.userAgentData : on le masque pour rester cohérent, et aucun addon n'y touche
   // (rien d'injecté là où se tape le mot de passe).
   if (location.hostname === 'accounts.google.com') {
@@ -619,7 +619,7 @@ const { ipcRenderer, webFrame } = require('electron');
           .k{width:26px;height:26px;border-radius:7px;display:grid;place-items:center;background:rgba(127,127,140,.16);font-size:13px;flex:none}
           .u{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
           .s{font-size:11px;opacity:.55;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}`),
-          mk('div', { class: 'm' }, mk('div', { class: 'h', text: 'Arco — mots de passe' }))
+          mk('div', { class: 'm' }, mk('div', { class: 'h', text: 'Héon — mots de passe' }))
         );
         const box = root.querySelector('.m');
         for (const a of list.slice(0, 6)) {
@@ -675,7 +675,7 @@ const { ipcRenderer, webFrame } = require('electron');
   );
 
   // =====================================================================
-  // 5. Boost : CSS / JS perso du site (réglé dans Arco, page principale seulement)
+  // 5. Boost : CSS / JS perso du site (réglé dans Héon, page principale seulement)
   // =====================================================================
   if (isTop) {
     let boostCss = '';
@@ -692,14 +692,14 @@ const { ipcRenderer, webFrame } = require('electron');
         // le JS ne tourne qu'une fois par chargement de page (dans le monde de la page)
         if (b && b.js && !jsDone) {
           jsDone = true;
-          onReady(() => webFrame.executeJavaScript(`try { ${b.js}\n} catch (e) { console.error('[Arco Boost]', e); }`).catch(() => {}));
+          onReady(() => webFrame.executeJavaScript(`try { ${b.js}\n} catch (e) { console.error('[Héon Boost]', e); }`).catch(() => {}));
         }
       },
     });
   }
 
   // =====================================================================
-  // 6. Chrome Web Store : bouton « Ajouter à Arco » (le bouton de Google ne marche que dans Chrome)
+  // 6. Chrome Web Store : bouton « Ajouter à Héon » (le bouton de Google ne marche que dans Chrome)
   // =====================================================================
   if (isTop && host === 'chromewebstore.google.com') {
     let ui = null;
@@ -718,7 +718,7 @@ const { ipcRenderer, webFrame } = require('electron');
         button[disabled]{cursor:default;filter:saturate(.6);transform:none}
         .i{width:22px;height:22px;border-radius:50%;background:rgba(255,255,255,.25);display:grid;place-items:center;font-size:15px}
         .s{font-weight:500;font-size:12px;opacity:.85;display:block;margin-top:3px}`),
-        mk('button', null, mk('span', { class: 'i', text: '＋' }), mk('span', null, mk('span', { class: 't', text: 'Ajouter à Arco' }), mk('span', { class: 's' })))
+        mk('button', null, mk('span', { class: 'i', text: '＋' }), mk('span', null, mk('span', { class: 't', text: 'Ajouter à Héon' }), mk('span', { class: 's' })))
       );
       const b = root.querySelector('button');
       const t = root.querySelector('.t');
@@ -730,18 +730,18 @@ const { ipcRenderer, webFrame } = require('electron');
         s.style.display = sub ? '' : 'none';
         b.disabled = !!busy;
       };
-      set('＋', 'Ajouter à Arco');
+      set('＋', 'Ajouter à Héon');
       b.addEventListener('click', async () => {
         const id = idOf();
         if (!id) return;
-        set('…', 'Installation…', 'Arco va te montrer ses permissions', true);
+        set('…', 'Installation…', 'Héon va te montrer ses permissions', true);
         const r = await ipcRenderer.invoke('ext:install-from-store-page', id).catch((e) => ({ error: e.message }));
-        if (r && r.path) set('✓', 'Ajoutée à Arco', 'Bouton 🧩 en haut de la sidebar', true);
-        else if (r && r.error === 'cancel') set('＋', 'Ajouter à Arco');
+        if (r && r.path) set('✓', 'Ajoutée à Héon', 'Bouton 🧩 en haut de la sidebar', true);
+        else if (r && r.error === 'cancel') set('＋', 'Ajouter à Héon');
         else set('!', 'Installation impossible', (r && r.error) || '', false);
       });
       document.documentElement.appendChild(el);
-      return { el, reset: () => set('＋', 'Ajouter à Arco') };
+      return { el, reset: () => set('＋', 'Ajouter à Héon') };
     }
     let lastId = null;
     const sync = () => {

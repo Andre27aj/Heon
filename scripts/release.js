@@ -1,0 +1,106 @@
+#!/usr/bin/env node
+// Publie une nouvelle version publique de Héon.
+//   npm run release                       → version suivante (0.2.0 → 0.2.1)
+//   npm run release -- minor "Nouveautés…" → 0.2.1 → 0.3.0, avec ces notes
+//   npm run release -- 1.0.0               → version précise
+// Étapes : version ↑ → compilation publique (signature anonyme, sans e-mail ni chemin local) →
+// .zip signé Ed25519 (clé privée : ~/.config/heon/release-key.pem, jamais publiée) + .dmg →
+// release GitHub sur le dépôt public (installeurs seulement) → commit + tag poussés sur le dépôt du code.
+const { execFileSync } = require('child_process');
+const fs = require('fs');
+const path = require('path');
+const os = require('os');
+const crypto = require('crypto');
+
+const ROOT = path.resolve(__dirname, '..');
+const PUBLIC_REPO = 'Andre27aj/heon-versions';
+const KEY = path.join(os.homedir(), '.config', 'heon', 'release-key.pem');
+const OUT = path.join(ROOT, 'dist-public');
+const sh = (cmd, args, opts = {}) => execFileSync(cmd, args, { cwd: ROOT, stdio: 'inherit', ...opts });
+const shOut = (cmd, args) => execFileSync(cmd, args, { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+const step = (s) => console.log(`\n▸ ${s}`);
+
+function bump(v, how) {
+  if (/^\d+\.\d+\.\d+$/.test(how || '')) return how;
+  const [a, b, c] = v.split('.').map(Number);
+  if (how === 'major') return `${a + 1}.0.0`;
+  if (how === 'minor') return `${a}.${b + 1}.0`;
+  return `${a}.${b}.${c + 1}`;
+}
+
+function main() {
+  const [how = 'patch', notesArg] = process.argv.slice(2);
+  if (!fs.existsSync(KEY)) throw new Error(`Clé de signature introuvable : ${KEY}`);
+  const pkgFile = path.join(ROOT, 'package.json');
+  const pkg = JSON.parse(fs.readFileSync(pkgFile, 'utf8'));
+  const version = bump(pkg.version, how);
+  const arch = process.arch === 'arm64' ? 'arm64' : 'x64';
+  const base = `Heon-${version}-${arch}`;
+
+  step(`Version ${pkg.version} → ${version}`);
+  pkg.version = version;
+  fs.writeFileSync(pkgFile, JSON.stringify(pkg, null, 2) + '\n');
+
+  step('Tests');
+  sh('npm', ['test', '--silent']);
+
+  step('Compilation de la version publique');
+  fs.rmSync(OUT, { recursive: true, force: true });
+  sh('npx', ['electron-builder', '--mac', 'dir', '-c.mac.identity=null', `-c.directories.output=${path.basename(OUT)}`], {
+    env: { ...process.env, HEON_CHANNEL: 'github', HEON_REPO: PUBLIC_REPO, CSC_IDENTITY_AUTO_DISCOVERY: 'false' },
+  });
+  const macDir = path.join(OUT, arch === 'arm64' ? 'mac-arm64' : 'mac');
+  const appName = fs.readdirSync(macDir).find((n) => n.endsWith('.app'));
+  if (!appName) throw new Error('Application compilée introuvable.');
+  const app = path.join(macDir, appName);
+
+  step('Signature anonyme (hardened runtime, sans identité ni e-mail)');
+  sh('/usr/bin/codesign', ['--force', '--deep', '--sign', '-', '--options', 'runtime', '--entitlements', 'build/entitlements.mac.plist', app]);
+  sh('/usr/bin/codesign', ['--verify', '--deep', '--strict', app]);
+  let info = '';
+  try {
+    info = execFileSync('/usr/bin/codesign', ['-dv', '--verbose=2', app], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  } catch (e) {
+    info = String(e.stderr || '');
+  }
+  if (/@|Authority=/.test(info)) throw new Error('La signature contient une identité : arrêt.');
+  const build = JSON.parse(fs.readFileSync(path.join(app, 'Contents', 'Resources', 'arco-build.json'), 'utf8'));
+  if (build.source || build.channel !== 'github') throw new Error('arco-build.json contient un chemin local : arrêt.');
+
+  step('Archives');
+  const zip = path.join(OUT, `${base}.zip`);
+  sh('/usr/bin/ditto', ['-c', '-k', '--sequesterRsrc', '--keepParent', app, zip]);
+  const signature = crypto.sign(null, fs.readFileSync(zip), fs.readFileSync(KEY)).toString('base64');
+  fs.writeFileSync(`${zip}.sig`, signature + '\n');
+  const stage = fs.mkdtempSync(path.join(os.tmpdir(), 'heon-dmg-'));
+  sh('/usr/bin/ditto', [app, path.join(stage, appName)]);
+  fs.symlinkSync('/Applications', path.join(stage, 'Applications'));
+  const dmg = path.join(OUT, `${base}.dmg`);
+  sh('/usr/bin/hdiutil', ['create', '-volname', 'Héon', '-srcfolder', stage, '-ov', '-format', 'UDZO', dmg]);
+  fs.rmSync(stage, { recursive: true, force: true });
+
+  step('Publication sur GitHub (installeurs seulement)');
+  const notes =
+    notesArg ||
+    `Héon ${version}\n\n**Installer** : télécharge \`${base}.dmg\`, ouvre-le et glisse Héon dans Applications (voir le mode d’emploi du dépôt pour le premier lancement).\nLes versions déjà installées se mettent à jour toutes seules.`;
+  sh('gh', ['release', 'create', `v${version}`, '--repo', PUBLIC_REPO, '--title', `Héon ${version}`, '--notes', notes, dmg, zip, `${zip}.sig`]);
+
+  step('Code : commit + tag sur le dépôt privé');
+  try {
+    shOut('git', ['rev-parse', '--is-inside-work-tree']);
+    sh('git', ['add', '-A']);
+    sh('git', ['commit', '-m', `Version ${version}\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`]);
+    sh('git', ['tag', `v${version}`]);
+    sh('git', ['push', '--follow-tags']);
+  } catch (e) {
+    console.warn('  (code non poussé :', String(e.message).split('\n')[0], ')');
+  }
+  console.log(`\n✓ Héon ${version} publiée : https://github.com/${PUBLIC_REPO}/releases/tag/v${version}`);
+}
+
+try {
+  main();
+} catch (e) {
+  console.error('\n✗', e.message);
+  process.exit(1);
+}

@@ -1,6 +1,6 @@
 // Hook electron-builder (afterPack), exécuté avant la signature de code :
 // 1. écrit Resources/arco-build.json (date de compilation + dossier source) pour les mises à jour
-//    (src/updater.js : l'Arco installé repère une version plus récente compilée ici) ;
+//    (src/updater.js : l'Héon installé repère une version plus récente compilée ici) ;
 // 2. signature VMP de castlabs pour Widevine (Netflix & co), seulement si l'Electron castlabs est
 //    installé et l'outil castlabs-evs configuré :
 //      python3 -m pip install --upgrade castlabs-evs
@@ -12,7 +12,11 @@ const { execFileSync } = require('child_process');
 exports.default = async function afterPack(context) {
   const appName = `${context.packager.appInfo.productFilename}.app`;
   const resources = path.join(context.appOutDir, appName, 'Contents', 'Resources');
-  const info = { builtAt: Date.now(), version: context.packager.appInfo.version, source: context.packager.projectDir };
+  // canal « github » (version publique, scripts/release.js) : aucun chemin ni nom d'utilisateur dans l'app
+  const github = process.env.HEON_CHANNEL === 'github';
+  const info = github
+    ? { builtAt: Date.now(), version: context.packager.appInfo.version, channel: 'github', repo: process.env.HEON_REPO || 'Andre27aj/heon-versions' }
+    : { builtAt: Date.now(), version: context.packager.appInfo.version, channel: 'local', source: context.packager.projectDir };
   fs.writeFileSync(path.join(resources, 'arco-build.json'), JSON.stringify(info));
   console.log(`  • arco-build.json écrit (${new Date(info.builtAt).toLocaleString('fr-FR')})`);
 

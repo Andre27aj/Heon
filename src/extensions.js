@@ -1,4 +1,4 @@
-// Arco — extensions Chrome (process principal)
+// Héon — extensions Chrome (process principal)
 // Liste, fenêtre de l'extension (le « popup » de la barre d'outils de Chrome), installation depuis le
 // Chrome Web Store (téléchargement du .crx chez Google, vérification de l'en-tête, décompression) et retrait.
 // Électron ne gère qu'une partie de l'API des extensions : certaines ne fonctionneront pas entièrement.
@@ -185,7 +185,7 @@ function setupIpc() {
       return { error: err.message || String(err) };
     }
   });
-  // Bouton « Ajouter à Arco » sur les pages du Chrome Web Store (injecté par src/addons/page.js).
+  // Bouton « Ajouter à Héon » sur les pages du Chrome Web Store (injecté par src/addons/page.js).
   // Accepté seulement depuis la page principale de chromewebstore.google.com, pour l'extension affichée ;
   // l'installation demande de toute façon une confirmation avec la liste des permissions.
   ipcMain.handle('ext:install-from-store-page', async (e, id) => {
@@ -211,7 +211,7 @@ function setupIpc() {
     const ext = api().getExtension(String(id));
     if (!ext) return { error: 'introuvable' };
     api().removeExtension(ext.id);
-    // dossier supprimé seulement s'il a été installé par Arco
+    // dossier supprimé seulement s'il a été installé par Héon
     if (ext.path.startsWith(extDir() + path.sep)) fs.rmSync(ext.path, { recursive: true, force: true });
     return { path: ext.path };
   });

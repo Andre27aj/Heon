@@ -1,8 +1,8 @@
 {
   "name": "arco",
-  "productName": "Arco",
-  "version": "0.1.0",
-  "description": "Un navigateur à la Arc : sidebar verticale, espaces, onglets épinglés, barre de commande, split view.",
+  "productName": "Héon",
+  "version": "0.2.0",
+  "description": "Héon — un navigateur à la Arc : sidebar verticale, espaces, onglets épinglés, barre de commande, split view.",
   "main": "main.js",
   "author": "André Joaquim",
   "license": "MIT",
@@ -12,7 +12,7 @@
     "dist": "electron-builder --mac dir",
     "dist:dmg": "electron-builder --mac dmg",
     "widevine": "npm install --save-dev \"electron@github:castlabs/electron-releases#v38.8.6+wvcus\"",
-    "install-app": "npm run dist"
+    "release": "node scripts/release.js"
   },
   "devDependencies": {
     "electron": "^38.2.0",
@@ -20,7 +20,7 @@
   },
   "build": {
     "appId": "com.andre.arco",
-    "productName": "Arco",
+    "productName": "Héon",
     "electronDist": "node_modules/electron/dist",
     "afterPack": "build/after-pack.js",
     "files": [
@@ -57,9 +57,10 @@
             "LSHandlerRank": "Alternate"
           }
         ],
-        "NSCameraUsageDescription": "Un site que tu visites (visio, appel…) veut utiliser la caméra. Arco te demande d’abord ton accord pour ce site.",
-        "NSMicrophoneUsageDescription": "Un site que tu visites (visio, appel, dictée…) veut utiliser le micro. Arco te demande d’abord ton accord pour ce site.",
-        "NSLocationUsageDescription": "Un site que tu visites veut connaître ta position. Arco te demande d’abord ton accord pour ce site."
+        "NSCameraUsageDescription": "Un site que tu visites (visio, appel…) veut utiliser la caméra. Héon te demande d’abord ton accord pour ce site.",
+        "NSMicrophoneUsageDescription": "Un site que tu visites (visio, appel, dictée…) veut utiliser le micro. Héon te demande d’abord ton accord pour ce site.",
+        "NSLocationUsageDescription": "Un site que tu visites veut connaître ta position. Héon te demande d’abord ton accord pour ce site.",
+        "CFBundleDisplayName": "Héon"
       },
       "type": "development",
       "hardenedRuntime": true,
@@ -74,7 +75,8 @@
       "enableNodeCliInspectArguments": false,
       "enableEmbeddedAsarIntegrityValidation": true,
       "onlyLoadAppFromAsar": true
-    }
+    },
+    "executableName": "Heon"
   },
   "allowScripts": {
     "electron@38.8.6": true

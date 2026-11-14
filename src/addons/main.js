@@ -1,7 +1,7 @@
-// Arco — addons (process principal)
+// Héon — addons (process principal)
 // Bloqueur de pubs (Ghostery, listes EasyList/EasyPrivacy) + scripts injectés dans les pages
 // (vitesse vidéo, YouTube sans miniatures / sans Shorts, Voiranime+).
-// La config vit dans <userData>/addons.json ; l'UI d'Arco la lit/modifie via IPC.
+// La config vit dans <userData>/addons.json ; l'UI de Héon la lit/modifie via IPC.
 const { ipcMain, net, webContents } = require('electron');
 const path = require('path');
 const fs = require('fs');
@@ -77,7 +77,7 @@ const urlOf = (wc) => {
   }
 };
 const topHostOf = (wc) => hostOf(urlOf(wc));
-// Seulement pour les pages web : jamais pour l'interface d'Arco (file://) ni les requêtes sans onglet.
+// Seulement pour les pages web : jamais pour l'interface de Héon (file://) ni les requêtes sans onglet.
 const blocking = (wc) => {
   if (!store.enabled.adblock || !blocker) return false;
   const u = urlOf(wc);
@@ -239,7 +239,7 @@ function setupIpc() {
     save();
   });
 
-  // Appelés par l'UI d'Arco uniquement (fenêtre principale, page locale)
+  // Appelés par l'UI de Héon uniquement (fenêtre principale, page locale)
   const fromArco = (e) => uiCheck(e);
   ipcMain.handle('arco-addons:get', (e) => (fromArco(e) ? snapshot() : null));
   ipcMain.handle('arco-addons:set', (e, key, value) => {
