@@ -442,7 +442,7 @@ function favImg(url, favicon, title) {
 
 function faviconEl(t) {
   const r = runtime.get(t.id);
-  if (r && r.loading) return h('span', { class: 'spinner' });
+  if (r && r.loading && !r.warm) return h('span', { class: 'spinner' }); // préchargé au survol : chargement invisible
   const img = favImg(t.url, t.favicon, displayTitle(t));
   if (img.tagName === 'IMG') img.className = 'fi';
   return img;
@@ -459,7 +459,7 @@ function renderFavorites() {
     const r = runtime.get(id) || {};
     const el = h(
       'div',
-      { class: cls('fav', id === act && 'active', views.has(id) && 'loaded'), title: displayTitle(t), draggable: 'true', dataset: { id, kind: 'tab', zone: 'fav', index: i } },
+      { class: cls('fav', id === act && 'active', views.has(id) && !r.warm && 'loaded'), title: displayTitle(t), draggable: 'true', dataset: { id, kind: 'tab', zone: 'fav', index: i } },
       faviconEl(t)
     );
     if (r.playing || r.muted) el.append(icon(r.muted ? 'muted' : 'speaker', 'play'));
@@ -538,7 +538,7 @@ function tabRow(id, zone, depth, folderId, index) {
   const t = state.tabs[id];
   if (!t) return document.createComment('');
   const r = runtime.get(id) || {};
-  const loaded = views.has(id);
+  const loaded = views.has(id) && !r.warm; // préchargé au survol : rien ne change dans la sidebar
   const inSplit = !!state.split && (state.split.a === id || state.split.b === id);
   const row = h('div', {
     class: cls('row tab', id === activeId() && 'active', zone !== 'today' && !loaded && 'unloaded', ui.sel.has(id) && 'selected'),
@@ -562,7 +562,7 @@ function tabRow(id, zone, depth, folderId, index) {
   if (zone === 'today') row.append(actBtn('x', 'Fermer (⌘W)', () => closeTab(id)));
   else if (loaded) row.append(actBtn('minus', 'Mettre en veille', () => closeTab(id)));
 
-  if (!loaded) warmOnHover(row, id);
+  if (!loaded && !views.has(id)) warmOnHover(row, id);
   row.addEventListener('click', (e) => {
     // ⇧ clic : plage d'onglets ; ⌘ clic : ajoute / retire un onglet de la sélection
     if (e.shiftKey || e.metaKey || e.ctrlKey) {
