@@ -83,6 +83,7 @@ Code : `src/addons/main.js` (process principal : config, bloqueur, sessions) et 
 | ⌥⌘R | Mode lecture |
 | ⌘P | Imprimer |
 | ⇧ clic | Ouvrir le lien dans Peek |
+| ⇧⌘C (ou le petit lien au bout de l'adresse) | Copier le lien de la page |
 | ⌘ clic (ou clic molette) | Ouvrir le lien dans un nouvel onglet en arrière-plan, même sur les sites qui gèrent leurs liens en JavaScript. Ses vidéos et sons attendent qu'on aille sur l'onglet |
 | ⇧⌘ clic | Ouvrir le lien dans un nouvel onglet et y aller |
 | ⌘N | Nouvelle fenêtre |
@@ -129,13 +130,15 @@ npm run release -- minor "Nouveautés…"   # 0.2.1 → 0.3.0 avec ces notes
 
 Le script compile la version publique (signature anonyme : ni e-mail ni chemin local dans l’app), fabrique le `.dmg` (installation) et le `.zip` (mises à jour), signe le `.zip` avec la clé Ed25519 `~/.config/heon/release-key.pem` — **à garder, jamais sur GitHub** (sans elle, plus de mise à jour possible) —, publie la release sur heon-versions, puis pousse le code et le tag sur heon. Les Héon installés depuis GitHub vérifient cette signature avant d’installer une mise à jour.
 
+Pour finir, il recompile ta copie locale dans `dist/` (`npm run dist`) : ton Héon dans Applications suit ce dossier, pas GitHub, et te propose donc la même version.
+
 ## Mettre le moteur à jour
 
 ```bash
 npm run engine              # état : à jour / correctif disponible / branche plus maintenue
 npm run engine -- update    # installe la version recommandée d'Electron + aligne Widevine + tests
 npm start                   # vérifier
-npm run dist                # ta copie, ou : npm run release (tout le monde)
+npm run dist                # ta copie seule, ou : npm run release (tout le monde, ta copie comprise)
 ```
 
 ## Données

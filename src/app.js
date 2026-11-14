@@ -792,6 +792,19 @@ function renderUrlbar() {
   }
   bar.append(h('span', { class: 'host' }, host));
   if (path) bar.append(h('span', { class: 'path' }, path));
+  // petit bouton « copier le lien » au bout de l'adresse (ne déclenche pas l'édition de l'adresse)
+  const copy = h('button', { class: 'url-copy', title: `Copier le lien (${isMac ? '⇧⌘C' : 'Ctrl+Maj+C'})`, 'aria-label': 'Copier le lien' }, icon('link'));
+  copy.addEventListener('click', (e) => {
+    e.stopPropagation();
+    copyUrl();
+    copy.replaceChildren(icon('check'));
+    copy.classList.add('done');
+    setTimeout(() => {
+      copy.replaceChildren(icon('link'));
+      copy.classList.remove('done');
+    }, 1200);
+  });
+  bar.append(copy);
 }
 
 // ---------------------------------------------------------------------------

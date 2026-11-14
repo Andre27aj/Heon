@@ -18,6 +18,15 @@ async function getJson(url) {
   return r.json();
 }
 
+async function onNpm(version) {
+  try {
+    const r = await fetch(`https://registry.npmjs.org/electron/${encodeURIComponent(version)}`, { headers: { 'user-agent': 'heon-engine-check' } });
+    return r.ok;
+  } catch (_) {
+    return true; // hors ligne : on garde l'avertissement
+  }
+}
+
 const installed = () => JSON.parse(fs.readFileSync(path.join(ROOT, 'node_modules', 'electron', 'package.json'), 'utf8')).version.replace(/\+.*/, '');
 
 async function castlabsTag(major) {
@@ -36,6 +45,12 @@ async function main() {
   const cmd = process.argv[2];
   const s = status.analyze(await getJson(status.FEED), installed());
   if (!s) throw new Error('Liste des versions illisible.');
+  // Une version est annoncée sur releases.electronjs.org quelques heures avant d'être sur npm :
+  // tant qu'on ne peut pas l'installer, ce n'est pas un retard (et la publication n'est pas bloquée).
+  if (s.level === 'patch' && !(await onNpm(s.target))) {
+    console.log(`✓ Electron ${s.current} à jour (${s.target} annoncé, pas encore disponible sur npm : rien à installer pour l'instant).`);
+    return;
+  }
   const icon = { ok: '✓', patch: '!', unsupported: '✗' }[s.level];
   console.log(`${icon} ${status.describe(s)}`);
   console.log(`  Electron ${s.current}${s.chrome ? ` (Chromium ${s.chrome})` : ''} · la plus récente : ${s.newest} (Chromium ${s.newestChrome})`);
@@ -48,7 +63,8 @@ async function main() {
   const major = status.parse(s.target)[0];
   if (major !== status.parse(s.current)[0]) console.log(`\n⚠︎ Changement de version majeure (${s.current} → ${s.target}) : relis les « breaking changes » d'Electron et teste l'app.`);
   console.log(`\n▸ Installation d'Electron ${s.target}`);
-  sh('npm', ['install', '--save-dev', '--save-exact', `electron@${s.target}`]);
+  // --legacy-peer-deps : sinon npm boucle sans fin sur le « peer electron » du bloqueur de pubs
+  sh('npm', ['install', '--save-dev', '--save-exact', '--legacy-peer-deps', `electron@${s.target}`]);
   sh('npx', ['install-electron', '--no']); // depuis Electron 42, le binaire n'est plus téléchargé à l'installation
   const tag = await castlabsTag(major).catch(() => null);
   const pkgFile = path.join(ROOT, 'package.json');

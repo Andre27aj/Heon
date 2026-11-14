@@ -153,6 +153,39 @@ body.mac .sb-top {
   width: 14px;
   height: 14px;
 }
+.url-copy {
+  all: unset;
+  flex: none;
+  margin-left: auto;
+  width: 24px;
+  height: 24px;
+  margin-right: -5px;
+  display: grid;
+  place-items: center;
+  border-radius: 6px;
+  color: var(--fg-dim);
+  opacity: 0.55;
+  cursor: default;
+  transition: opacity 0.15s, background 0.15s, color 0.15s;
+}
+#urlbar:hover .url-copy {
+  opacity: 1;
+}
+.url-copy:hover {
+  background: var(--hover);
+  color: var(--fg);
+}
+.url-copy:active {
+  transform: scale(0.92);
+}
+.url-copy.done {
+  opacity: 1;
+  color: var(--fg);
+}
+.url-copy .ic {
+  width: 14px;
+  height: 14px;
+}
 
 /* ---------- favoris ---------- */
 #favorites {
@@ -2403,8 +2436,14 @@ body.resizing .pane {
   white-space: nowrap;
 }
 .sw-title img,
-.sw-title .fav-fallback {
+.sw-title .letter,
+.sw-title .spinner,
+.sw-big img,
+.sw-big .letter {
+  width: 16px;
+  height: 16px;
   flex: none;
+  border-radius: 3px;
 }
 @keyframes swIn {
   from {

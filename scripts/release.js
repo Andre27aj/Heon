@@ -5,7 +5,8 @@
 //   npm run release -- 1.0.0               → version précise
 // Étapes : version ↑ → compilation publique (signature anonyme, sans e-mail ni chemin local) →
 // .zip signé Ed25519 (clé privée : ~/.config/heon/release-key.pem, jamais publiée) + .dmg →
-// release GitHub sur le dépôt public (installeurs seulement) → commit + tag poussés sur le dépôt du code.
+// release GitHub sur le dépôt public (installeurs seulement) → commit + tag poussés sur le dépôt du code →
+// compilation locale dans dist/ (ta copie dans Applications se met à jour depuis là).
 const { execFileSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
@@ -101,12 +102,16 @@ function main() {
   const dmg = path.join(OUT, `${base}.dmg`);
   sh('/usr/bin/hdiutil', ['create', '-volname', 'Héon', '-srcfolder', stage, '-ov', '-format', 'UDZO', dmg]);
   fs.rmSync(stage, { recursive: true, force: true });
+  // même .dmg sous un nom fixe : le bouton « Télécharger » du dépôt pointe toujours vers
+  // releases/latest/download/Heon-arm64.dmg (la mise à jour, elle, cherche les noms versionnés)
+  const dmgLatest = path.join(OUT, `Heon-${arch}.dmg`);
+  fs.copyFileSync(dmg, dmgLatest);
 
   step('Publication sur GitHub (installeurs seulement)');
   const notes =
     notesArg ||
     `Héon ${version}\n\n**Installer** : télécharge \`${base}.dmg\`, ouvre-le et glisse Héon dans Applications (voir le mode d’emploi du dépôt pour le premier lancement).\nLes versions déjà installées se mettent à jour toutes seules.`;
-  sh('gh', ['release', 'create', `v${version}`, '--repo', PUBLIC_REPO, '--title', `Héon ${version}`, '--notes', notes, dmg, zip, `${zip}.sig`]);
+  sh('gh', ['release', 'create', `v${version}`, '--repo', PUBLIC_REPO, '--title', `Héon ${version}`, '--notes', notes, dmg, dmgLatest, zip, `${zip}.sig`]);
 
   step('Code : commit + tag sur le dépôt privé');
   try {
@@ -117,6 +122,16 @@ function main() {
     sh('git', ['push', '--follow-tags']);
   } catch (e) {
     console.warn('  (code non poussé :', String(e.message).split('\n')[0], ')');
+  }
+
+  // Ta propre copie (/Applications) suit le canal local : elle se met à jour depuis dist/,
+  // pas depuis GitHub. Sans cette étape, elle resterait sur l'ancienne version.
+  step('Ta copie : compilation locale dans dist/ (proposée par la mise à jour de Héon)');
+  try {
+    sh('npm', ['run', 'dist', '--silent']);
+    console.log('  ✓ Héon te proposera de redémarrer pour passer en ' + version);
+  } catch (e) {
+    console.warn('  (compilation locale ratée, la version publique est bien en ligne — relance `npm run dist` :', String(e.message).split('\n')[0], ')');
   }
   console.log(`\n✓ Héon ${version} publiée : https://github.com/${PUBLIC_REPO}/releases/tag/v${version}`);
 }
