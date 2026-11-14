@@ -139,12 +139,16 @@ body.mac .sb-top {
   background: var(--active);
 }
 #urlbar .host {
+  flex-shrink: 0; /* le nom du site reste entier… */
+  max-width: 68%; /* …sauf s'il est vraiment long */
   color: var(--fg);
   font-weight: 500;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 #urlbar .path {
+  flex-shrink: 100; /* le chemin se raccourcit avant le nom du site */
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   opacity: 0.8;
