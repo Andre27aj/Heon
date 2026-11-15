@@ -263,6 +263,8 @@ struct ToolButton: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .focusable(false)
+        .focusEffectDisabled()
         .disabled(!enabled)
         .help(help)
         .onHover { hover = $0 }
