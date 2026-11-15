@@ -584,8 +584,7 @@ function applySidebar() {
   document.documentElement.style.setProperty('--sbw', (state.settings.sidebarWidth || 250) + 'px');
   A.setTrafficLights(vis || ui.peek);
   $('#btn-sidebar').title = vis ? T('Masquer la sidebar (⌘S)') : T('Épingler la sidebar (⌘S)');
-  centerEmpty();
-  setTimeout(centerEmpty, 350); // après l'animation de la barre latérale
+  updateContentCenter();
 }
 
 function letterEl(t) {
@@ -1032,22 +1031,24 @@ function layoutViews() {
       h('div', { class: 'name' }, s.name),
       h('div', null, h('kbd', null, isMac ? '⌘ T' : T('Ctrl T')), T('  pour ouvrir quelque chose'))
     );
-    centerEmpty();
   }
 }
 
-// Le texte de l'espace vide est centré sur la fenêtre entière (comme le fond d'écran et la barre ⌘T),
-// pas sur la zone à droite de la barre latérale.
-function centerEmpty() {
-  const empty = $('#empty');
-  if (!empty || !empty.classList.contains('show')) return;
-  requestAnimationFrame(() => {
-    const r = empty.getBoundingClientRect();
-    const shift = window.innerWidth / 2 - (r.left + r.width / 2);
-    empty.style.setProperty('--center-shift', Math.round(shift) + 'px');
-  });
+// Centre de la zone des pages (à droite de la barre latérale) : le fond d'écran et la barre ⌘T
+// s'y alignent, comme le texte de l'espace vide. Recalculé dès que la zone change de taille
+// (fenêtre, barre latérale affichée / masquée / élargie).
+function updateContentCenter() {
+  const views = $('#views');
+  if (!views) return;
+  const r = views.getBoundingClientRect();
+  if (!r.width) return;
+  const c = r.left + r.width / 2;
+  const root = document.documentElement.style;
+  root.setProperty('--content-x', Math.round(c) + 'px');
+  root.setProperty('--content-shift', Math.round(c - window.innerWidth / 2) + 'px');
 }
-window.addEventListener('resize', centerEmpty);
+new ResizeObserver(updateContentCenter).observe(document.getElementById('views'));
+window.addEventListener('resize', updateContentCenter);
 
 // Profil (cookies, comptes, cache) d'un onglet : celui de son espace s'il est séparé,
 // sinon le profil commun. Les favoris, partagés entre espaces, restent sur le profil commun.

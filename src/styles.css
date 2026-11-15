@@ -71,7 +71,9 @@ body.has-bg #backdrop {
 .bd-media > video {
   position: absolute;
   inset: calc(-2 * var(--blur, 0px));
-  width: calc(100% + 4 * var(--blur, 0px));
+  /* l'image couvre toute la fenêtre, mais son centre est celui de la zone des pages
+     (boîte de 0 à 2 × centre : elle déborde à droite, coupée par la fenêtre) */
+  width: calc(2 * var(--content-x, 50vw) + 4 * var(--blur, 0px));
   height: calc(100% + 4 * var(--blur, 0px));
   object-fit: cover;
   filter: blur(var(--blur, 0px));
@@ -706,9 +708,6 @@ body.dark #empty {
 #empty.show {
   display: flex;
 }
-#empty > * {
-  transform: translateX(var(--center-shift, 0px));
-}
 #empty .big {
   font-size: 54px;
   line-height: 1;
@@ -864,9 +863,10 @@ body.fullscreen .pane {
 }
 .cmd {
   position: absolute;
-  left: 50%;
-  /* centrée dans la fenêtre quelle que soit sa taille : on centre la hauteur maximale de la barre,
-     pour qu'elle ne saute pas quand la liste de résultats grandit ou rétrécit */
+  /* centrée sur la zone des pages (sans la barre latérale), comme le fond d'écran ;
+     verticalement, on centre la hauteur maximale de la barre pour qu'elle ne saute pas
+     quand la liste de résultats grandit ou rétrécit */
+  left: calc(50% + var(--content-shift, 0px));
   top: max(40px, calc((100vh - min(560px, 82vh)) / 2));
   transform: translateX(-50%);
   width: min(660px, calc(100vw - 48px));

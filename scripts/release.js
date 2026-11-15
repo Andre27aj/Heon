@@ -99,19 +99,31 @@ function main() {
   const stage = fs.mkdtempSync(path.join(os.tmpdir(), 'heon-dmg-'));
   sh('/usr/bin/ditto', [app, path.join(stage, appName)]);
   fs.symlinkSync('/Applications', path.join(stage, 'Applications'));
-  const dmg = path.join(OUT, `${base}.dmg`);
+  // un seul .dmg, à nom fixe : le bouton « Télécharger » du dépôt pointe toujours vers
+  // releases/latest/download/Heon-arm64.dmg (la mise à jour, elle, utilise le .zip versionné)
+  const dmg = path.join(OUT, `Heon-${arch}.dmg`);
   sh('/usr/bin/hdiutil', ['create', '-volname', 'Héon', '-srcfolder', stage, '-ov', '-format', 'UDZO', dmg]);
   fs.rmSync(stage, { recursive: true, force: true });
-  // même .dmg sous un nom fixe : le bouton « Télécharger » du dépôt pointe toujours vers
-  // releases/latest/download/Heon-arm64.dmg (la mise à jour, elle, cherche les noms versionnés)
-  const dmgLatest = path.join(OUT, `Heon-${arch}.dmg`);
-  fs.copyFileSync(dmg, dmgLatest);
 
   step('Publication sur GitHub (installeurs seulement)');
   const notes =
     notesArg ||
-    `Héon ${version}\n\n**Installer** : télécharge \`${base}.dmg\`, ouvre-le et glisse Héon dans Applications (voir le mode d’emploi du dépôt pour le premier lancement).\nLes versions déjà installées se mettent à jour toutes seules.`;
-  sh('gh', ['release', 'create', `v${version}`, '--repo', PUBLIC_REPO, '--title', `Héon ${version}`, '--notes', notes, dmg, dmgLatest, zip, `${zip}.sig`]);
+    `Héon ${version}\n\n**Installer** : télécharge \`Heon-${arch}.dmg\`, ouvre-le et glisse Héon dans Applications (voir le mode d’emploi du dépôt pour le premier lancement).\nLes versions déjà installées se mettent à jour toutes seules.`;
+  // connexion lente : GitHub coupe parfois l'envoi (HTTP 408) — jusqu'à 3 essais
+  for (let attempt = 1; ; attempt++) {
+    try {
+      sh('gh', ['release', 'create', `v${version}`, '--repo', PUBLIC_REPO, '--title', `Héon ${version}`, '--notes', notes, dmg, zip, `${zip}.sig`]);
+      break;
+    } catch (e) {
+      if (attempt >= 3) throw e;
+      console.warn(`  envoi interrompu (essai ${attempt}/3), nouvel essai…`);
+      try {
+        shOut('gh', ['release', 'delete', `v${version}`, '--repo', PUBLIC_REPO, '--yes', '--cleanup-tag']);
+      } catch (_) {
+        /* rien à nettoyer */
+      }
+    }
+  }
 
   step('Code : commit + tag sur le dépôt privé');
   try {
