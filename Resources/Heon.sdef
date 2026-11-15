@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE dictionary SYSTEM "file://localhost/System/Library/DTDs/sdef.dtd">
+<!-- Héon — AppleScript / Raccourcis. Exemple :
+     tell application "Héon" to open tab "https://exemple.com" in space "Travail"
+     tell application "Héon" to get active tab URL -->
+<dictionary title="Héon" xmlns:xi="http://www.w3.org/2003/XInclude">
+  <xi:include href="file:///System/Library/ScriptingDefinitions/CocoaStandard.sdef" xpointer="xpointer(/dictionary/suite)"/>
+  <suite name="Héon" code="Heon" description="Onglets, espaces et pages de Héon.">
+    <class-extension extends="application" description="Héon">
+      <property name="active tab URL" code="HaUR" type="text" access="r" description="Adresse de l’onglet affiché."><cocoa key="scriptActiveURL"/></property>
+      <property name="active tab title" code="HaTI" type="text" access="r" description="Titre de l’onglet affiché."><cocoa key="scriptActiveTitle"/></property>
+      <property name="active space" code="HaSP" type="text" description="Nom de l’espace affiché (modifiable)."><cocoa key="scriptActiveSpace"/></property>
+      <property name="space names" code="HsNM" access="r" description="Noms des espaces."><type type="text" list="yes"/><cocoa key="scriptSpaceNames"/></property>
+      <property name="tab URLs" code="HtUR" access="r" description="Adresses des onglets de l’espace affiché."><type type="text" list="yes"/><cocoa key="scriptTabURLs"/></property>
+      <property name="loading" code="HLoa" type="boolean" access="r" description="L’onglet affiché est-il en cours de chargement ?"><cocoa key="scriptLoading"/></property>
+    </class-extension>
+    <command name="open tab" code="HeonOpTb" description="Ouvre une adresse (ou une recherche) dans un nouvel onglet.">
+      <cocoa class="HeonOpenTabCommand"/>
+      <direct-parameter type="text" description="Adresse ou texte à chercher."/>
+      <parameter name="in space" code="Hspc" type="text" optional="yes" description="Nom de l’espace."><cocoa key="space"/></parameter>
+    </command>
+    <command name="execute javascript" code="HeonExJS" description="Exécute du JavaScript dans l’onglet affiché et renvoie le résultat.">
+      <cocoa class="HeonJavaScriptCommand"/>
+      <direct-parameter type="text"/>
+      <result type="any"/>
+    </command>
+    <command name="reload tab" code="HeonRlTb" description="Recharge l’onglet affiché."><cocoa class="HeonSimpleCommand"/></command>
+    <command name="go back" code="HeonBack" description="Page précédente."><cocoa class="HeonSimpleCommand"/></command>
+    <command name="go forward" code="HeonFwrd" description="Page suivante."><cocoa class="HeonSimpleCommand"/></command>
+    <command name="close tab" code="HeonClTb" description="Ferme l’onglet affiché."><cocoa class="HeonSimpleCommand"/></command>
+    <command name="new private window" code="HeonPriv" description="Ouvre une fenêtre de navigation privée."><cocoa class="HeonSimpleCommand"/></command>
+  </suite>
+</dictionary>

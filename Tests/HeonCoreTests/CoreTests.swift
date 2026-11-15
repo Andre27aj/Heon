@@ -1,0 +1,341 @@
+import XCTest
+@testable import HeonCore
+
+// Fixture qui imite la structure réelle de ~/Library/Application Support/Arc/StorableSidebar.json
+let arcFixture = """
+{"sidebar":{"containers":[{"global":{}},{
+ "topAppsContainerIDs":[{"default":true},"TOP"],
+ "spaces":["SP1",{"id":"SP1","title":"Travail","customInfo":{"iconType":{"emoji_v2":"💼"},"windowTheme":{"primaryColorPalette":{"midTone":{"red":0.2,"green":0.4,"blue":0.8,"alpha":1}}}},
+   "newContainerIDs":[{"unpinned":{"_0":{"shared":{}}}},"UNP1",{"pinned":{"_0":{"shared":{}}}},"PIN1"]},
+   "SP2",{"id":"SP2","title":"Perso","customInfo":{"iconType":{"emoji":127968}},"containerIDs":["unpinned","UNP2","pinned","PIN2"]}],
+ "items":["TOP",{"id":"TOP","data":{"itemContainer":{"containerType":{"topApps":{"_0":{"default":true}}}}},"childrenIds":["F1","F2"]},
+  "F1",{"id":"F1","parentID":"TOP","title":null,"data":{"tab":{"savedURL":"https://mail.google.com/","savedTitle":"Gmail"}}},
+  "F2",{"id":"F2","parentID":"TOP","title":"Cal","data":{"tab":{"savedURL":"https://calendar.google.com/","savedTitle":"Google Agenda"}}},
+  "PIN1",{"id":"PIN1","data":{"itemContainer":{"containerType":{"spaceItems":{"_0":"SP1"}}}},"childrenIds":["DIR","P1","SPLIT"]},
+  "DIR",{"id":"DIR","parentID":"PIN1","title":"Docs","data":{"list":{}},"childrenIds":["P2","P3"]},
+  {"id":"P2","parentID":"DIR","title":null,"data":{"tab":{"savedURL":"https://notion.so","savedTitle":"Notion"}}},
+  {"id":"P3","parentID":"DIR","title":"Mon Drive","data":{"tab":{"savedURL":"https://drive.google.com","savedTitle":"Drive"}}},
+  {"id":"P1","parentID":"PIN1","title":null,"data":{"tab":{"savedURL":"https://github.com","savedTitle":"GitHub"}}},
+  {"id":"SPLIT","parentID":"PIN1","data":{"splitView":{}},"childrenIds":["S1","S2"]},
+  {"id":"S1","parentID":"SPLIT","data":{"tab":{"savedURL":"https://a.com","savedTitle":"A"}}},
+  {"id":"S2","parentID":"SPLIT","data":{"tab":{"savedURL":"https://b.com","savedTitle":"B"}}},
+  {"id":"UNP1","data":{"itemContainer":{}},"childrenIds":["U1"]},
+  {"id":"U1","parentID":"UNP1","data":{"tab":{"savedURL":"https://news.ycombinator.com","savedTitle":"HN"}}},
+  {"id":"PIN2","data":{"itemContainer":{}}},
+  {"id":"Q1","parentID":"PIN2","data":{"tab":{"savedURL":"https://youtube.com","savedTitle":"YouTube"}}},
+  {"id":"EASEL","parentID":"PIN2","title":"Easel","data":{"easel":{}}}]}]}}
+"""
+
+func mkState(_ urls: [String]) -> BrowserState {
+    var s = BrowserState()
+    for u in urls {
+        let t = Tab(url: u, title: u)
+        s.tabs[t.id] = t
+        s.spaces[0].today.append(t.id)
+    }
+    return s
+}
+
+final class CoreTests: XCTestCase {
+    func testArcParse() throws {
+        let r = try Importer.parseArcSidebar(Data(arcFixture.utf8))
+        XCTAssertEqual(r.spaces.count, 2)
+        XCTAssertEqual(r.spaces[0].name, "Travail")
+        XCTAssertEqual(r.spaces[0].emoji, "💼")
+        XCTAssertEqual(r.spaces[0].color, "#3366CC")
+        XCTAssertEqual(r.spaces[1].emoji, "🏠")
+        XCTAssertEqual(r.spaces[0].pinned.count, 4) // dossier + GitHub + 2 du split aplati
+        if case .folder(let name, let kids) = r.spaces[0].pinned[0].kind { XCTAssertEqual(name, "Docs"); XCTAssertEqual(kids.count, 2) } else { XCTFail() }
+        XCTAssertEqual(r.spaces[0].today, [.tab("https://news.ycombinator.com", "HN")])
+        XCTAssertEqual(r.spaces[1].pinned, [.tab("https://youtube.com", "YouTube")])
+        XCTAssertEqual(r.favorites.count, 2)
+        XCTAssertThrowsError(try Importer.parseArcSidebar(Data("{\"a\":1}".utf8)))
+    }
+
+    func testArcApply() throws {
+        var s = BrowserState()
+        let r = try Importer.parseArcSidebar(Data(arcFixture.utf8))
+        let n = s.applyArcImport(r)
+        XCTAssertEqual(n.spaces, 2)
+        XCTAssertEqual(s.spaces.count, 2) // état vierge : remplacé
+        XCTAssertEqual(s.favorites.count, 2)
+        XCTAssertEqual(s.activeSpaceId, s.spaces[0].id)
+        let pinnedTab = tabIds(in: s.spaces[0].pinned).first!
+        XCTAssertNotNil(s.tabs[pinnedTab]?.pinnedUrl)
+        s.applyArcImport(r)
+        XCTAssertEqual(s.spaces.count, 4)
+        XCTAssertEqual(s.favorites.count, 2) // pas de doublon d'URL
+    }
+
+    func testToUrl() {
+        XCTAssertEqual(URLs.toUrl("github.com")?.url, "https://github.com")
+        XCTAssertEqual(URLs.toUrl("localhost:3000")?.url, "http://localhost:3000")
+        XCTAssertEqual(URLs.toUrl("https://x.y/z")?.url, "https://x.y/z")
+        XCTAssertEqual(URLs.toUrl("hello world")?.search, true)
+        XCTAssertEqual(URLs.toUrl("a&b", engine: "duckduckgo")?.url, "https://duckduckgo.com/?q=a%26b")
+        XCTAssertNil(URLs.toUrl("   "))
+        XCTAssertEqual(URLs.hostOf("https://www.youtube.com/watch?v=1"), "youtube.com")
+        XCTAssertTrue(URLs.sameish("https://www.a.com/x/", "https://a.com/x#y"))
+        XCTAssertFalse(URLs.sameish("https://a.com/x?1", "https://a.com/x?2"))
+    }
+
+    func testCleanLinks() {
+        let u = URLs.cleaned(URL(string: "https://a.com/p?utm_source=x&id=3&fbclid=9")!)
+        XCTAssertEqual(u?.absoluteString, "https://a.com/p?id=3")
+        XCTAssertNil(URLs.cleaned(URL(string: "https://a.com/p?id=3")!))
+    }
+
+    func testMoveTabs() {
+        var s = mkState(["https://a", "https://b", "https://c"])
+        let ids = s.spaces[0].today
+        s.moveTab(ids[0], to: Target(zone: .today, spaceId: s.spaces[0].id, index: 2))
+        XCTAssertEqual(s.spaces[0].today, [ids[1], ids[0], ids[2]])
+        // vers un dossier épinglé : pinnedUrl fixé ; retour : effacé
+        let f = Folder(name: "F")
+        s.spaces[0].pinned.append(.folder(f))
+        s.moveTab(ids[2], to: Target(zone: .pinned, spaceId: s.spaces[0].id, folderId: f.id))
+        XCTAssertEqual(findFolder(s.spaces[0].pinned, id: f.id)?.children, [.tab(ids[2])])
+        XCTAssertEqual(s.tabs[ids[2]]?.pinnedUrl, "https://c")
+        s.moveTab(ids[2], to: Target(zone: .today, spaceId: s.spaces[0].id))
+        XCTAssertNil(s.tabs[ids[2]]?.pinnedUrl)
+        // favoris
+        s.moveTab(ids[1], to: Target(zone: .fav))
+        XCTAssertEqual(s.favorites, [ids[1]])
+        XCTAssertEqual(s.locate(ids[1])?.zone, .fav)
+        // autre espace
+        let sp2 = Space(name: "B")
+        s.spaces.append(sp2)
+        s.moveTab(ids[0], to: Target(zone: .today, spaceId: sp2.id))
+        XCTAssertEqual(s.spaces[1].today, [ids[0]])
+        XCTAssertFalse(s.spaces[0].today.contains(ids[0]))
+    }
+
+    func testMoveFolder() {
+        var s = mkState([])
+        var outer = Folder(name: "A")
+        let inner = Folder(name: "B")
+        outer.children = [.folder(inner)]
+        s.spaces[0].pinned = [.folder(outer)]
+        XCTAssertFalse(s.moveFolder(outer.id, to: Target(zone: .pinned, spaceId: s.spaces[0].id, folderId: inner.id)))
+        XCTAssertFalse(s.moveFolder(outer.id, to: Target(zone: .pinned, spaceId: s.spaces[0].id, folderId: outer.id)))
+        XCTAssertTrue(s.moveFolder(inner.id, to: Target(zone: .pinned, spaceId: s.spaces[0].id, index: 0)))
+        XCTAssertEqual(s.spaces[0].pinned.count, 2)
+        XCTAssertEqual(s.spaces[0].pinned[0].id, inner.id)
+    }
+
+    func testVisibleOrder() {
+        var s = mkState(["https://t"])
+        let a = Tab(url: "https://a"), b = Tab(url: "https://b")
+        s.tabs[a.id] = a; s.tabs[b.id] = b
+        s.spaces[0].pinned = [.folder(Folder(name: "f", open: false, children: [.tab(a.id)])), .tab(b.id)]
+        XCTAssertEqual(s.visibleOrder(), [b.id, s.spaces[0].today[0]])
+    }
+
+    func testMigrate() throws {
+        let json = """
+        {"spaces":[{"id":"s1","name":"A","pinned":[{"type":"tab","id":"t1"},{"type":"tab","id":"gone"},{"type":"weird"}],"today":["t1","t2"]}],
+         "tabs":{"t1":{"id":"t1","url":"https://a"},"t2":{"id":"t2","url":"https://b"},"orphan":{"id":"orphan","url":"x"}},
+         "activeSpaceId":"nope","activeTabBySpace":{"s1":"gone"},"split":{"a":"t1","b":"zz"},"settings":{"siteZoom":{"a.com":9,"b.com":0}}}
+        """
+        let s = BrowserState.migrate(try JSONDecoder().decode(BrowserState.self, from: Data(json.utf8)))
+        XCTAssertEqual(s.spaces[0].pinned, [.tab("t1")])
+        XCTAssertEqual(s.spaces[0].today, ["t2"]) // t1 déjà vu dans les épinglés
+        XCTAssertNil(s.tabs["orphan"])
+        XCTAssertEqual(s.activeSpaceId, "s1")
+        XCTAssertNil(s.split)
+        XCTAssertEqual(s.settings.siteZoom, ["a.com": 4.5])
+        XCTAssertEqual(s.activeTabBySpace["s1"], .some(nil))
+        // aller-retour JSON identique
+        let again = try JSONDecoder().decode(BrowserState.self, from: try JSONEncoder().encode(s))
+        XCTAssertEqual(again, s)
+    }
+
+    func testRealStateLoads() throws {
+        let url = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Arco/state.json")
+        guard let d = try? Data(contentsOf: url) else { throw XCTSkip("pas d'état local") }
+        let raw = try JSONSerialization.jsonObject(with: d) as! [String: Any]
+        let s = BrowserState.migrate(try JSONDecoder().decode(BrowserState.self, from: d))
+        XCTAssertEqual(s.spaces.count, (raw["spaces"] as! [Any]).count)
+        XCTAssertEqual(s.tabs.count, (raw["tabs"] as! [String: Any]).count)
+    }
+
+    func testPersistable() {
+        var s = mkState(["https://a"])
+        var p = Space(name: "Privé")
+        p.isPrivate = true
+        let t = Tab(url: "https://secret")
+        s.tabs[t.id] = t
+        p.today = [t.id]
+        s.spaces.append(p)
+        s.activeSpaceId = p.id
+        let out = s.persistable()
+        XCTAssertEqual(out.spaces.count, 1)
+        XCTAssertNil(out.tabs[t.id])
+        XCTAssertEqual(out.activeSpaceId, s.spaces[0].id)
+    }
+
+    func testScoreAndAutocomplete() {
+        XCTAssertGreaterThan(Search.score("git", "GitHub"), Search.score("hub", "GitHub"))
+        XCTAssertEqual(Search.score("zzz", "GitHub"), 0)
+        let h = [HistoryEntry(url: "https://www.youtube.com/watch?v=1", title: "", visits: 3), HistoryEntry(url: "https://yoga.com/", title: "", visits: 1)]
+        XCTAssertEqual(Search.autocomplete("you", history: h)?.display, "youtube.com")
+        XCTAssertEqual(Search.autocomplete("you", history: h)?.rest, "tube.com")
+        XCTAssertNil(Search.autocomplete("yog", history: h))
+        XCTAssertNil(Search.autocomplete("you tube", history: h))
+    }
+
+    func testStrongPassword() {
+        for _ in 0..<50 {
+            let p = strongPassword()
+            XCTAssertNotNil(p.range(of: "^[a-zA-Z2-9]{6}-[a-zA-Z2-9]{6}-[a-zA-Z2-9]{6}$", options: .regularExpression))
+            XCTAssertEqual(p.filter(\.isUppercase).count, 1)
+            XCTAssertEqual(p.filter(\.isNumber).count, 1)
+        }
+    }
+
+    func testCSV() {
+        let csv = "Title,URL,Username,Password,Notes\n\"Site, inc\",https://a.com/,bob,\"p\"\"w\",\nX,https://b.com,al,secret,\n"
+        let r = Importer.parsePasswordCSV(csv)
+        XCTAssertEqual(r.count, 2)
+        XCTAssertEqual(r[0].password, "p\"w")
+        XCTAssertEqual(r[1].username, "al")
+        XCTAssertEqual(Importer.csvEscape("a,b"), "\"a,b\"")
+    }
+
+    func testLook() {
+        var l = Look()
+        l.tint = 9; l.grad = "#zzz"; l.anim = true; l.theme = "x"
+        l.bg = Background(file: "../../etc/passwd", kind: "image")
+        let s = Look.sanitize(l)
+        XCTAssertEqual(s.tint, 1); XCTAssertEqual(s.grad, ""); XCTAssertFalse(s.anim); XCTAssertEqual(s.theme, "auto"); XCTAssertNil(s.bg)
+        l.bg = Background(file: "0123456789abcdef.mp4", kind: "video", blur: 99, dim: 0.5)
+        XCTAssertEqual(Look.sanitize(l).bg?.blur, 40)
+        XCTAssertTrue(Look.sanitize(l).isDark(color: "#FFFFFF", systemDark: false)) // fond assombri
+        var sys = Look(); sys.theme = "system"
+        XCTAssertTrue(sys.isDark(color: "#FFFFFF", systemDark: true))
+        XCTAssertFalse(sys.isDark(color: "#000000", systemDark: false))
+        XCTAssertTrue(Colors.isDark("#2B2D42")); XCTAssertFalse(Colors.isDark("#F2DE8A"))
+    }
+
+    func testI18n() {
+        I18n.setDictionary(["{0} onglets": "{0} tabs"], lang: "en")
+        XCTAssertEqual(T("{0} onglets", 3), "3 tabs")
+        XCTAssertEqual(T("Inconnu"), "Inconnu")
+        I18n.setDictionary([:], lang: "fr")
+        XCTAssertEqual(T("{0} onglets", 3), "3 onglets")
+    }
+
+    func testSiteRules() throws {
+        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../Resources/site-rules.json").standardized
+        let r = SiteRules.load(try Data(contentsOf: url))
+        XCTAssertTrue(r.isKeepAlive("https://app.slack.com/client/x"))
+        XCTAssertFalse(r.isKeepAlive("https://example.com"))
+        XCTAssertTrue(r.isKeepAlive("https://example.com", extra: ["example.com"]))
+        XCTAssertFalse(r.pipAllowed("https://meet.google.com/abc-defg-hij"))
+        XCTAssertTrue(r.pipWhenInaudible("https://www.youtube.com/watch?v=1"))
+        XCTAssertTrue(r.dedupByTitleAndHost("https://www.google.com/maps/place/x"))
+        XCTAssertFalse(r.dedupByTitleAndHost("https://www.google.com/search?q=x"))
+        XCTAssertEqual(r.tidyTitle(url: "https://www.youtube.com/watch?v=1", title: "(3) Ma vidéo - YouTube"), "Ma vidéo")
+        XCTAssertEqual(r.tidyTitle(url: "https://docs.google.com/document/d/1", title: "Rapport - Google Docs"), "Rapport")
+        XCTAssertEqual(r.tidyTitle(url: "https://en.wikipedia.org/wiki/Paris", title: "Paris - Wikipedia"), "Paris")
+        XCTAssertEqual(r.tidyTitle(url: "https://github.com/a/b", title: "GitHub - a/b: Un super projet"), "a/b")
+        XCTAssertEqual(r.tidyTitle(url: "https://unknown.example/", title: "Titre"), "Titre")
+        XCTAssertEqual(Search.dedupKey(url: "https://www.figma.com/file/1?node=2", title: "Maquette", rules: r),
+                       Search.dedupKey(url: "https://www.figma.com/file/1?node=3", title: "Maquette", rules: r))
+    }
+
+    func testFilterConverter() throws {
+        let list = """
+        ! commentaire
+        ||ads.example.com^
+        ||tracker.net^$third-party,script
+        /banner/*$image,domain=a.com|~b.a.com
+        @@||ads.example.com/ok^
+        @@||goodsite.org^$document
+        ##.ad-banner
+        news.com##.sponsored
+        example.org#@#.ad-banner
+        ##.x:has-text(promo)
+        /^regex$/
+        ||cdn.com^$redirect=noop.js
+        """
+        let r = FilterConverter.convert(list)
+        let rules = try JSONSerialization.jsonObject(with: Data(r.json.utf8)) as! [[String: Any]]
+        func trig(_ i: Int) -> [String: Any] { rules[i]["trigger"] as! [String: Any] }
+        func act(_ i: Int) -> String { (rules[i]["action"] as! [String: Any])["type"] as! String }
+        XCTAssertEqual(act(0), "block")
+        let re = try NSRegularExpression(pattern: trig(0)["url-filter"] as! String, options: .caseInsensitive)
+        func m(_ s: String) -> Bool { re.firstMatch(in: s, range: NSRange(s.startIndex..., in: s)) != nil }
+        XCTAssertTrue(m("https://ads.example.com/x.js"))
+        XCTAssertTrue(m("https://sub.ads.example.com"))
+        XCTAssertFalse(m("https://ads.example.community/"))
+        XCTAssertFalse(m("https://notads.example.com.evil/"))
+        XCTAssertEqual(trig(1)["load-type"] as? [String], ["third-party"])
+        XCTAssertEqual(trig(1)["resource-type"] as? [String], ["script"])
+        XCTAssertEqual(trig(2)["if-domain"] as? [String], ["*a.com"])
+        XCTAssertTrue(rules.contains { ($0["action"] as! [String: Any])["selector"] as? String == ".sponsored" })
+        // .ad-banner a une exception : règle à part avec unless-domain
+        XCTAssertTrue(rules.contains { r in
+            ((r["action"] as! [String: Any])["selector"] as? String) == ".ad-banner" && ((r["trigger"] as! [String: Any])["unless-domain"] as? [String]) == ["*example.org"]
+        })
+        // les exceptions sont à la fin
+        XCTAssertEqual(act(rules.count - 1), "ignore-previous-rules")
+        XCTAssertEqual(act(rules.count - 2), "ignore-previous-rules")
+        XCTAssertEqual(r.skipped, 3)
+    }
+
+    func testFeedsAndICS() {
+        let rss = "<rss><channel><title>Blog</title><item><title>Un</title><link>https://b.com/1</link><pubDate>Mon, 02 Jan 2026 10:00:00 +0000</pubDate></item></channel></rss>"
+        let f = Feeds.parse(Data(rss.utf8))
+        XCTAssertEqual(f.title, "Blog"); XCTAssertEqual(f.items.first?.url, "https://b.com/1"); XCTAssertNotNil(f.items.first?.date)
+        let atom = "<feed xmlns='http://www.w3.org/2005/Atom'><title>Chaîne</title><entry><title>Vidéo</title><link rel='alternate' href='https://www.youtube.com/watch?v=x'/></entry></feed>"
+        XCTAssertEqual(Feeds.parse(Data(atom.utf8)).items.first?.url, "https://www.youtube.com/watch?v=x")
+
+        let cal = Calendar(identifier: .gregorian)
+        let now = cal.date(from: DateComponents(timeZone: TimeZone(identifier: "UTC"), year: 2026, month: 11, day: 16, hour: 9))!
+        let ics = """
+        BEGIN:VCALENDAR
+        BEGIN:VEVENT
+        DTSTART:20261116T100000Z
+        DTEND:20261116T103000Z
+        SUMMARY:Point d'équipe
+        DESCRIPTION:Rejoindre : https://meet.google.com/abc-defg-hij
+        END:VEVENT
+        BEGIN:VEVENT
+        DTSTART:20261109T080000Z
+        DTEND:20261109T090000Z
+        RRULE:FREQ=WEEKLY;BYDAY=MO
+        SUMMARY:Hebdo
+        END:VEVENT
+        END:VCALENDAR
+        """
+        let evs = ICS.events(ics, from: now.addingTimeInterval(-7200), to: now.addingTimeInterval(86400))
+        XCTAssertEqual(evs.map(\.title), ["Hebdo", "Point d'équipe"])
+        let next = ICS.next(ics, now: now)
+        XCTAssertEqual(next?.title, "Point d'équipe")
+        XCTAssertEqual(next?.joinURL, "https://meet.google.com/abc-defg-hij")
+    }
+
+    func testSyncMerge() {
+        var base = mkState(["https://a", "https://b"])
+        base.modifiedAt = 1
+        var local = base, remote = base
+        // local : supprime b, ajoute c ; remote (plus récent) : ajoute d
+        let b = base.spaces[0].today[1]
+        local.removeTab(b)
+        let c = Tab(url: "https://c"); local.tabs[c.id] = c; local.spaces[0].today.append(c.id); local.modifiedAt = 2
+        let d = Tab(url: "https://d"); remote.tabs[d.id] = d; remote.spaces[0].today.append(d.id); remote.modifiedAt = 3
+        let m = SyncMerge.merge(local: local, remote: remote, base: base)
+        let urls = Set(m.spaces[0].today.compactMap { m.tabs[$0]?.url })
+        XCTAssertEqual(urls, ["https://a", "https://c", "https://d"])
+    }
+
+    func testAccel() {
+        let a = Accel.parse("Alt+CmdOrCtrl+R")!
+        XCTAssertTrue(a.alt && a.cmd && !a.shift); XCTAssertEqual(a.key, "r")
+        XCTAssertEqual(a.string, "Alt+CmdOrCtrl+R")
+        XCTAssertEqual(a.label, "⌥⌘R")
+        XCTAssertEqual(Accel.parse("Shift+CmdOrCtrl+Backspace")?.label, "⇧⌘⌫")
+        XCTAssertEqual(Accel.parse("CmdOrCtrl+Plus")?.key, "+")
+    }
+}

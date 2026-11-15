@@ -1,0 +1,58 @@
+{
+  "keepAlive": [
+    "x.com", "twitter.com", "slack.com", "mail.google.com", "calendar.google.com", "notion.so", "notion.com",
+    "dropbox.com", "console.aws.amazon.com", "open.spotify.com", "music.apple.com", "music.youtube.com", "deezer.com",
+    "soundcloud.com", "linear.app", "instagram.com", "messenger.com", "facebook.com/messages", "web.whatsapp.com",
+    "web.telegram.org", "discord.com", "sentry.io", "figma.com", "docs.google.com", "outlook.live.com",
+    "outlook.office.com", "outlook.office365.com", "teams.microsoft.com", "teams.live.com", "app.element.io",
+    "chatgpt.com", "claude.ai", "mail.proton.me", "icloud.com/mail", "fastmail.com"
+  ],
+  "neverUnload": ["notion.so", "notion.com", "docs.google.com", "figma.com", "meet.google.com", "app.slack.com", "teams.microsoft.com"],
+  "pip": {
+    "disallow": ["slack.com", "meet.google.com", "teams.microsoft.com", "teams.live.com", "zoom.us", "discord.com", "whereby.com", "webex.com", "facetime.apple.com"],
+    "inaudible": ["youtube.com"],
+    "live": ["twitch.tv", "kick.com"]
+  },
+  "dedupByTitleAndHost": [
+    "figma.com", "google.com/maps", "maps.google.com", "maps.apple.com", "notion.so", "notion.com", "zoom.us", "github.com",
+    "console.cloud.google.com", "linear.app", "miro.com", "canva.com", "mail.google.com", "calendar.google.com", "app.slack.com"
+  ],
+  "tidyTitles": [
+    { "host": "youtube.com", "siteName": "YouTube", "rules": [{ "regex": "^(?:\\(\\d+\\) )?(.+?) - YouTube$", "template": "$1" }], "strip": [" - YouTube"] },
+    { "host": "mail.google.com", "siteName": "Gmail", "rules": [
+      { "regex": "^(.+?) - [^ ]+@[^ ]+ - Gmail$", "template": "$1" },
+      { "regex": "^(.+?) - Gmail$", "template": "$1" }
+    ] },
+    { "host": "calendar.google.com", "siteName": "Google Agenda", "rules": [{ "title": "Agenda" }] },
+    { "host": "docs.google.com", "siteName": "Google Docs", "strip": [" - Google Docs", " - Google Sheets", " - Google Slides", " - Google Forms", " - Google Drawings", " – Google Docs", " - Documents Google", " - Feuilles de calcul Google", " - Présentations Google"] },
+    { "host": "drive.google.com", "siteName": "Drive", "rules": [{ "regex": "^(.+?) (?:-|–) Google Drive$", "template": "$1" }] },
+    { "host": "google.com/maps", "siteName": "Maps", "strip": [" - Google Maps", " – Google Maps"] },
+    { "host": "google.com/search", "siteName": "Google", "rules": [{ "regex": "^(.+?) - (?:Google Search|Recherche Google)$", "template": "$1" }] },
+    { "host": "notion.so", "siteName": "Notion", "strip": [" | Notion"] },
+    { "host": "notion.com", "siteName": "Notion", "strip": [" | Notion"] },
+    { "host": "figma.com", "siteName": "Figma", "strip": [" – Figma", " - Figma"] },
+    { "host": "app.slack.com", "siteName": "Slack", "rules": [{ "regex": "^(?:\\(\\d+\\) |\\* )?Slack \\| (.+?) \\| .+$", "template": "$1" }] },
+    { "host": "discord.com", "siteName": "Discord", "rules": [{ "regex": "^(?:\\(\\d+\\) |• )?Discord \\| (.+?)(?: \\| .+)?$", "template": "$1" }] },
+    { "host": "linkedin.com", "siteName": "LinkedIn", "rules": [{ "regex": "^(?:\\(\\d+\\) )?(.+?) \\| LinkedIn$", "template": "$1" }] },
+    { "host": "wikipedia.org", "siteName": "Wikipédia", "strip": [" - Wikipedia", " — Wikipédia", " — Wikipedia", " – Wikipedia", " - Wikipédia"] },
+    { "host": "news.ycombinator.com", "siteName": "Hacker News", "strip": [" | Hacker News"] },
+    { "host": "github.com", "siteName": "GitHub", "rules": [
+      { "regex": "^GitHub - ([^/]+/[^:]+): .*$", "template": "$1" },
+      { "regex": "^([^/ ]+/[^: ]+): .*$", "template": "$1" }
+    ], "strip": [" · GitHub"] },
+    { "host": "amazon.fr", "siteName": "Amazon", "rules": [{ "regex": "^Amazon\\.fr ?: ?(.+)$", "template": "$1" }, { "regex": "^(.+?) ?: Amazon\\.fr.*$", "template": "$1" }] },
+    { "host": "amazon.com", "siteName": "Amazon", "rules": [{ "regex": "^Amazon\\.com ?: ?(.+)$", "template": "$1" }, { "regex": "^(.+?) ?: Amazon\\.com.*$", "template": "$1" }] },
+    { "host": "x.com", "siteName": "X", "rules": [{ "regex": "^(?:\\(\\d+\\) )?(.+?) / X$", "template": "$1" }] },
+    { "host": "twitter.com", "siteName": "X", "rules": [{ "regex": "^(?:\\(\\d+\\) )?(.+?) / (?:X|Twitter)$", "template": "$1" }] },
+    { "host": "stackoverflow.com", "siteName": "Stack Overflow", "strip": [" - Stack Overflow"] },
+    { "host": "medium.com", "siteName": "Medium", "rules": [{ "regex": "^(.+?) \\| by .+ \\| .*Medium$", "template": "$1" }], "strip": [" | Medium"] },
+    { "host": "reddit.com", "siteName": "Reddit", "rules": [{ "regex": "^(.+?) : r/.+$", "template": "$1" }], "strip": [" - Reddit"] },
+    { "host": "outlook.live.com", "siteName": "Outlook", "rules": [{ "regex": "^(.+?) - .+ - Outlook$", "template": "$1" }] },
+    { "host": "outlook.office.com", "siteName": "Outlook", "rules": [{ "regex": "^(.+?) - .+ - Outlook$", "template": "$1" }] },
+    { "host": "twitch.tv", "siteName": "Twitch", "strip": [" - Twitch"] },
+    { "host": "linear.app", "siteName": "Linear", "strip": [" - Linear"] },
+    { "host": "chatgpt.com", "siteName": "ChatGPT", "strip": [" | ChatGPT"] },
+    { "host": "claude.ai", "siteName": "Claude", "strip": [" - Claude"] },
+    { "host": "lemonde.fr", "siteName": "Le Monde", "strip": [" - Le Monde", " | Le Monde"] }
+  ]
+}

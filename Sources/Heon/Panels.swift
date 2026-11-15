@@ -1,0 +1,752 @@
+// Héon — fenêtres secondaires : réglages, addons et sécurité (listes du bloqueur), mots de passe,
+// téléchargements, bibliothèque, raccourcis, effacer les données, espace, Boost, extensions, bienvenue.
+import AppKit
+import SwiftUI
+import WebKit
+import UniformTypeIdentifiers
+import HeonCore
+
+enum PanelKind: Hashable {
+    case settings, addons, passwords, downloads, library, shortcuts, clearData, extensions, welcome
+    case space(String), boost(String)
+    var title: String {
+        switch self {
+        case .settings: return T("Réglages")
+        case .addons: return T("Addons et sécurité")
+        case .passwords: return T("Mots de passe")
+        case .downloads: return T("Téléchargements")
+        case .library: return T("Bibliothèque")
+        case .shortcuts: return T("Raccourcis clavier")
+        case .clearData: return T("Effacer les données de navigation")
+        case .extensions: return T("Extensions")
+        case .welcome: return T("Bienvenue dans Héon")
+        case .space: return T("Modifier l’espace")
+        case .boost(let h): return T("Boost — {0}", h)
+        }
+    }
+}
+
+enum Panels {
+    static var open: [PanelKind: NSWindow] = [:]
+
+    static func show(_ kind: PanelKind) {
+        if let w = open[kind] { w.makeKeyAndOrderFront(nil); return }
+        let view: AnyView
+        var size = NSSize(width: 620, height: 560)
+        switch kind {
+        case .settings: view = AnyView(SettingsView())
+        case .addons: view = AnyView(AddonsView()); size.height = 640
+        case .passwords: view = AnyView(PasswordsView())
+        case .downloads: view = AnyView(DownloadsView()); size = NSSize(width: 520, height: 480)
+        case .library: view = AnyView(LibraryView()); size = NSSize(width: 760, height: 600)
+        case .shortcuts: view = AnyView(ShortcutsView()); size.height = 640
+        case .clearData: view = AnyView(ClearDataView()); size = NSSize(width: 460, height: 360)
+        case .extensions: view = AnyView(ExtensionsView())
+        case .welcome: view = AnyView(WelcomeView()); size = NSSize(width: 640, height: 600)
+        case .space(let id): view = AnyView(SpaceEditor(spaceId: id)); size = NSSize(width: 460, height: 640)
+        case .boost(let h): view = AnyView(BoostEditor(host: h)); size = NSSize(width: 560, height: 520)
+        }
+        let w = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
+        w.title = kind.title
+        w.isReleasedWhenClosed = false
+        w.contentViewController = NSHostingController(rootView: view.environment(Store.shared).frame(minWidth: 380, minHeight: 300))
+        w.setContentSize(size)
+        if let main = AppDelegate.shared.focused?.window { w.setFrameOrigin(NSPoint(x: main.frame.midX - size.width / 2, y: main.frame.midY - size.height / 2)) } else { w.center() }
+        NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: w, queue: .main) { _ in open[kind] = nil }
+        open[kind] = w
+        w.makeKeyAndOrderFront(nil)
+    }
+    static func close(_ kind: PanelKind) { open[kind]?.close() }
+}
+
+struct Section<C: View>: View {
+    let title: String
+    @ViewBuilder let content: C
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title).font(.headline)
+            content
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(14)
+        .background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.04)))
+    }
+}
+
+// MARK: - Réglages
+struct SettingsView: View {
+    @Environment(Store.self) var store
+    @State private var lang = Prefs.lang
+    @State private var keepAliveText = ""
+    @State private var calendar = ""
+    @State private var aiKey = ""
+    @State private var syncPass = ""
+
+    var body: some View {
+        let s = store.state.settings
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                Section(title: T("Général")) {
+                    Picker(T("Moteur de recherche"), selection: bind(\.searchEngine)) {
+                        ForEach(Engines.all, id: \.key) { Text($0.name).tag($0.key) }
+                    }
+                    Picker(T("Langue"), selection: $lang) {
+                        Text(T("Automatique (langue du Mac)")).tag("auto"); Text("Français").tag("fr"); Text("English").tag("en")
+                    }
+                    .onChange(of: lang) {
+                        Prefs.lang = lang
+                        let a = NSAlert(); a.messageText = T("Redémarrer Héon pour changer de langue ?")
+                        a.addButton(withTitle: T("Redémarrer")); a.addButton(withTitle: T("Plus tard"))
+                        if a.runModal() == .alertFirstButtonReturn { Relaunch.now() }
+                    }
+                    Button(T("Faire de Héon le navigateur par défaut")) { AppDelegate.shared.makeDefaultBrowser() }
+                }
+                Section(title: T("Onglets")) {
+                    HStack {
+                        Text(T("Archiver les onglets du jour inactifs après"))
+                        Picker("", selection: bind(\.archiveAfterHours)) {
+                            Text(T("Jamais")).tag(0.0); Text("12 h").tag(12.0); Text(T("24 h")).tag(24.0); Text(T("7 jours")).tag(168.0); Text(T("30 jours")).tag(720.0)
+                        }.labelsHidden().frame(width: 120)
+                    }
+                    HStack {
+                        Text(T("Mettre en veille les onglets inactifs après"))
+                        Picker("", selection: bind(\.sleepAfterMinutes)) {
+                            Text(T("Jamais")).tag(0.0); Text("15 min").tag(15.0); Text("30 min").tag(30.0); Text("1 h").tag(60.0); Text("4 h").tag(240.0)
+                        }.labelsHidden().frame(width: 120)
+                    }
+                    Text(T("Jamais en veille : messageries, musique, agendas… (liste intégrée) et ces sites :")).font(.caption).foregroundStyle(.secondary)
+                    TextField(T("ex. monsite.fr, outil.interne.com"), text: $keepAliveText)
+                        .onAppear { keepAliveText = s.keepAlive.joined(separator: ", ") }
+                        .onSubmit { saveKeepAlive() }
+                    Toggle(T("Lueur de chargement autour de la page"), isOn: bind(\.glow))
+                    Toggle(T("Sons de l’interface"), isOn: bind(\.sounds))
+                    Toggle(T("Astuces de raccourcis clavier"), isOn: bind(\.shortcutTips))
+                }
+                Section(title: T("Liens des autres apps")) {
+                    Picker(T("Un lien cliqué dans Mail, Discord… s’ouvre"), selection: bind(\.externalLinks)) {
+                        Text(T("dans Little Héon")).tag("little"); Text(T("dans un onglet")).tag("tab")
+                    }
+                    ForEach(Array(s.linkRules.enumerated()), id: \.offset) { i, r in
+                        HStack {
+                            Text(r.host).frame(width: 180, alignment: .leading)
+                            Text("→ " + (store.space(r.spaceId)?.name ?? "?")).foregroundStyle(.secondary)
+                            Spacer()
+                            Button { store.mutate { $0.settings.linkRules.remove(at: i) } } label: { Image(systemName: "minus.circle") }.buttonStyle(.plain)
+                        }
+                    }
+                    Button(T("Ajouter une règle (tel site → tel espace)…")) { addRule() }
+                }
+                Section(title: T("Agenda en direct")) {
+                    Text(T("Colle le lien ICS privé de ton agenda (Google Agenda › Paramètres › « Adresse secrète au format iCal », ou iCloud › Partager › Calendrier public). La prochaine réunion s’affiche en bas de la sidebar, avec « Rejoindre ».")).font(.caption).foregroundStyle(.secondary)
+                    HStack {
+                        SecureField("https://…/basic.ics", text: $calendar).onAppear { calendar = s.calendarURL }
+                        Button(T("Enregistrer")) { store.mutate { $0.settings.calendarURL = calendar.trimmingCharacters(in: .whitespaces) }; LiveCalendar.shared.refresh() }
+                    }
+                }
+                Section(title: T("Synchro iCloud (chiffrée)")) {
+                    Text(T("Tes espaces et onglets sont chiffrés sur ce Mac avec ta phrase secrète, puis déposés dans iCloud Drive. Sur un autre Mac, active la synchro avec la même phrase. Ni Apple ni personne d’autre ne peut les lire.")).font(.caption).foregroundStyle(.secondary)
+                    if SyncService.shared.enabled {
+                        HStack {
+                            Label(SyncService.shared.status, systemImage: "checkmark.icloud").foregroundStyle(.secondary)
+                            Spacer()
+                            Button(T("Synchroniser maintenant")) { SyncService.shared.syncNow() }
+                            Button(T("Désactiver")) { SyncService.shared.disable() }
+                        }
+                    } else {
+                        HStack {
+                            SecureField(T("Phrase secrète (au moins 12 caractères)"), text: $syncPass)
+                            Button(T("Activer")) { SyncService.shared.enable(passphrase: syncPass); syncPass = "" }.disabled(syncPass.count < 12)
+                        }
+                        if !SyncService.shared.iCloudAvailable { Text(T("iCloud Drive n’est pas activé sur ce Mac.")).font(.caption).foregroundStyle(.orange) }
+                    }
+                }
+                Section(title: T("IA (facultatif)")) {
+                    Text(T("Ranger et renommer les onglets, résumer une page, poser une question dans ⌘T. Rien n’est envoyé tant que ce n’est pas activé, et seulement quand tu le demandes. Clé API Anthropic (console.anthropic.com), gardée dans le trousseau.")).font(.caption).foregroundStyle(.secondary)
+                    Toggle(T("Activer les fonctions IA"), isOn: bind(\.aiEnabled))
+                    HStack {
+                        SecureField(AI.shared.hasKey ? T("Clé enregistrée ✓ (en coller une autre pour la remplacer)") : "sk-ant-…", text: $aiKey)
+                        Button(T("Enregistrer")) { AI.shared.setKey(aiKey); aiKey = "" }.disabled(aiKey.count < 20)
+                    }
+                }
+                Section(title: T("Données")) {
+                    HStack {
+                        Button(T("Importer depuis Arc…")) { AppDelegate.shared.importArc() }
+                        Button(T("Importer depuis un autre navigateur…")) { AppDelegate.shared.importBrowser() }
+                    }
+                    HStack {
+                        Button(T("Raccourcis clavier…")) { Panels.show(.shortcuts) }
+                        Button(T("Effacer les données de navigation…")) { Panels.show(.clearData) }
+                    }
+                    Text(T("Version {0} · dossier des données : {1}", appVersion(), Paths.data.path)).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                }
+            }
+            .padding(18)
+        }
+    }
+
+    func bind<T>(_ kp: WritableKeyPath<HeonCore.Settings, T>) -> Binding<T> {
+        Binding(get: { store.state.settings[keyPath: kp] }, set: { v in store.mutate { $0.settings[keyPath: kp] = v } })
+    }
+    func saveKeepAlive() {
+        let list = keepAliveText.split(whereSeparator: { $0 == "," || $0 == " " || $0 == "\n" }).map { URLs.hostOf(String($0).contains("://") ? String($0) : "https://" + $0) }.filter { !$0.isEmpty }
+        store.mutate { $0.settings.keepAlive = list }
+    }
+    func addRule() {
+        guard let host = AppDelegate.prompt(T("Site (ex. github.com)"), value: ""), !host.isEmpty else { return }
+        let h = URLs.hostOf(host.contains("://") ? host : "https://" + host)
+        let spaces = store.state.spaces.filter { !$0.isPrivate }
+        let a = NSAlert()
+        a.messageText = T("Ouvrir {0} dans quel espace ?", h)
+        let pop = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 240, height: 26))
+        spaces.forEach { pop.addItem(withTitle: ($0.emoji.isEmpty ? "" : $0.emoji + " ") + $0.name) }
+        a.accessoryView = pop
+        a.addButton(withTitle: "OK"); a.addButton(withTitle: T("Annuler"))
+        guard a.runModal() == .alertFirstButtonReturn, pop.indexOfSelectedItem >= 0 else { return }
+        store.mutate { $0.settings.linkRules.append(LinkRule(host: h, spaceId: spaces[pop.indexOfSelectedItem].id)) }
+    }
+}
+
+enum Relaunch {
+    static func now() {
+        let path = Bundle.main.bundlePath
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/sh")
+        p.arguments = ["-c", "sleep 1; /usr/bin/open \"\(path)\""]
+        try? p.run()
+        NSApp.terminate(nil)
+    }
+}
+
+// MARK: - Addons et sécurité
+struct AddonsView: View {
+    @Environment(Store.self) var store
+    @State private var tick = 0
+    var body: some View {
+        let blocker = Blocker.shared
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                Section(title: T("Addons")) {
+                    toggle("adblock", T("Bloqueur de pubs, traqueurs et bandeaux de cookies"), T("Dans le moteur (WebKit) : rapide, aucun script dans les pages. Clic droit sur une page pour le couper sur un site."))
+                    toggle("videoSpeed", T("Vitesse des vidéos"), T("Pastille au survol d’une vidéo ; S plus lent, D plus rapide, R 1× ↔ dernière vitesse. Mémorisée par site."))
+                    toggle("ytNoThumbs", T("YouTube sans miniatures"), T("Titres seuls, sans aperçus ni écrans de fin."))
+                    toggle("ytNoShorts", T("YouTube sans Shorts"), T("Retirés partout ; un lien /shorts/ s’ouvre en vidéo normale."))
+                    toggle("voiranime", "Voiranime+", T("Thème sombre, grand lecteur, lecteur préféré retenu, ⇧← / ⇧→ pour changer d’épisode."))
+                    toggle("autoPip", T("Image dans l’image automatique"), T("La vidéo d’un onglet qu’on quitte continue en petite fenêtre (pas pour les appels visio)."))
+                }
+                Section(title: T("Listes du bloqueur")) {
+                    Text(T("Téléchargées depuis leurs sources officielles, mises à jour tous les 3 jours.")).font(.caption).foregroundStyle(.secondary)
+                    ForEach(["generic", "privacy", "cookies", "regional"], id: \.self) { kind in
+                        Text(kindLabel(kind)).font(.subheadline.weight(.semibold)).padding(.top, 4)
+                        ForEach(BlockLists.all.filter { $0.kind == kind }) { l in
+                            HStack {
+                                Toggle(l.name, isOn: Binding(get: { blocker.selected.contains(l.id) }, set: { on in
+                                    var s = blocker.selected
+                                    if on { s.append(l.id) } else { s.removeAll { $0 == l.id } }
+                                    blocker.setLists(s); tick += 1
+                                }))
+                                Spacer()
+                                Text(blocker.status[l.id] ?? "").font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                    HStack {
+                        Button(T("Mettre à jour maintenant")) { blocker.refresh(force: true) }.disabled(blocker.busy)
+                        if blocker.busy { ProgressView().controlSize(.small) }
+                    }
+                    if !store.addons.adblockAllow.isEmpty {
+                        Text(T("Coupé sur : {0}", store.addons.adblockAllow.joined(separator: ", "))).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                Section(title: T("Sécurité")) {
+                    toggle("httpsOnly", T("HTTPS uniquement"), T("Les sites sont ouverts en HTTPS ; s’ils ne le proposent pas, Héon prévient avant de continuer en http."))
+                    toggle("cleanLinks", T("Liens nettoyés"), T("Les paramètres de pistage (utm_…, fbclid, gclid…) sont retirés des adresses."))
+                    toggle("phishing", T("Anti-hameçonnage et malware"), T("Protection de WebKit + listes phishing-filter et URLhaus (mises à jour tous les 2 jours)."))
+                    Text(T("Toujours actifs : bac à sable de WebKit pour chaque page, permissions demandées site par site (jamais en http), téléchargements mis en quarantaine macOS, mots de passe chiffrés dans le trousseau.")).font(.caption).foregroundStyle(.secondary)
+                }
+                Section(title: T("Mode sombre des sites")) {
+                    Toggle(T("Mode sombre pour tous les sites"), isOn: Binding(get: { store.addons.darkAll }, set: { _ in AppDelegate.shared.toggleDarkAll(); tick += 1 }))
+                    let sites = store.addons.darkSites.sorted { $0.key < $1.key }
+                    ForEach(sites, id: \.key) { k, v in
+                        HStack { Text(k); Spacer(); Text(v ? T("sombre") : T("normal")).foregroundStyle(.secondary)
+                            Button { store.addons.darkSites[k] = nil; WebEngine.shared.addonsChanged(); tick += 1 } label: { Image(systemName: "minus.circle") }.buttonStyle(.plain) }
+                    }
+                }
+                Section(title: T("Boosts")) {
+                    let boosts = store.addons.boosts.keys.sorted()
+                    if boosts.isEmpty { Text(T("Clic droit sur une page › « Booster ce site… » pour ajouter ton CSS / JS.")).font(.caption).foregroundStyle(.secondary) }
+                    ForEach(boosts, id: \.self) { h in
+                        HStack { Text(h); Spacer(); Button(T("Modifier…")) { AppDelegate.shared.editBoost(h) } }
+                    }
+                }
+            }
+            .padding(18)
+            .id(tick)
+        }
+    }
+    func kindLabel(_ k: String) -> String {
+        switch k { case "generic": return T("Publicités"); case "privacy": return T("Traqueurs et réseaux sociaux"); case "cookies": return T("Bandeaux de cookies et fenêtres surgissantes"); default: return T("Listes régionales") }
+    }
+    func toggle(_ key: String, _ title: String, _ help: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Toggle(title, isOn: Binding(get: { store.addons.on(key) }, set: { v in
+                store.addons.enabled[key] = v
+                WebEngine.shared.addonsChanged()
+                if key == "adblock" { Blocker.shared.reapply() }
+                tick += 1
+            }))
+            Text(help).font(.caption).foregroundStyle(.secondary).padding(.leading, 20)
+        }
+    }
+}
+
+// MARK: - Mots de passe
+struct PasswordsView: View {
+    @State private var query = ""
+    @State private var revealed: [String: String] = [:]
+    @State private var tick = 0
+    var body: some View {
+        let pw = Passwords.shared
+        let list = pw.entries.filter { query.isEmpty || $0.origin.localizedCaseInsensitiveContains(query) || $0.username.localizedCaseInsensitiveContains(query) }
+            .sorted { $0.origin < $1.origin }
+        VStack(spacing: 0) {
+            HStack {
+                TextField(T("Rechercher"), text: $query).textFieldStyle(.roundedBorder)
+                Menu(T("Importer / exporter")) {
+                    Button(T("Importer un fichier CSV (Mots de passe d’Apple, Chrome, Firefox, Bitwarden, 1Password)…")) { importCSV() }
+                    Button(T("Exporter pour l’app Mots de passe d’Apple…")) { exportCSV() }
+                }.fixedSize()
+            }.padding(12)
+            List {
+                ForEach(list, id: \.id) { e in
+                    HStack {
+                        VStack(alignment: .leading) {
+                            Text(URLComponents(string: e.origin)?.host ?? e.origin).font(.headline)
+                            Text(e.username.isEmpty ? T("(sans identifiant)") : e.username).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        if let r = revealed[e.id] { Text(r).font(.system(.body, design: .monospaced)).textSelection(.enabled) }
+                        Button(revealed[e.id] == nil ? T("Afficher") : T("Masquer")) {
+                            if revealed[e.id] != nil { revealed[e.id] = nil; return }
+                            pw.unlock(T("afficher un mot de passe")) { ok in if ok { revealed[e.id] = pw.password(of: e) ?? "?" } }
+                        }
+                        Button(T("Copier")) {
+                            pw.unlock(T("copier un mot de passe")) { ok in
+                                guard ok, let p = pw.password(of: e) else { return }
+                                NSPasteboard.general.clearContents(); NSPasteboard.general.setString(p, forType: .string)
+                                // effacé du presse-papiers 60 s plus tard s'il y est toujours
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 60) { if NSPasteboard.general.string(forType: .string) == p { NSPasteboard.general.clearContents() } }
+                            }
+                        }
+                        Button(role: .destructive) { pw.delete(e.id); tick += 1 } label: { Image(systemName: "trash") }.buttonStyle(.borderless)
+                    }
+                }
+                if !pw.never.isEmpty {
+                    Text(T("Jamais proposé pour :")).font(.caption).foregroundStyle(.secondary)
+                    ForEach(pw.never, id: \.self) { o in HStack { Text(o); Spacer(); Button(T("Retirer")) { pw.forgetNever(o); tick += 1 } } }
+                }
+            }
+            .id(tick)
+            Text(T("{0} mots de passe · chiffrés avec le trousseau macOS · Touch ID pour les afficher", pw.entries.count)).font(.caption).foregroundStyle(.secondary).padding(8)
+        }
+    }
+    func importCSV() {
+        let p = NSOpenPanel()
+        p.allowedContentTypes = [.commaSeparatedText]
+        p.directoryURL = Paths.downloads
+        guard p.runModal() == .OK, let u = p.url, let text = try? String(contentsOf: u, encoding: .utf8) else { return }
+        let r = Passwords.shared.importCSV(text)
+        tick += 1
+        let a = NSAlert()
+        a.messageText = T("{0} ajoutés, {1} mis à jour", r.added, r.updated)
+        a.informativeText = T("Ce fichier contient tes mots de passe en clair. Le mettre à la corbeille ?")
+        a.addButton(withTitle: T("Mettre à la corbeille")); a.addButton(withTitle: T("Garder"))
+        if a.runModal() == .alertFirstButtonReturn { try? FileManager.default.trashItem(at: u, resultingItemURL: nil) }
+    }
+    func exportCSV() {
+        Passwords.shared.unlock(T("exporter les mots de passe")) { ok in
+            guard ok else { return }
+            let s = NSSavePanel()
+            s.nameFieldStringValue = "Heon-mots-de-passe.csv"
+            s.allowedContentTypes = [.commaSeparatedText]
+            guard s.runModal() == .OK, let u = s.url else { return }
+            try? Passwords.shared.exportCSV().write(to: u, atomically: true, encoding: .utf8)
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: u.path)
+        }
+    }
+}
+
+// MARK: - Téléchargements
+struct DownloadsView: View {
+    var body: some View {
+        let d = Downloads.shared
+        VStack(spacing: 0) {
+            List(d.items) { it in DownloadRow(item: it) }
+            HStack {
+                Button(T("Ouvrir le dossier Téléchargements")) { NSWorkspace.shared.open(Paths.downloads) }
+                Spacer()
+                Button(T("Effacer la liste")) { d.clear() }
+            }.padding(10)
+        }
+    }
+}
+
+struct DownloadRow: View {
+    let item: DownloadItem
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(nsImage: NSWorkspace.shared.icon(forFile: item.path.isEmpty ? "/tmp" : item.path)).resizable().frame(width: 32, height: 32)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(item.name.nilIfEmpty ?? T("Téléchargement…")).lineLimit(1)
+                if item.state == "progressing" {
+                    ProgressView(value: item.total > 0 ? Double(item.received) / Double(item.total) : 0).controlSize(.small)
+                    Text("\(ByteCountFormatter.string(fromByteCount: item.received, countStyle: .file)) / \(item.total > 0 ? ByteCountFormatter.string(fromByteCount: item.total, countStyle: .file) : "?")")
+                        .font(.caption).foregroundStyle(.secondary)
+                } else {
+                    Text(item.state == "completed" ? ByteCountFormatter.string(fromByteCount: item.total, countStyle: .file) + " · " + URLs.hostOf(item.url) : item.state == "cancelled" ? T("Annulé") : T("Interrompu"))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            Spacer()
+            if item.state == "progressing" { Button(T("Pause")) { Downloads.shared.cancel(item) } }
+            if item.state == "interrupted", item.resumeData != nil { Button(T("Reprendre")) { Downloads.shared.resume(item, using: AppDelegate.shared.focused?.activeWebView ?? WebEngine.shared.views.values.first) } }
+            if item.state == "completed" {
+                Button { Downloads.shared.open(item, window: nil) } label: { Image(systemName: "arrow.up.forward.app") }.buttonStyle(.borderless).help(T("Ouvrir"))
+                Button { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: item.path)]) } label: { Image(systemName: "magnifyingglass") }.buttonStyle(.borderless).help(T("Afficher dans le Finder"))
+            }
+        }
+        .padding(.vertical, 3)
+        .onDrag { NSItemProvider(contentsOf: URL(fileURLWithPath: item.path)) ?? NSItemProvider() }
+    }
+}
+
+// MARK: - Bibliothèque : archive, historique, captures, téléchargements (idée d'Arc : un seul endroit)
+struct LibraryView: View {
+    @Environment(Store.self) var store
+    @State private var tab = 0
+    @State private var query = ""
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Picker("", selection: $tab) {
+                    Text(T("Archive")).tag(0); Text(T("Historique")).tag(1); Text(T("Captures")).tag(2); Text(T("Téléchargements")).tag(3)
+                }.pickerStyle(.segmented).labelsHidden().frame(width: 420)
+                Spacer()
+                TextField(T("Rechercher"), text: $query).textFieldStyle(.roundedBorder).frame(width: 200)
+            }.padding(12)
+            switch tab {
+            case 0:
+                List(store.state.archive.filter { query.isEmpty || ($0.title + $0.url).localizedCaseInsensitiveContains(query) }, id: \.self) { a in
+                    LibRow(title: a.title, url: a.url, favicon: a.favicon, detail: "\(a.space) · " + Date(timeIntervalSince1970: a.archivedAt / 1000).formatted(.relative(presentation: .named).locale(I18n.locale)))
+                        .contextMenu { Button(T("Supprimer de l’archive")) { store.mutate { s in s.archive.removeAll { $0 == a } } } }
+                }
+            case 1:
+                List(store.history.filter { query.isEmpty || ($0.title + $0.url).localizedCaseInsensitiveContains(query) }.prefix(600), id: \.url) { h in
+                    LibRow(title: h.title, url: h.url, favicon: h.favicon, detail: T("{0} visites", h.visits) + " · " + Date(timeIntervalSince1970: h.last / 1000).formatted(.relative(presentation: .named).locale(I18n.locale)))
+                }
+            case 2: CapturesGrid(query: query)
+            default: DownloadsView()
+            }
+        }
+    }
+}
+
+struct LibRow: View {
+    let title: String, url: String, favicon: String, detail: String
+    var body: some View {
+        HStack(spacing: 10) {
+            URLFavicon(url: favicon.isEmpty ? URLs.faviconFor(url) : favicon)
+            VStack(alignment: .leading) {
+                Text(title.nilIfEmpty ?? url).lineLimit(1)
+                Text(URLs.hostOf(url) + " · " + detail).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
+            Spacer()
+        }
+        .contentShape(Rectangle())
+        .onTapGesture(count: 2) { AppDelegate.shared.main.open(url); AppDelegate.shared.main.window?.makeKeyAndOrderFront(nil) }
+        .help(T("Double-clic pour rouvrir"))
+    }
+}
+
+struct CapturesGrid: View {
+    let query: String
+    @State private var files: [URL] = []
+    var body: some View {
+        ScrollView {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 180), spacing: 12)], spacing: 12) {
+                ForEach(files.filter { query.isEmpty || $0.lastPathComponent.localizedCaseInsensitiveContains(query) }, id: \.self) { f in
+                    VStack {
+                        if let img = NSImage(contentsOf: f) { Image(nsImage: img).resizable().aspectRatio(contentMode: .fit).frame(height: 120).clipShape(RoundedRectangle(cornerRadius: 6)) }
+                        Text(f.deletingPathExtension().lastPathComponent).font(.caption).lineLimit(1)
+                    }
+                    .onTapGesture(count: 2) { NSWorkspace.shared.open(f) }
+                    .onDrag { NSItemProvider(contentsOf: f) ?? NSItemProvider() }
+                    .contextMenu {
+                        Button(T("Afficher dans le Finder")) { NSWorkspace.shared.activateFileViewerSelecting([f]) }
+                        Button(T("Copier")) { if let i = NSImage(contentsOf: f) { NSPasteboard.general.clearContents(); NSPasteboard.general.writeObjects([i]) } }
+                        Button(T("Mettre à la corbeille")) { try? FileManager.default.trashItem(at: f, resultingItemURL: nil); load() }
+                    }
+                }
+            }.padding(12)
+            if files.isEmpty { Text(T("Tes captures d’écran (⇧⌘2) arrivent ici.")).foregroundStyle(.secondary).padding(40) }
+        }
+        .onAppear(perform: load)
+    }
+    func load() {
+        files = ((try? FileManager.default.contentsOfDirectory(at: Paths.captures, includingPropertiesForKeys: [.creationDateKey])) ?? [])
+            .filter { $0.pathExtension == "png" }
+            .sorted { (try? $0.resourceValues(forKeys: [.creationDateKey]).creationDate ?? .distantPast) ?? .distantPast > (try? $1.resourceValues(forKeys: [.creationDateKey]).creationDate ?? .distantPast) ?? .distantPast }
+    }
+}
+
+// MARK: - Raccourcis clavier
+struct ShortcutsView: View {
+    @State private var recording: String?
+    @State private var tick = 0
+    @State private var monitor: Any?
+    @State private var message = ""
+    var body: some View {
+        let list = AppDelegate.shared.shortcuts.list
+        VStack(spacing: 0) {
+            List {
+                ForEach(Array(Dictionary(grouping: list, by: \.menu).sorted { a, b in list.firstIndex { $0.menu == a.key }! < list.firstIndex { $0.menu == b.key }! }), id: \.key) { menu, items in
+                    SwiftUI.Section(menu) {
+                        ForEach(items) { e in
+                            HStack {
+                                Text(e.label)
+                                Spacer()
+                                Button(recording == e.cmd ? T("Tape le raccourci…") : (e.now.isEmpty ? T("Aucun") : Accel.parse(e.now)?.label ?? e.now)) { record(e.cmd) }
+                                    .frame(minWidth: 120)
+                                if e.now != e.def {
+                                    Button { set(e.cmd, nil) } label: { Image(systemName: "arrow.uturn.backward") }.buttonStyle(.borderless).help(T("Par défaut : {0}", Accel.parse(e.def)?.label ?? T("aucun")))
+                                }
+                                Button { set(e.cmd, "") } label: { Image(systemName: "xmark.circle") }.buttonStyle(.borderless).help(T("Retirer le raccourci"))
+                            }
+                        }
+                    }
+                }
+            }
+            .id(tick)
+            HStack {
+                Text(message).font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                Button(T("Tout remettre par défaut")) { AppDelegate.shared.shortcuts.reset(); AppDelegate.shared.buildMenu(); tick += 1 }
+            }.padding(10)
+        }
+        .onDisappear { stop() }
+    }
+    func record(_ cmd: String) {
+        stop()
+        recording = cmd
+        // les raccourcis du menu sont coupés pendant l'enregistrement
+        let saved = NSApp.mainMenu
+        NSApp.mainMenu = NSMenu()
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { e in
+            if e.keyCode == 53 { stop(); NSApp.mainMenu = saved; return nil }
+            guard let a = Shortcuts.accel(from: e) else { return nil }
+            stop()
+            NSApp.mainMenu = saved
+            set(cmd, a)
+            return nil
+        }
+    }
+    func stop() { if let m = monitor { NSEvent.removeMonitor(m) }; monitor = nil; recording = nil }
+    func set(_ cmd: String, _ a: String?) {
+        let freed = AppDelegate.shared.shortcuts.set(cmd, a)
+        AppDelegate.shared.buildMenu()
+        message = freed.isEmpty ? "" : T("Retiré de : {0}", freed.joined(separator: ", "))
+        tick += 1
+    }
+}
+
+// MARK: - Effacer les données de navigation
+struct ClearDataView: View {
+    @State private var range = 3600.0
+    @State private var history = true
+    @State private var cookies = false
+    @State private var cache = true
+    @State private var done = ""
+    var body: some View {
+        Form {
+            Picker(T("Période"), selection: $range) {
+                Text(T("Dernière heure")).tag(3600.0); Text(T("Dernières 24 heures")).tag(86400.0); Text(T("7 derniers jours")).tag(604800.0)
+                Text(T("4 dernières semaines")).tag(2419200.0); Text(T("Depuis toujours")).tag(0.0)
+            }
+            Toggle(T("Historique et archive"), isOn: $history)
+            Toggle(T("Cookies et données des sites"), isOn: $cookies)
+            Text(T("Connexions, préférences et stockage des sites : tu seras déconnecté.")).font(.caption).foregroundStyle(.secondary)
+            Toggle(T("Fichiers en cache"), isOn: $cache)
+            HStack {
+                Text(done).foregroundStyle(.secondary)
+                Spacer()
+                Button(T("Effacer")) { clear() }.buttonStyle(.borderedProminent).disabled(!(history || cookies || cache))
+            }
+        }
+        .formStyle(.grouped)
+    }
+    func clear() {
+        let since = range == 0 ? Date.distantPast : Date().addingTimeInterval(-range)
+        if history { Store.shared.clearHistory(since: range == 0 ? 0 : since.timeIntervalSince1970 * 1000) }
+        var types = Set<String>()
+        if cookies { types.formUnion(WKWebsiteDataStore.allWebsiteDataTypes().subtracting([WKWebsiteDataTypeDiskCache, WKWebsiteDataTypeMemoryCache])) }
+        if cache { types.formUnion([WKWebsiteDataTypeDiskCache, WKWebsiteDataTypeMemoryCache, WKWebsiteDataTypeFetchCache]) }
+        let stores = [WKWebsiteDataStore.default()] + Store.shared.state.spaces.filter(\.isolated).map { WKWebsiteDataStore(forIdentifier: stableUUID("heon-space-" + $0.id)) }
+        let g = DispatchGroup()
+        for s in stores where !types.isEmpty { g.enter(); s.removeData(ofTypes: types, modifiedSince: since) { g.leave() } }
+        g.notify(queue: .main) { done = T("C’est effacé.") }
+    }
+}
+
+// MARK: - Modifier l'espace (nom, emoji, couleur, apparence, profil)
+struct SpaceEditor: View {
+    @Environment(Store.self) var store
+    let spaceId: String
+    var body: some View {
+        if let sp = store.space(spaceId) {
+            Form {
+                TextField(T("Nom"), text: Binding(get: { sp.name }, set: { v in store.updateSpace(spaceId) { $0.name = v } }))
+                TextField(T("Emoji"), text: Binding(get: { sp.emoji }, set: { v in store.updateSpace(spaceId) { $0.emoji = String(v.prefix(2)) } }))
+                    .help(T("⌃⌘Espace pour choisir un emoji"))
+                SwiftUI.Section(T("Couleur")) {
+                    LazyVGrid(columns: Array(repeating: GridItem(.fixed(28)), count: 7)) {
+                        ForEach(Palette.colors, id: \.hex) { c in
+                            Circle().fill(Color(nsColor: NSColor(hex: c.hex))).frame(width: 24, height: 24)
+                                .overlay(Circle().strokeBorder(Color.primary, lineWidth: sp.color == c.hex ? 2 : 0))
+                                .onTapGesture { store.updateSpace(spaceId) { $0.color = c.hex } }.help(c.name)
+                        }
+                    }
+                    ColorPicker(T("Autre couleur"), selection: Binding(get: { Color(nsColor: NSColor(hex: sp.color)) }, set: { c in store.updateSpace(spaceId) { $0.color = NSColor(c).hexString } }), supportsOpacity: false)
+                }
+                SwiftUI.Section(T("Apparence")) {
+                    Picker(T("Remplissage"), selection: Binding(get: { sp.look.grad.isEmpty ? 0 : (sp.look.anim ? 2 : 1) }, set: { v in
+                        store.updateSpace(spaceId) { s in
+                            if v == 0 { s.look.grad = ""; s.look.anim = false }
+                            else { if s.look.grad.isEmpty { s.look.grad = Palette.colors[(Palette.colors.firstIndex { $0.hex == s.color } ?? 0 + 3) % Palette.colors.count].hex }; s.look.anim = v == 2 }
+                        }
+                    })) { Text(T("Uni")).tag(0); Text(T("Dégradé")).tag(1); Text(T("Dégradé animé")).tag(2) }.pickerStyle(.segmented)
+                    if !sp.look.grad.isEmpty {
+                        ColorPicker(T("2e couleur du dégradé"), selection: Binding(get: { Color(nsColor: NSColor(hex: sp.look.grad)) }, set: { c in store.updateSpace(spaceId) { $0.look.grad = NSColor(c).hexString } }), supportsOpacity: false)
+                    }
+                    Slider(value: Binding(get: { sp.look.tint }, set: { v in store.updateSpace(spaceId) { $0.look.tint = v } }), in: 0.3...1) { Text(T("Intensité")) }
+                    Picker(T("Texte"), selection: Binding(get: { sp.look.theme }, set: { v in store.updateSpace(spaceId) { $0.look.theme = v } })) {
+                        Text(T("Auto (couleur)")).tag("auto"); Text(T("Clair")).tag("light"); Text(T("Sombre")).tag("dark"); Text(T("Comme macOS")).tag("system")
+                    }
+                    HStack {
+                        Text(T("Fond d’écran"))
+                        Spacer()
+                        if sp.look.bg != nil { Button(T("Retirer")) { store.updateSpace(spaceId) { $0.look.bg = nil } } }
+                        Button(T("Choisir une image, un GIF ou une vidéo…")) { pickBackground() }
+                    }
+                    if let bg = sp.look.bg {
+                        Slider(value: Binding(get: { bg.blur }, set: { v in store.updateSpace(spaceId) { $0.look.bg?.blur = v } }), in: 0...40) { Text(T("Flou")) }
+                        Slider(value: Binding(get: { bg.dim }, set: { v in store.updateSpace(spaceId) { $0.look.bg?.dim = v } }), in: 0...0.8) { Text(T("Assombrir")) }
+                    }
+                }
+                SwiftUI.Section(T("Profil")) {
+                    Toggle(T("Profil séparé (cookies, comptes et cache propres à cet espace)"), isOn: Binding(get: { sp.isolated }, set: { v in
+                        store.updateSpace(spaceId) { $0.isolated = v }
+                        for id in store.state.spaceTabIds(spaceId) { WebEngine.shared.destroy(id) }
+                        AppDelegate.shared.focused?.refresh()
+                    })).disabled(sp.isPrivate)
+                }
+            }
+            .formStyle(.grouped)
+        }
+    }
+    func pickBackground() {
+        let p = NSOpenPanel()
+        p.allowedContentTypes = [.image, .gif, .movie, .mpeg4Movie, .quickTimeMovie]
+        guard p.runModal() == .OK, let u = p.url else { return }
+        let attrs = try? FileManager.default.attributesOfItem(atPath: u.path)
+        if let size = attrs?[.size] as? Int, size > 80_000_000 { let a = NSAlert(); a.messageText = T("Fichier trop lourd (80 Mo maximum)"); a.runModal(); return }
+        let ext = u.pathExtension.lowercased()
+        let video = ["mp4", "mov", "m4v", "webm"].contains(ext)
+        let name = (0..<16).map { _ in String("0123456789abcdef".randomElement()!) }.joined() + "." + (ext == "jpeg" ? "jpg" : ext)
+        let dest = Paths.backgrounds.appendingPathComponent(name)
+        do { try FileManager.default.copyItem(at: u, to: dest) } catch { return }
+        store.updateSpace(spaceId) { $0.look.bg = Background(file: name, kind: video ? "video" : "image", blur: 0, dim: 0.15) }
+        cleanupBackgrounds()
+    }
+    /// Fonds plus utilisés par aucun espace (et vieux de plus de 10 min) : supprimés.
+    func cleanupBackgrounds() {
+        let used = Set(store.state.spaces.compactMap { $0.look.bg?.file })
+        for f in (try? FileManager.default.contentsOfDirectory(at: Paths.backgrounds, includingPropertiesForKeys: [.contentModificationDateKey])) ?? [] where !used.contains(f.lastPathComponent) {
+            if let d = try? f.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate, Date().timeIntervalSince(d) > 600 { try? FileManager.default.removeItem(at: f) }
+        }
+    }
+}
+
+// MARK: - Boost (CSS / JS perso d'un site)
+struct BoostEditor: View {
+    @Environment(Store.self) var store
+    let host: String
+    @State private var css = ""
+    @State private var js = ""
+    @State private var enabled = true
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Toggle(T("Boost actif"), isOn: $enabled)
+            Text("CSS").font(.headline)
+            TextEditor(text: $css).font(.system(.body, design: .monospaced)).frame(minHeight: 140).border(Color.primary.opacity(0.15))
+            Text(T("JavaScript (exécuté à chaque chargement, dans la page)")).font(.headline)
+            TextEditor(text: $js).font(.system(.body, design: .monospaced)).frame(minHeight: 120).border(Color.primary.opacity(0.15))
+            HStack {
+                if store.addons.boost(for: host) != nil { Button(T("Supprimer le Boost"), role: .destructive) { save(delete: true) } }
+                Spacer()
+                Button(T("Enregistrer")) { save(delete: false) }.buttonStyle(.borderedProminent).keyboardShortcut("s")
+            }
+        }
+        .padding(16)
+        .onAppear {
+            let b = store.addons.boosts[host] ?? [:]
+            css = b["css"] as? String ?? ""; js = b["js"] as? String ?? ""; enabled = b["enabled"] as? Bool ?? true
+        }
+    }
+    func save(delete: Bool) {
+        if delete || (css.isEmpty && js.isEmpty) { store.addons.boosts[host] = nil } else { store.addons.boosts[host] = ["css": css, "js": js, "enabled": enabled] }
+        WebEngine.shared.addonsChanged()
+        Panels.close(.boost(host))
+    }
+}
+
+// MARK: - Bienvenue (premier lancement : raccourcis principaux + import)
+enum Welcome {
+    static func show() { Panels.show(.welcome) }
+}
+
+struct WelcomeView: View {
+    @Environment(Store.self) var store
+    let keys: [(String, String)] = [
+        ("⌘T", T("Barre de commande : chercher, ouvrir, agir (« > » pour les actions)")), ("⌘L", T("Modifier l’adresse")),
+        ("⌘S", T("Masquer la sidebar")), ("⌘D", T("Épingler l’onglet")), ("⌃Tab", T("Passer d’un onglet à l’autre (avec aperçus)")),
+        ("⌥⌘← / →", T("Changer d’espace (ou balayer la sidebar à deux doigts)")), ("⇧ clic", T("Ouvrir un lien dans Peek")),
+        ("⌘ clic", T("Ouvrir en arrière-plan")), ("⌃⇧=", T("Split view")), ("⇧⌘C", T("Copier le lien")), ("⇧⌘2", T("Capture d’écran")),
+        ("⌥⌘R", T("Mode lecture")), ("⌘Y", T("Bibliothèque : archive, historique, captures")),
+    ]
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                Text(T("Bienvenue dans Héon")).font(.largeTitle.bold())
+                Text(T("Un navigateur à la Arc, natif pour macOS. Tes espaces, onglets épinglés et dossiers sont dans la sidebar ; les onglets du jour s’archivent tout seuls.")).foregroundStyle(.secondary)
+                Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 8) {
+                    ForEach(keys, id: \.0) { k, v in
+                        GridRow {
+                            Text(k).font(.system(.body, design: .rounded).weight(.semibold)).frame(minWidth: 90, alignment: .leading)
+                            Text(v)
+                        }
+                    }
+                }
+                HStack {
+                    if FileManager.default.fileExists(atPath: Importers.arcFile.path) { Button(T("Importer mes espaces d’Arc")) { AppDelegate.shared.importArc() }.buttonStyle(.borderedProminent) }
+                    Button(T("Importer depuis un autre navigateur")) { AppDelegate.shared.importBrowser() }
+                    Button(T("Faire de Héon le navigateur par défaut")) { AppDelegate.shared.makeDefaultBrowser() }
+                }
+                HStack { Spacer(); Button(T("C’est parti")) { store.mutate { $0.state_onboard() }; Panels.close(.welcome) }.keyboardShortcut(.defaultAction) }
+            }
+            .padding(24)
+        }
+    }
+}
+
+extension BrowserState {
+    mutating func state_onboard() { onboarded = true }
+}

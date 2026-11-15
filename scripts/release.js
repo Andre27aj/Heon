@@ -3,7 +3,8 @@
 //   npm run release                       → version suivante (0.2.0 → 0.2.1)
 //   npm run release -- minor "Nouveautés…" → 0.2.1 → 0.3.0, avec ces notes
 //   npm run release -- 1.0.0               → version précise
-// Étapes : version ↑ → compilation publique (signature anonyme, sans e-mail ni chemin local) →
+// Héon est en Swift (WebKit) : la compilation passe par scripts/build.sh.
+// Étapes : version ↑ → tests (swift test) → compilation publique (signature anonyme, sans e-mail ni chemin local) →
 // .zip signé Ed25519 (clé privée : ~/.config/heon/release-key.pem, jamais publiée) + .dmg →
 // release GitHub sur le dépôt public (installeurs seulement) → commit + tag poussés sur le dépôt du code →
 // compilation locale dans dist.noindex/ (ta copie dans Applications se met à jour depuis là).
@@ -33,15 +34,6 @@ function main() {
   const [how = 'patch', notesArg] = process.argv.slice(2);
   if (!fs.existsSync(KEY)) throw new Error(`Clé de signature introuvable : ${KEY}`);
 
-  // pas de version publique sur un moteur en retard de correctifs de sécurité
-  step('Moteur (Electron / Chromium)');
-  try {
-    sh('node', ['scripts/engine.js']);
-  } catch (e) {
-    if (e.status === 1 && !process.env.HEON_ALLOW_OLD_ENGINE)
-      throw new Error('Electron n’est pas à jour : lance « npm run engine -- update », teste, puis relance la publication (HEON_ALLOW_OLD_ENGINE=1 pour forcer).');
-    if (e.status !== 1) console.log('  (vérification impossible, on continue)');
-  }
   const pkgFile = path.join(ROOT, 'package.json');
   const pkg = JSON.parse(fs.readFileSync(pkgFile, 'utf8'));
   const version = bump(pkg.version, how);
@@ -55,21 +47,11 @@ function main() {
   step('Tests');
   sh('npm', ['test', '--silent']);
 
-  step('Compilation de la version publique');
+  step('Compilation de la version publique (signature anonyme)');
   fs.rmSync(OUT, { recursive: true, force: true });
-  sh('npx', ['electron-builder', '--mac', 'dir', '-c.mac.identity=null', `-c.directories.output=${path.basename(OUT)}`], {
-    env: { ...process.env, HEON_CHANNEL: 'github', HEON_REPO: PUBLIC_REPO, CSC_IDENTITY_AUTO_DISCOVERY: 'false' },
-  });
-  const macDir = path.join(OUT, arch === 'arm64' ? 'mac-arm64' : 'mac');
-  // Paquet « Heon.app » (sans accent : obligatoire pour Electron) ; macOS affiche « Héon »
-  // grâce au nom localisé écrit par build/after-pack.js.
-  const appName = fs.readdirSync(macDir).find((n) => n.endsWith('.app'));
-  if (!appName) throw new Error('Application compilée introuvable.');
-  const app = path.join(macDir, appName);
-
-  step('Signature anonyme (hardened runtime, sans identité ni e-mail)');
-  sh('/usr/bin/codesign', ['--force', '--deep', '--sign', '-', '--options', 'runtime', '--entitlements', 'build/entitlements.mac.plist', app]);
-  sh('/usr/bin/codesign', ['--verify', '--deep', '--strict', app]);
+  sh('scripts/build.sh', ['--public', OUT], { env: { ...process.env, HEON_REPO: PUBLIC_REPO } });
+  const appName = 'Heon.app';
+  const app = path.join(OUT, appName);
   let info = '';
   try {
     info = execFileSync('/usr/bin/codesign', ['-dv', '--verbose=2', app], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
@@ -79,14 +61,18 @@ function main() {
   if (/@|Authority=/.test(info)) throw new Error('La signature contient une identité : arrêt.');
   const build = JSON.parse(fs.readFileSync(path.join(app, 'Contents', 'Resources', 'arco-build.json'), 'utf8'));
   if (build.source || build.channel !== 'github') throw new Error('arco-build.json contient un chemin local : arrêt.');
+  if (/\/Users\//.test(fs.readFileSync(path.join(app, 'Contents', 'MacOS', 'Heon')).toString('latin1')))
+    console.log('  (note : chemins de compilation dans le binaire — pas d’e-mail)');
 
   step('Vérification : l’app démarre');
   {
     const { spawnSync } = require('child_process');
     // Démarre l'app 8 s. Un plantage (signal, code ≠ 0) arrête tout. Si une autre instance tourne déjà,
     // celle-ci lui passe la main et quitte avec le code 0 : c'est aussi un démarrage réussi.
-    const exe = path.join(app, 'Contents', 'MacOS', fs.readdirSync(path.join(app, 'Contents', 'MacOS'))[0]);
-    const r = spawnSync('/bin/sh', ['-c', `"${exe}" >/dev/null 2>&1 & P=$!; sleep 8; if kill -0 $P 2>/dev/null; then kill $P; exit 0; fi; wait $P; exit $?`]);
+    const exe = path.join(app, 'Contents', 'MacOS', 'Heon');
+    const tmpData = fs.mkdtempSync(path.join(os.tmpdir(), 'heon-check-'));
+    const r = spawnSync('/bin/sh', ['-c', `"${exe}" >/dev/null 2>&1 & P=$!; sleep 8; if kill -0 $P 2>/dev/null; then kill $P; exit 0; fi; wait $P; exit $?`], { env: { ...process.env, HEON_DATA_DIR: tmpData } });
+    fs.rmSync(tmpData, { recursive: true, force: true });
     if (r.status !== 0) throw new Error(`L’app plante au démarrage (code ${r.status}) : rien n’est publié.`);
     console.log('  ✓ démarre correctement');
   }

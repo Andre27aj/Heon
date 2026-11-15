@@ -1,0 +1,230 @@
+// Héon — le store : un seul état (BrowserState), modifié par des actions nommées, enregistré sur le disque.
+// L'interface (SwiftUI) observe le store et se redessine ; les effets (pages web, fichiers) sont faits
+// par les contrôleurs à partir des actions.
+import AppKit
+import Observation
+import HeonCore
+
+@Observable
+final class Store {
+    static let shared = Store()
+
+    var state: BrowserState
+    var history: [HistoryEntry]
+    let rules: SiteRules
+    /// Onglets fermés, pour ⇧⌘T.
+    @ObservationIgnored var closed: [(tab: Tab, loc: Location)] = []
+    @ObservationIgnored private let saveLater = Debouncer(0.6)
+    @ObservationIgnored private let historyLater = Debouncer(3)
+    @ObservationIgnored var onChange: [(BrowserState) -> Void] = []
+    /// Addons et réglages des pages (addons.json : même format que la version Electron).
+    var addons: AddonsConfig
+
+    private init() {
+        Paths.ensure()
+        rules = SiteRules.load(Paths.resource("site-rules.json").flatMap { try? Data(contentsOf: $0) })
+        state = BrowserState.migrate(JSONFile.read(BrowserState.self, "state.json"))
+        history = JSONFile.read([HistoryEntry].self, "history.json") ?? []
+        addons = AddonsConfig.load()
+    }
+
+    // ---------- enregistrement ----------
+    func mutate(_ f: (inout BrowserState) -> Void) {
+        f(&state)
+        state.modifiedAt = nowMs()
+        saveLater.call { [weak self] in self?.save() }
+        for c in onChange { c(state) }
+    }
+    /// Modification qui ne doit pas déclencher de synchro (titre de page, dernier usage…).
+    func touch(_ f: (inout BrowserState) -> Void) {
+        f(&state)
+        saveLater.call { [weak self] in self?.save() }
+    }
+    func save() { JSONFile.write(state.persistable(), "state.json") }
+    func saveHistory() { JSONFile.write(history, "history.json") }
+    func flush() { saveLater.flush(); historyLater.flush(); save(); saveHistory(); addons.save() }
+
+    // ---------- lecture ----------
+    func tab(_ id: String?) -> Tab? { id.flatMap { state.tabs[$0] } }
+    func space(_ id: String?) -> Space? { state.space(id) }
+    var settings: HeonCore.Settings { state.settings }
+
+    /// Titre affiché dans la sidebar : renommé, sinon titre propre (site-rules), sinon titre de la page.
+    func label(_ id: String) -> String {
+        guard let t = state.tabs[id] else { return "" }
+        if let c = t.customTitle, !c.isEmpty { return c }
+        if t.title.isEmpty { return URLs.hostOf(t.url).nilIfEmpty ?? T("Nouvel onglet") }
+        return rules.tidyTitle(url: t.url, title: t.title)
+    }
+
+    // ---------- onglets ----------
+    /// Crée un onglet du jour dans l'espace (après `after` si donné). Ne l'affiche pas.
+    @discardableResult
+    func createTab(url: String, title: String = "", spaceId: String?, after: String? = nil) -> String {
+        let t = Tab(url: url, title: title)
+        mutate { s in
+            s.tabs[t.id] = t
+            let sid = spaceId.flatMap { s.space($0) != nil ? $0 : nil } ?? s.activeSpaceId
+            guard let si = s.spaceIndex(sid) else { return }
+            if let after, let i = s.spaces[si].today.firstIndex(of: after) { s.spaces[si].today.insert(t.id, at: i + 1) }
+            else { s.spaces[si].today.insert(t.id, at: 0) }
+        }
+        return t.id
+    }
+
+    func close(_ id: String) {
+        guard let t = state.tabs[id], let loc = state.locate(id) else { return }
+        closed.append((t, loc))
+        if closed.count > 50 { closed.removeFirst() }
+        mutate { $0.removeTab(id) }
+    }
+
+    /// ⇧⌘T : rouvre le dernier onglet fermé à sa place.
+    func reopen() -> String? {
+        guard let (tab, loc) = closed.popLast() else { return nil }
+        mutate { s in
+            s.tabs[tab.id] = tab
+            let ok = s.moveTab(tab.id, to: Target(zone: loc.zone, spaceId: loc.spaceId, folderId: loc.folderId, index: loc.index))
+            if !ok { s.spaces[s.spaceIndex(s.activeSpaceId) ?? 0].today.insert(tab.id, at: 0) }
+        }
+        return tab.id
+    }
+
+    func update(_ id: String, _ f: (inout Tab) -> Void) {
+        guard state.tabs[id] != nil else { return }
+        touch { s in f(&s.tabs[id]!) }
+    }
+
+    func togglePin(_ id: String) {
+        guard let loc = state.locate(id) else { return }
+        mutate { s in
+            if loc.zone == .today { s.moveTab(id, to: Target(zone: .pinned, spaceId: loc.spaceId, index: nil)) }
+            else { s.moveTab(id, to: Target(zone: .today, spaceId: loc.spaceId ?? s.activeSpaceId, index: 0)) }
+        }
+    }
+
+    /// Archive un onglet du jour (garde l'URL dans l'archive).
+    func archive(_ id: String) {
+        guard let t = state.tabs[id] else { return }
+        let spaceName = state.space(state.spaceOf(id))?.name ?? ""
+        mutate { s in
+            if !t.url.hasPrefix("about:") {
+                s.archive.insert(ArchiveEntry(url: t.url, title: t.title, favicon: t.favicon, space: spaceName), at: 0)
+                if s.archive.count > 2000 { s.archive.removeLast(s.archive.count - 2000) }
+            }
+            s.removeTab(id)
+        }
+    }
+
+    // ---------- espaces ----------
+    @discardableResult
+    func createSpace(name: String, emoji: String, color: String, isPrivate: Bool = false) -> String {
+        var sp = Space(name: name, emoji: emoji, color: color)
+        sp.isPrivate = isPrivate
+        mutate { $0.spaces.append(sp) }
+        return sp.id
+    }
+
+    func updateSpace(_ id: String, _ f: (inout Space) -> Void) {
+        mutate { s in if let i = s.spaceIndex(id) { f(&s.spaces[i]) } }
+    }
+
+    func deleteSpace(_ id: String) {
+        guard state.spaces.count > 1 else { return }
+        mutate { s in
+            guard let i = s.spaceIndex(id) else { return }
+            for t in s.spaceTabIds(id) { s.tabs[t] = nil }
+            s.spaces.remove(at: i)
+            s.activeTabBySpace[id] = nil
+            if s.activeSpaceId == id { s.activeSpaceId = s.spaces[max(0, i - 1)].id }
+        }
+    }
+
+    // ---------- historique ----------
+    func visit(url: String, title: String, favicon: String, privateMode: Bool) {
+        guard !privateMode, url.hasPrefix("http") else { return }
+        if let i = history.firstIndex(where: { $0.url == url }) {
+            var e = history.remove(at: i)
+            e.visits += 1; e.last = nowMs()
+            if !title.isEmpty { e.title = title }
+            if !favicon.isEmpty { e.favicon = favicon }
+            history.insert(e, at: 0)
+        } else {
+            history.insert(HistoryEntry(url: url, title: title, favicon: favicon), at: 0)
+            if history.count > 6000 { history.removeLast(history.count - 6000) }
+        }
+        historyLater.call { [weak self] in self?.saveHistory() }
+    }
+    func retitle(url: String, title: String) {
+        guard !title.isEmpty, let i = history.firstIndex(where: { $0.url == url }), history[i].title != title else { return }
+        history[i].title = title
+        historyLater.call { [weak self] in self?.saveHistory() }
+    }
+    func clearHistory(since: Millis) {
+        history.removeAll { $0.last >= since }
+        mutate { s in s.archive.removeAll { $0.archivedAt >= since } }
+        saveHistory()
+    }
+
+    // ---------- zoom par site ----------
+    func zoomLevel(for url: String) -> Double { state.settings.siteZoom[URLs.hostOf(url)] ?? 0 }
+    func setZoom(_ level: Double, for url: String) {
+        let h = URLs.hostOf(url)
+        guard !h.isEmpty else { return }
+        mutate { s in s.settings.siteZoom[h] = abs(level) < 0.01 ? nil : max(-3, min(4.5, level)) }
+    }
+}
+
+/// addons.json (même format qu'avant) : interrupteurs, vitesses, Boosts, mode sombre par site…
+struct AddonsConfig: Equatable {
+    var enabled: [String: Bool]
+    var speeds: [String: Double]
+    var adblockAllow: [String]
+    var boosts: [String: [String: Any]]
+    var darkAll: Bool
+    var darkSites: [String: Bool]
+    var raw: [String: Any]
+
+    static let defaults: [String: Bool] = [
+        "adblock": true, "videoSpeed": true, "ytNoThumbs": false, "ytNoShorts": false, "voiranime": true, "autoPip": true,
+        "httpsOnly": true, "cleanLinks": true, "phishing": true,
+    ]
+
+    static func load() -> AddonsConfig {
+        let j = JSONFile.readAny("addons.json") as? [String: Any] ?? [:]
+        var en = defaults
+        for (k, v) in j["enabled"] as? [String: Bool] ?? [:] { en[k] = v }
+        let dark = j["dark"] as? [String: Any] ?? [:]
+        return AddonsConfig(enabled: en, speeds: j["speeds"] as? [String: Double] ?? [:], adblockAllow: j["adblockAllow"] as? [String] ?? [],
+                            boosts: j["boosts"] as? [String: [String: Any]] ?? [:], darkAll: dark["all"] as? Bool ?? false,
+                            darkSites: dark["sites"] as? [String: Bool] ?? [:], raw: j)
+    }
+    func save() {
+        var j = raw
+        j["enabled"] = enabled; j["speeds"] = speeds; j["adblockAllow"] = adblockAllow; j["boosts"] = boosts
+        j["dark"] = ["all": darkAll, "sites": darkSites]
+        JSONFile.writeAny(j, "addons.json")
+    }
+    func on(_ k: String) -> Bool { enabled[k] ?? false }
+
+    static func == (a: AddonsConfig, b: AddonsConfig) -> Bool {
+        a.enabled == b.enabled && a.speeds == b.speeds && a.adblockAllow == b.adblockAllow && a.darkAll == b.darkAll && a.darkSites == b.darkSites
+            && NSDictionary(dictionary: a.boosts).isEqual(to: b.boosts)
+    }
+
+    /// Ce que reçoivent les pages (window.__HEON) : pas tout, juste ce qui sert.
+    func pagePayload() -> [String: Any] {
+        ["enabled": enabled, "speeds": speeds, "boosts": boosts, "dark": ["all": darkAll, "sites": darkSites], "lang": I18n.lang]
+    }
+
+    func boost(for host: String) -> [String: Any]? {
+        var best: (String, [String: Any])? = nil
+        for (k, b) in boosts where URLs.hostMatches(host, k) && (best == nil || k.count > best!.0.count) { best = (k, b) }
+        return best?.1
+    }
+    func dark(for host: String) -> Bool {
+        var best: (String, Bool)? = nil
+        for (k, v) in darkSites where URLs.hostMatches(host, k) && (best == nil || k.count > best!.0.count) { best = (k, v) }
+        return best?.1 ?? darkAll
+    }
+}

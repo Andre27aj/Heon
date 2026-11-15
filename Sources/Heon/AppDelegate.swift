@@ -1,0 +1,803 @@
+// Héon — l'application : fenêtres, menus et raccourcis, actions, liens venus d'autres apps,
+// heon://, veille et archivage des onglets, minuteries.
+import AppKit
+import SwiftUI
+import WebKit
+import UniformTypeIdentifiers
+import HeonCore
+
+final class AppDelegate: NSObject, NSApplicationDelegate, WebHost, NSMenuDelegate {
+    static var shared: AppDelegate!
+    var windows: [BrowserWindowController] = []
+    weak var focused: BrowserWindowController?
+    var store: Store { Store.shared }
+    var engine: WebEngine { WebEngine.shared }
+    private var timers: [Timer] = []
+    private var keyMonitor: Any?
+    private var memory: DispatchSourceMemoryPressure?
+    private var pendingURLs: [URL] = []
+    private var launched = false
+    var shortcuts = Shortcuts()
+    var undoToday: (() -> Void)?
+
+    override init() {
+        super.init()
+        AppDelegate.shared = self
+        // liens envoyés par d'autres apps (navigateur par défaut) et heon://
+        NSAppleEventManager.shared().setEventHandler(self, andSelector: #selector(handleURLEvent(_:reply:)),
+                                                     forEventClass: AEEventClass(kInternetEventClass), andEventID: AEEventID(kAEGetURL))
+    }
+
+    // MARK: lancement
+    func applicationDidFinishLaunching(_ n: Notification) {
+        I18n.setup(pref: Prefs.lang, dictionaryURL: Paths.resource("en.json"))
+        NSApp.setActivationPolicy(.regular)
+        engine.host = self
+        Passwords.shared.onOffer = { [weak self] id, host, user, update, win in
+            let c = self?.controller(for: win) ?? self?.focused
+            c?.model.pendingOffer = (id, host, user, update)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 40) { if c?.model.pendingOffer?.id == id { c?.model.pendingOffer = nil } }
+        }
+        Passwords.shared.onSavedGenerated = { [weak self] host, _, win in
+            (self?.controller(for: win) ?? self?.focused)?.model.toast = T("Mot de passe fort enregistré pour {0}", host)
+            self?.clearToastLater()
+        }
+        Downloads.shared.onStart = { [weak self] it in
+            self?.focused?.model.toast = T("Téléchargement : {0}", it.name)
+            self?.clearToastLater()
+        }
+        buildMenu()
+        installKeyMonitor()
+        Blocker.shared.start()
+        Security.shared.refreshIfNeeded()
+        if #available(macOS 15.4, *) { Extensions.shared.loadAll() }
+        let w = newWindow(spaceId: store.state.activeSpaceId)
+        w.showWindow(nil)
+        w.window?.makeKeyAndOrderFront(nil)
+        launched = true
+        if !store.state.onboarded { DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { Welcome.show() } }
+        for u in pendingURLs { open(external: u) }
+        pendingURLs = []
+        startTimers()
+        Migration.runIfNeeded()
+        LiveFolders.shared.start()
+        LiveCalendar.shared.start()
+        SyncService.shared.start()
+        Updater.shared.start()
+        NSApp.servicesProvider = self
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if !flag { newWindow(spaceId: store.state.activeSpaceId).showWindow(nil) }
+        return true
+    }
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+    func applicationWillTerminate(_ n: Notification) {
+        // les espaces privés disparaissent en quittant
+        for sp in store.state.spaces where sp.isPrivate { store.deleteSpace(sp.id) }
+        windows.first?.saveFrame()
+        store.flush()
+        SyncService.shared.pushNow()
+    }
+    func application(_ application: NSApplication, open urls: [URL]) { urls.forEach { launched ? open(external: $0) : pendingURLs.append($0) } }
+
+    @objc func handleURLEvent(_ event: NSAppleEventDescriptor, reply: NSAppleEventDescriptor) {
+        guard let s = event.paramDescriptor(forKeyword: keyDirectObject)?.stringValue, let u = URL(string: s) else { return }
+        launched ? open(external: u) : pendingURLs.append(u)
+    }
+
+    // MARK: fenêtres
+    @discardableResult
+    func newWindow(spaceId: String, privateWindow: Bool = false) -> BrowserWindowController {
+        let c = BrowserWindowController(spaceId: spaceId, privateWindow: privateWindow)
+        windows.append(c)
+        focused = c
+        if windows.count > 1, let w = c.window, let prev = windows.dropLast().last?.window {
+            w.setFrame(prev.frame.offsetBy(dx: 28, dy: -28), display: false)
+        }
+        c.refresh()
+        return c
+    }
+    func windowClosed(_ c: BrowserWindowController) {
+        windows.removeAll { $0 === c }
+        if focused === c { focused = windows.last }
+    }
+    func controller(for w: NSWindow?) -> BrowserWindowController? { windows.first { $0.window === w } }
+    func controller(forTab id: String?) -> BrowserWindowController? {
+        guard let id else { return focused }
+        if let v = engine.existing(id), let w = v.window, let c = controller(for: w) { return c }
+        return windows.first { $0.model.activeId == id } ?? focused
+    }
+    var main: BrowserWindowController {
+        if let f = focused { return f }
+        let c = newWindow(spaceId: store.state.activeSpaceId)
+        c.showWindow(nil)
+        return c
+    }
+
+    // MARK: liens venus d'autres apps (navigateur par défaut) → Little Héon ou un onglet
+    func open(external u: URL) {
+        if u.scheme == "heon" { handleHeonURL(u); return }
+        if u.isFileURL { main.open(u.absoluteString); NSApp.activate(); return }
+        guard u.scheme?.hasPrefix("http") == true else { return }
+        let host = URLs.hostOf(u.absoluteString)
+        if let rule = store.settings.linkRules.first(where: { URLs.hostMatches(host, $0.host) }), store.space(rule.spaceId) != nil {
+            openInSpace(u.absoluteString, spaceId: rule.spaceId)
+            return
+        }
+        if store.settings.externalLinks == "tab" { openInSpace(u.absoluteString, spaceId: main.model.spaceId); return }
+        Little.open(u)
+    }
+    func openInSpace(_ url: String, spaceId: String) {
+        let c = main
+        if c.model.spaceId != spaceId { c.switchSpace(spaceId) }
+        let id = store.createTab(url: url, spaceId: spaceId)
+        c.select(id)
+        c.window?.makeKeyAndOrderFront(nil)
+        NSApp.activate()
+    }
+
+    /// heon://open?url=…&space=…, heon://search?q=…, heon://little?url=…, heon://space?name=…, heon://new-window, heon://private
+    func handleHeonURL(_ u: URL) {
+        let q = Dictionary((URLComponents(url: u, resolvingAgainstBaseURL: false)?.queryItems ?? []).map { ($0.name, $0.value ?? "") }, uniquingKeysWith: { a, _ in a })
+        let spaceId = q["space"].flatMap { n in store.state.spaces.first { $0.name.lowercased() == n.lowercased() || $0.id == n }?.id }
+        NSApp.activate()
+        switch u.host {
+        case "open":
+            guard let raw = q["url"], let r = URLs.toUrl(raw, engine: store.settings.searchEngine) else { main.window?.makeKeyAndOrderFront(nil); return }
+            openInSpace(r.url, spaceId: spaceId ?? main.model.spaceId)
+        case "search":
+            if let raw = q["q"] {
+                let e = Engines.get(store.settings.searchEngine)
+                let url = e.url.replacingOccurrences(of: "%s", with: raw.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? raw)
+                openInSpace(url, spaceId: spaceId ?? main.model.spaceId)
+            }
+        case "little": if let raw = q["url"], let r = URLs.toUrl(raw), let url = URL(string: r.url) { Little.open(url) }
+        case "space":
+            let name = (q["name"] ?? "").lowercased()
+            if let s = spaceId ?? store.state.spaces.first(where: { $0.name.lowercased().hasPrefix(name) })?.id { main.switchSpace(s); main.window?.makeKeyAndOrderFront(nil) }
+        case "new-window": newWindow(spaceId: spaceId ?? store.state.activeSpaceId).showWindow(nil)
+        case "private": newPrivateWindow()
+        default: main.window?.makeKeyAndOrderFront(nil)
+        }
+    }
+
+    // MARK: WebHost
+    func openTab(url: String, from tabId: String?, background: Bool) {
+        let c = controller(forTab: tabId) ?? main
+        let sid = tabId.flatMap { store.state.spaceOf($0) } ?? c.model.spaceId
+        let after = tabId.flatMap { store.state.locate($0)?.zone == .today ? $0 : nil }
+        let id = store.createTab(url: url, spaceId: sid, after: after)
+        if background {
+            engine.view(for: id, hold: true)
+            Sounds.play(.pop)
+        } else { c.select(id) }
+    }
+    func adoptPopup(_ webView: HeonWebView, from tabId: String?, url: String) {
+        let c = controller(forTab: tabId) ?? main
+        c.select(webView.tabId)
+    }
+    func openPeek(url: String, from tabId: String?) { Peek.open(url: url, from: controller(forTab: tabId) ?? main) }
+    func closeTabFromPage(_ tabId: String) { (controller(forTab: tabId) ?? main).close(tabId) }
+    func tabDidUpdate(_ tabId: String) {
+        for c in windows where c.model.activeId == tabId { c.window?.title = store.label(tabId) }
+    }
+    func windowFor(tabId: String?) -> NSWindow? { controller(forTab: tabId)?.window }
+    func installExtension(storeId: String) async -> [String: Any] {
+        if #available(macOS 15.4, *) { return await Extensions.shared.installFromStore(id: storeId, window: focused?.window) }
+        return ["error": T("Les extensions demandent macOS 15.4 ou plus récent.")]
+    }
+
+    /// Menu contextuel des pages : entrées de Héon ajoutées à celles de WebKit.
+    func contextMenu(_ menu: NSMenu, webView: HeonWebView, info: [String: String]) {
+        let link = info["link"] ?? ""
+        for item in menu.items {
+            switch item.identifier?.rawValue {
+            case "WKMenuItemIdentifierOpenLinkInNewWindow": item.title = T("Ouvrir dans un nouvel onglet")
+            case "WKMenuItemIdentifierOpenImageInNewWindow": item.title = T("Ouvrir l’image dans un nouvel onglet")
+            case "WKMenuItemIdentifierOpenMediaInNewWindow": item.title = T("Ouvrir la vidéo dans un nouvel onglet")
+            case "WKMenuItemIdentifierDownloadLinkedFile": item.title = T("Télécharger le fichier lié")
+            default: break
+            }
+        }
+        var extra: [NSMenuItem] = []
+        func add(_ title: String, _ fn: @escaping () -> Void) { extra.append(ClosureMenuItem(title: title, action: fn)) }
+        if !link.isEmpty {
+            add(T("Ouvrir dans Peek")) { self.openPeek(url: link, from: webView.tabId) }
+            add(T("Ouvrir en arrière-plan")) { self.openTab(url: link, from: webView.tabId, background: true) }
+            let spaces = store.state.spaces.filter { !$0.isPrivate && $0.id != store.state.spaceOf(webView.tabId) }
+            if !spaces.isEmpty {
+                let sub = NSMenu()
+                for sp in spaces { sub.addItem(ClosureMenuItem(title: (sp.emoji.isEmpty ? "" : sp.emoji + " ") + sp.name) { self.openInSpace(link, spaceId: sp.id) }) }
+                let it = NSMenuItem(title: T("Ouvrir dans l’espace"), action: nil, keyEquivalent: "")
+                it.submenu = sub
+                extra.append(it)
+            }
+            add(T("Ouvrir en split view")) {
+                let id = self.store.createTab(url: link, spaceId: self.store.state.spaceOf(webView.tabId), after: webView.tabId)
+                self.split(webView.tabId, id)
+            }
+            extra.append(.separator())
+        }
+        let host = URLs.hostOf(webView.url?.absoluteString ?? "")
+        if !host.isEmpty {
+            add(T("Mode lecture")) { self.toggleReader() }
+            add(T("Traduire la page")) { self.translate() }
+            add(store.addons.dark(for: host) ? T("Désactiver le mode sombre pour ce site") : T("Mode sombre pour ce site")) { self.toggleDarkSite() }
+            add(T("Booster ce site…")) { self.editBoost(host) }
+            if store.addons.on("adblock") {
+                add(Blocker.shared.isAllowed(host) ? T("Réactiver le bloqueur sur ce site") : T("Couper le bloqueur pour ce site")) { Blocker.shared.toggleSite(host); webView.reload() }
+            }
+            add(T("Capture d’écran…")) { self.screenshot() }
+            if AI.shared.available { add(T("Demander à la page (IA)")) { self.askPage(nil) } }
+        }
+        if !extra.isEmpty {
+            menu.insertItem(.separator(), at: 0)
+            for (i, it) in extra.enumerated() { menu.insertItem(it, at: i) }
+        }
+    }
+
+    // MARK: actions
+    @objc func newTab() { main.model.overlay = .command(editURL: false) }
+    @objc func editURL() {
+        guard main.activeTab != nil else { return newTab() }
+        main.model.overlay = .command(editURL: true)
+    }
+    @objc func closeTab() {
+        if let k = NSApp.keyWindow, !(k is HeonWindow) { k.performClose(nil); return }
+        if main.model.overlay != .none { main.model.overlay = .none; return }
+        main.closeActive()
+    }
+    @objc func reopenTab() { if let id = store.reopen() { main.select(id) } }
+    @objc func togglePin() { if let id = main.activeTab { store.togglePin(id); Tips.shown("pin") } }
+    @objc func reload() { main.reload() }
+    @objc func hardReload() { main.activeWebView?.reloadFromOrigin() }
+    @objc func goBack() { main.activeWebView?.goBack() }
+    @objc func goForward() { main.activeWebView?.goForward() }
+    @objc func find() { main.model.findVisible = true }
+    @objc func copyURL() {
+        guard let u = main.activeTab.flatMap({ store.tab($0)?.url }) else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(u, forType: .string)
+        main.model.toast = T("Lien copié")
+        clearToastLater()
+        Sounds.play(.tick)
+    }
+    @objc func toggleSidebar() {
+        store.mutate { $0.settings.sidebarVisible.toggle() }
+        main.model.sidebarPeek = false
+        Tips.shown("sidebar")
+    }
+    @objc func print() {
+        guard let v = main.activeWebView, let w = main.window else { return }
+        let op = v.printOperation(with: NSPrintInfo.shared)
+        op.view?.frame = v.bounds
+        op.runModal(for: w, delegate: nil, didRun: nil, contextInfo: nil)
+    }
+    @objc func zoomIn() { zoom(1) }
+    @objc func zoomOut() { zoom(-1) }
+    @objc func zoomReset() { zoom(0) }
+    /// Zoom mémorisé par site (pas en navigation privée).
+    func zoom(_ d: Int) {
+        guard let id = main.activeTab, let t = store.tab(id), let v = engine.existing(id) else { return }
+        let cur = store.zoomLevel(for: t.url)
+        let lvl = d == 0 ? 0 : max(-3, min(4.5, cur + Double(d) * 0.5))
+        if !v.privateMode { store.setZoom(lvl, for: t.url) }
+        let host = URLs.hostOf(t.url)
+        for wv in engine.views.values where URLs.hostOf(wv.url?.absoluteString ?? "") == host && wv.privateMode == v.privateMode { wv.pageZoom = pow(1.2, lvl) }
+        v.pageZoom = pow(1.2, lvl)
+    }
+    @objc func nextTab() { cycleTab(1) }
+    @objc func prevTab() { cycleTab(-1) }
+    func cycleTab(_ d: Int) {
+        let order = store.state.visibleOrder()
+        guard !order.isEmpty else { return }
+        let i = main.activeTab.flatMap { order.firstIndex(of: $0) } ?? -1
+        main.select(order[(i + d + order.count) % order.count])
+    }
+    func selectTab(_ n: Int) {
+        let order = store.state.visibleOrder()
+        guard !order.isEmpty else { return }
+        main.select(n >= 9 ? order.last! : order[min(n - 1, order.count - 1)])
+    }
+    @objc func nextSpace() { main.cycleSpace(1) }
+    @objc func prevSpace() { main.cycleSpace(-1) }
+    func selectSpace(_ n: Int) {
+        let list = store.state.spaces.filter { !$0.isPrivate }
+        if n - 1 < list.count { main.switchSpace(list[n - 1].id) }
+    }
+    @objc func newWindowAction() { newWindow(spaceId: main.model.spaceId).showWindow(nil) }
+    @objc func newPrivateWindow() {
+        let id = store.createSpace(name: T("Navigation privée"), emoji: "🕶️", color: "#2B2D42", isPrivate: true)
+        store.updateSpace(id) { $0.look.theme = "dark" }
+        let c = newWindow(spaceId: id, privateWindow: true)
+        c.showWindow(nil)
+        c.model.overlay = .command(editURL: false)
+    }
+    @objc func newPrivateSpace() {
+        let id = store.createSpace(name: T("Privé"), emoji: "🕶️", color: "#2B2D42", isPrivate: true)
+        store.updateSpace(id) { $0.look.theme = "dark" }
+        main.switchSpace(id)
+        main.model.overlay = .command(editURL: false)
+    }
+    @objc func newSpace() {
+        let used = Set(store.state.spaces.map(\.color))
+        let color = Palette.colors.first { !used.contains($0.hex) }?.hex ?? Palette.colors[store.state.spaces.count % Palette.colors.count].hex
+        let id = store.createSpace(name: T("Nouvel espace"), emoji: "", color: color)
+        main.switchSpace(id)
+        editSpace(id)
+    }
+    @objc func newFolder() {
+        let sid = main.model.spaceId
+        store.mutate { s in if let i = s.spaceIndex(sid) { s.spaces[i].pinned.insert(.folder(Folder(name: T("Nouveau dossier"))), at: 0) } }
+    }
+    @objc func splitAction() {
+        guard let id = main.activeTab else { return }
+        if let s = store.state.split, s.a == id || s.b == id { store.mutate { $0.split = nil }; return }
+        split(with: id)
+    }
+    /// Split view : l'onglet donné à côté de l'onglet actif (ou du suivant).
+    func split(with id: String) {
+        guard let a = main.activeTab, a != id else {
+            let order = store.state.visibleOrder()
+            if let i = order.firstIndex(of: id), order.count > 1 { split(id, order[(i + 1) % order.count]) }
+            return
+        }
+        split(a, id)
+    }
+    func split(_ a: String, _ b: String) {
+        store.mutate { $0.split = Split(a: a, b: b) }
+        main.select(a)
+        Tips.shown("split")
+    }
+    @objc func toggleReader() { if let v = main.activeWebView { Reader.toggle(v) } }
+    @objc func translate() {
+        guard let u = main.activeTab.flatMap({ store.tab($0)?.url }), u.hasPrefix("http") else { return }
+        let target = I18n.lang == "en" ? "en" : "fr"
+        let t = "https://translate.google.com/translate?sl=auto&tl=\(target)&u=" + (u.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? u)
+        main.activeWebView?.load(URLRequest(url: URL(string: t)!))
+    }
+    @objc func toggleDarkSite() {
+        guard let u = main.activeTab.flatMap({ store.tab($0)?.url }) else { return }
+        let h = URLs.hostOf(u)
+        guard !h.isEmpty else { return }
+        let now = store.addons.dark(for: h)
+        store.addons.darkSites[h] = !now
+        engine.addonsChanged()
+    }
+    @objc func toggleDarkAll() {
+        store.addons.darkAll.toggle()
+        store.addons.darkSites = [:]
+        engine.addonsChanged()
+        main.model.toast = store.addons.darkAll ? T("Mode sombre pour tous les sites") : T("Mode sombre désactivé")
+        clearToastLater()
+    }
+    @objc func screenshot() { if let c = focused { Screenshot.start(in: c) } }
+    @objc func share() {
+        guard let id = main.activeTab, let t = store.tab(id), let u = URL(string: t.url), let v = main.activeWebView else { return }
+        let p = NSSharingServicePicker(items: [u])
+        p.show(relativeTo: NSRect(x: v.bounds.midX, y: v.bounds.maxY - 4, width: 1, height: 1), of: v, preferredEdge: .minY)
+    }
+    @objc func devTools() {
+        guard let v = main.activeWebView else { return }
+        // pas d'API publique pour ouvrir l'inspecteur : on passe par celle de WebKit si elle existe
+        if v.responds(to: NSSelectorFromString("_inspector")), let insp = v.value(forKey: "_inspector") as? NSObject, insp.responds(to: NSSelectorFromString("show")) {
+            insp.perform(NSSelectorFromString("show"))
+        } else { main.model.toast = T("Clic droit › « Inspecter l’élément »"); clearToastLater() }
+    }
+    @objc func openDownloads() { Panels.show(.downloads) }
+    @objc func openSettings() { Panels.show(.settings) }
+    @objc func openAddons() { Panels.show(.addons) }
+    @objc func openPasswords() { Panels.show(.passwords) }
+    @objc func openLibrary() { Panels.show(.library) }
+    @objc func openShortcuts() { Panels.show(.shortcuts) }
+    @objc func openClearData() { Panels.show(.clearData) }
+    @objc func openExtensions() { Panels.show(.extensions) }
+    @objc func importArc() { Importers.importArc(window: main.window) }
+    @objc func importBrowser() { Importers.chooseBrowser(window: main.window) }
+    @objc func openInMain() { if let l = NSApp.keyWindow as? LittleWindow { l.openInHeon(spaceId: nil) } }
+    @objc func showWelcome() { Welcome.show() }
+    @objc func checkUpdates() { Updater.shared.check(manual: true) }
+    @objc func makeDefaultBrowser() {
+        let app = Bundle.main.bundleURL
+        NSWorkspace.shared.setDefaultApplication(at: app, toOpenURLsWithScheme: "http") { _ in }
+        NSWorkspace.shared.setDefaultApplication(at: app, toOpenURLsWithScheme: "https") { _ in }
+    }
+
+    func editSpace(_ id: String) { Panels.show(.space(id)) }
+    func editBoost(_ host: String) { Panels.show(.boost(host)) }
+    func deleteSpace(_ id: String) {
+        guard let sp = store.space(id) else { return }
+        let a = NSAlert()
+        a.messageText = T("Supprimer l’espace « {0} » ?", sp.name)
+        a.informativeText = T("Ses onglets épinglés et ses onglets du jour seront supprimés.") + (sp.isolated ? " " + T("Les cookies et comptes de son profil séparé aussi.") : "")
+        a.addButton(withTitle: T("Supprimer")); a.addButton(withTitle: T("Annuler"))
+        a.buttons[0].hasDestructiveAction = true
+        guard a.runModal() == .alertFirstButtonReturn else { return }
+        for t in store.state.spaceTabIds(id) { engine.forget(t) }
+        if sp.isolated { WKWebsiteDataStore.remove(forIdentifier: stableUUID("heon-space-" + id)) { _ in } }
+        store.deleteSpace(id)
+    }
+    func deleteFolder(_ id: String, keepTabs: Bool) {
+        guard let sid = store.state.folderSpace(id), let si = store.state.spaceIndex(sid), let f = findFolder(store.state.spaces[si].pinned, id: id) else { return }
+        if !keepTabs { for t in tabIds(in: f.children) { if main.activeTab == t { main.select(nil) }; engine.forget(t) } }
+        store.mutate { s in
+            guard let (node, parent, idx) = TreeOps.remove(&s.spaces[si].pinned, id: id), case .folder(let folder) = node else { return }
+            if keepTabs {
+                TreeOps.container(&s.spaces[si].pinned, folderId: parent) { arr in arr.insert(contentsOf: folder.children, at: min(idx, arr.count)) }
+            } else {
+                for t in tabIds(in: folder.children) { s.tabs[t] = nil }
+            }
+        }
+    }
+    /// « Effacer » : archive les onglets du jour de l'espace, avec annulation (clic sur le message).
+    func clearToday(_ spaceId: String) {
+        guard let sp = store.space(spaceId) else { return }
+        let ids = sp.today
+        let before = store.state
+        for id in ids { if main.activeTab == id { main.select(nil) }; engine.forget(id) }
+        for id in ids { store.archive(id) }
+        let c = main
+        let msg = T("{0} onglets archivés — clique pour annuler", ids.count)
+        c.model.toast = msg
+        undoToday = { Store.shared.mutate { $0 = before } }
+        watchUndo(c, msg)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
+            if c.model.toast == msg { self?.undoToday = nil; c.model.toast = nil }
+        }
+        Sounds.play(.whoosh)
+    }
+    private func watchUndo(_ c: BrowserWindowController, _ msg: String) {
+        withObservationTracking { _ = c.model.toast } onChange: { [weak self] in
+            DispatchQueue.main.async {
+                // le message a été fermé d'un clic avant la fin du délai : on annule
+                if c.model.toast == nil, let u = self?.undoToday { u(); self?.undoToday = nil }
+            }
+        }
+    }
+    func clearToastLater(_ s: Double = 2.2) {
+        let c = focused
+        let t = c?.model.toast
+        DispatchQueue.main.asyncAfter(deadline: .now() + s) { if c?.model.toast == t { c?.model.toast = nil } }
+    }
+    func clearSiteData(_ host: String) {
+        let ds = engine.existing(main.activeTab)?.configuration.websiteDataStore ?? .default()
+        ds.fetchDataRecords(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes()) { recs in
+            let mine = recs.filter { URLs.hostMatches($0.displayName, host) || URLs.hostMatches(host, $0.displayName) }
+            ds.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), for: mine) {
+                self.main.model.toast = T("Données de {0} effacées", host)
+                self.clearToastLater()
+                self.main.reload()
+            }
+        }
+    }
+    func newLiveFolder(kind: String, spaceId: String) { LiveFolders.shared.create(kind: kind, spaceId: spaceId, window: main.window) }
+    func tidyWithAI(_ spaceId: String) { AI.shared.tidy(spaceId: spaceId, in: main) }
+    func askPage(_ q: String?) { AI.shared.askPage(q, in: main) }
+    func askAI(_ q: String) { AI.shared.ask(q, in: main) }
+
+    // MARK: ⌃Tab
+    func switcherStep(_ d: Int) {
+        let c = main
+        if c.model.overlay != .switcher {
+            var ids: [String] = []
+            let byUse = store.state.allTabIds.sorted { (store.tab($0)?.lastActive ?? 0) > (store.tab($1)?.lastActive ?? 0) }
+            for id in [c.activeTab].compactMap({ $0 }) + c.recentOrder + byUse where store.tab(id) != nil && !ids.contains(id) { ids.append(id) }
+            guard ids.count > 1 else { return }
+            if let a = c.activeTab { c.snap(a) }
+            c.model.switcherIds = ids
+            c.model.switcherIndex = 0
+            c.model.overlay = .switcher
+        }
+        let n = c.model.switcherIds.count
+        c.model.switcherIndex = (c.model.switcherIndex + d + n) % n
+    }
+    func switcherCommit() {
+        let c = main
+        guard c.model.overlay == .switcher else { return }
+        let ids = c.model.switcherIds
+        let i = c.model.switcherIndex
+        c.model.overlay = .none
+        if ids.indices.contains(i) { c.select(ids[i]) }
+    }
+    func switcherCancel() { if main.model.overlay == .switcher { main.model.overlay = .none } }
+
+    private func installKeyMonitor() {
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .flagsChanged]) { [weak self] e in
+            guard let self else { return e }
+            if e.type == .flagsChanged {
+                if !e.modifierFlags.contains(.control), self.focused?.model.overlay == .switcher { self.switcherCommit() }
+                return e
+            }
+            let mods = e.modifierFlags.intersection([.command, .option, .control, .shift])
+            // ⌃Tab / ⌃⇧Tab : sélecteur d'onglets avec aperçus (relâcher ⌃ y va)
+            if e.keyCode == 48, mods.contains(.control), !mods.contains(.command), e.window is HeonWindow {
+                self.switcherStep(mods.contains(.shift) ? -1 : 1)
+                return nil
+            }
+            if self.focused?.model.overlay == .switcher {
+                if e.keyCode == 53 { self.switcherCancel(); return nil }
+                if e.keyCode == 36 { self.switcherCommit(); return nil }
+            }
+            // ⌘1…9 : onglet n ; ⌃1…9 : espace n
+            if let ch = e.charactersIgnoringModifiers, let n = Int(ch), (1...9).contains(n), e.window is HeonWindow {
+                if mods == .command { self.selectTab(n); return nil }
+                if mods == .control { self.selectSpace(n); return nil }
+            }
+            // Échap ferme la barre de commande
+            if e.keyCode == 53, let c = self.focused, e.window === c.window, c.model.overlay != .none { c.model.overlay = .none; return nil }
+            return e
+        }
+    }
+
+    // MARK: minuteries : veille, archivage, mémoire
+    private func startTimers() {
+        timers.append(Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in self?.housekeeping() })
+        let m = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .main)
+        m.setEventHandler { [weak self] in self?.relieveMemory() }
+        m.resume()
+        memory = m
+    }
+    private var visibleIds: Set<String> {
+        var s = Set<String>()
+        for c in windows {
+            if let a = c.model.activeId { s.insert(a) }
+            if let sp = store.state.split, let a = c.model.activeId, sp.a == a || sp.b == a { s.insert(sp.a); s.insert(sp.b) }
+        }
+        return s
+    }
+    func housekeeping() {
+        let now = nowMs()
+        let visible = visibleIds
+        let sleepMs = store.settings.sleepAfterMinutes * 60_000
+        // veille : vue détruite après X minutes sans affichage (sauf sites « toujours actifs », son, visio)
+        if store.settings.sleepAfterMinutes > 0 {
+            for id in engine.liveIds where !visible.contains(id) {
+                guard let t = store.tab(id) else { continue }
+                let rt = engine.runtime(id)
+                if rt.playing || rt.camera || rt.microphone { continue }
+                if store.rules.isKeepAlive(t.url, extra: store.settings.keepAlive) { continue }
+                if now - t.lastActive > sleepMs { engine.destroy(id) }
+            }
+        }
+        // archivage des onglets du jour inactifs
+        let h = store.settings.archiveAfterHours
+        if h > 0 {
+            for sp in store.state.spaces where !sp.isPrivate {
+                for id in sp.today where !visible.contains(id) {
+                    guard let t = store.tab(id), now - t.lastActive > h * 3_600_000, !engine.runtime(id).playing else { continue }
+                    engine.forget(id)
+                    store.archive(id)
+                }
+            }
+        }
+        Security.shared.refreshIfNeeded()
+    }
+    private func relieveMemory() {
+        let visible = visibleIds
+        let candidates = engine.liveIds.filter { id in
+            guard !visible.contains(id), let t = store.tab(id) else { return false }
+            return !engine.runtime(id).playing && !store.rules.isNeverUnload(t.url)
+        }.sorted { (store.tab($0)?.lastActive ?? 0) < (store.tab($1)?.lastActive ?? 0) }
+        for id in candidates.prefix(max(1, candidates.count / 2)) { engine.destroy(id) }
+    }
+
+    // MARK: menu (raccourcis personnalisables : shortcuts.json, mêmes noms de commande qu'avant)
+    func buildMenu() {
+        shortcuts.load()
+        shortcuts.list = []
+        let m = NSMenu()
+        func section(_ title: String, _ items: () -> [NSMenuItem]) {
+            shortcuts.section = title
+            let it = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+            let sub = NSMenu(title: title)
+            items().forEach { sub.addItem($0) }
+            it.submenu = sub
+            m.addItem(it)
+        }
+        func item(_ title: String, _ def: String?, _ cmd: String, _ sel: Selector) -> NSMenuItem {
+            shortcuts.register(cmd: cmd, label: title.replacingOccurrences(of: "…", with: ""), def: def ?? "")
+            let it = NSMenuItem(title: title, action: sel, keyEquivalent: "")
+            it.target = self
+            if let a = shortcuts.current(cmd, def: def).flatMap(Accel.parse) { Shortcuts.apply(a, to: it) }
+            return it
+        }
+        func plain(_ title: String, _ sel: Selector?, _ key: String = "", _ mods: NSEvent.ModifierFlags = .command, target: AnyObject? = nil) -> NSMenuItem {
+            let i = NSMenuItem(title: title, action: sel, keyEquivalent: key)
+            i.keyEquivalentModifierMask = mods
+            if let target { i.target = target }
+            return i
+        }
+        let sep = { NSMenuItem.separator() }
+        section("Héon") {[
+            plain(T("À propos de Héon"), #selector(NSApplication.orderFrontStandardAboutPanel(_:))),
+            plain(T("Rechercher les mises à jour…"), #selector(checkUpdates), target: self),
+            sep(),
+            item(T("Réglages…"), "CmdOrCtrl+,", "settings", #selector(openSettings)),
+            item(T("Addons et sécurité…"), "CmdOrCtrl+Shift+A", "addons", #selector(openAddons)),
+            item(T("Mots de passe…"), "Alt+CmdOrCtrl+P", "passwords", #selector(openPasswords)),
+            item(T("Extensions…"), nil, "extensions", #selector(openExtensions)),
+            item(T("Raccourcis clavier…"), nil, "shortcuts", #selector(openShortcuts)),
+            sep(),
+            item(T("Importer depuis Arc…"), nil, "import-arc", #selector(importArc)),
+            item(T("Importer depuis un autre navigateur…"), nil, "import-browser", #selector(importBrowser)),
+            plain(T("Faire de Héon le navigateur par défaut"), #selector(makeDefaultBrowser), target: self),
+            sep(),
+            { let i = NSMenuItem(title: T("Services"), action: nil, keyEquivalent: ""); i.submenu = NSMenu(); NSApp.servicesMenu = i.submenu; return i }(),
+            sep(),
+            plain(T("Masquer Héon"), #selector(NSApplication.hide(_:)), "h"),
+            plain(T("Masquer les autres"), #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option]),
+            plain(T("Tout afficher"), #selector(NSApplication.unhideAllApplications(_:))),
+            sep(),
+            plain(T("Quitter Héon"), #selector(NSApplication.terminate(_:)), "q"),
+        ]}
+        section(T("Fichier")) {[
+            item(T("Nouvel onglet"), "CmdOrCtrl+T", "new-tab", #selector(newTab)),
+            item(T("Nouvelle fenêtre"), "CmdOrCtrl+N", "new-window", #selector(newWindowAction)),
+            item(T("Fenêtre de navigation privée"), "CmdOrCtrl+Shift+N", "new-private-window", #selector(newPrivateWindow)),
+            item(T("Ouvrir une adresse…"), "CmdOrCtrl+L", "location", #selector(editURL)),
+            item(T("Ouvrir le lien dans la fenêtre principale"), "CmdOrCtrl+O", "open-in-main", #selector(openInMain)),
+            sep(),
+            item(T("Nouvel espace"), "Ctrl+CmdOrCtrl+N", "new-space", #selector(newSpace)),
+            item(T("Nouvel espace privé"), "CmdOrCtrl+Shift+P", "new-private", #selector(newPrivateSpace)),
+            item(T("Nouveau dossier"), "CmdOrCtrl+Alt+N", "new-folder", #selector(newFolder)),
+            sep(),
+            item(T("Rouvrir l’onglet fermé"), "CmdOrCtrl+Shift+T", "reopen", #selector(reopenTab)),
+            item(T("Fermer l’onglet"), "CmdOrCtrl+W", "close-tab", #selector(closeTab)),
+            plain(T("Fermer la fenêtre"), #selector(NSWindow.performClose(_:)), "w", [.command, .shift]),
+            sep(),
+            item(T("Partager…"), nil, "share", #selector(share)),
+            item(T("Imprimer…"), "CmdOrCtrl+P", "print", #selector(print)),
+        ]}
+        section(T("Édition")) {[
+            plain(T("Annuler"), Selector(("undo:")), "z"),
+            plain(T("Rétablir"), Selector(("redo:")), "z", [.command, .shift]),
+            sep(),
+            plain(T("Couper"), #selector(NSText.cut(_:)), "x"),
+            plain(T("Copier"), #selector(NSText.copy(_:)), "c"),
+            plain(T("Coller"), #selector(NSText.paste(_:)), "v"),
+            plain(T("Coller et adapter le style"), #selector(NSTextView.pasteAsPlainText(_:)), "v", [.command, .option, .shift]),
+            plain(T("Tout sélectionner"), #selector(NSText.selectAll(_:)), "a"),
+            sep(),
+            item(T("Rechercher dans la page"), "CmdOrCtrl+F", "find", #selector(find)),
+            item(T("Copier le lien"), "CmdOrCtrl+Shift+C", "copy-url", #selector(copyURL)),
+            sep(),
+            plain(T("Emoji et symboles"), #selector(NSApplication.orderFrontCharacterPalette(_:)), " ", [.command, .control]),
+        ]}
+        section(T("Présentation")) {[
+            item(T("Afficher/masquer la sidebar"), "CmdOrCtrl+S", "toggle-sidebar", #selector(toggleSidebar)),
+            item(T("Split view"), "Ctrl+Shift+=", "split", #selector(splitAction)),
+            item(T("Mode lecture"), "Alt+CmdOrCtrl+R", "reader", #selector(toggleReader)),
+            item(T("Mode sombre pour ce site"), "Alt+CmdOrCtrl+D", "dark-site", #selector(toggleDarkSite)),
+            item(T("Capture d’écran…"), "Shift+CmdOrCtrl+2", "screenshot", #selector(screenshot)),
+            item(T("Traduire la page"), "Alt+CmdOrCtrl+T", "translate", #selector(translate)),
+            sep(),
+            item(T("Recharger"), "CmdOrCtrl+R", "reload", #selector(reload)),
+            item(T("Recharger sans cache"), "CmdOrCtrl+Shift+R", "hard-reload", #selector(hardReload)),
+            sep(),
+            item(T("Zoom avant"), "CmdOrCtrl+=", "zoom-in", #selector(zoomIn)),
+            item(T("Zoom arrière"), "CmdOrCtrl+-", "zoom-out", #selector(zoomOut)),
+            item(T("Taille réelle"), "CmdOrCtrl+0", "zoom-reset", #selector(zoomReset)),
+            sep(),
+            plain(T("Plein écran"), #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control]),
+            item(T("Outils de développement"), "Alt+CmdOrCtrl+I", "devtools", #selector(devTools)),
+        ]}
+        section(T("Historique")) {[
+            item(T("Précédent"), "CmdOrCtrl+[", "back", #selector(goBack)),
+            item(T("Suivant"), "CmdOrCtrl+]", "forward", #selector(goForward)),
+            sep(),
+            item(T("Bibliothèque (archive, historique, captures)"), "CmdOrCtrl+Y", "archive", #selector(openLibrary)),
+            item(T("Effacer les données de navigation…"), "Shift+CmdOrCtrl+Backspace", "clear-data", #selector(openClearData)),
+            item(T("Téléchargements"), "Alt+CmdOrCtrl+L", "downloads", #selector(openDownloads)),
+        ]}
+        section(T("Onglets")) {[
+            item(T("Épingler / désépingler"), "CmdOrCtrl+D", "pin", #selector(togglePin)),
+            item(T("Onglet suivant"), "Alt+CmdOrCtrl+Down", "next-tab", #selector(nextTab)),
+            item(T("Onglet précédent"), "Alt+CmdOrCtrl+Up", "prev-tab", #selector(prevTab)),
+            sep(),
+            item(T("Espace suivant"), "Alt+CmdOrCtrl+Right", "next-space", #selector(nextSpace)),
+            item(T("Espace précédent"), "Alt+CmdOrCtrl+Left", "prev-space", #selector(prevSpace)),
+        ]}
+        let win = NSMenuItem(title: T("Fenêtre"), action: nil, keyEquivalent: "")
+        let wm = NSMenu(title: T("Fenêtre"))
+        wm.addItem(plain(T("Réduire"), #selector(NSWindow.performMiniaturize(_:)), "m"))
+        wm.addItem(plain(T("Zoom"), #selector(NSWindow.performZoom(_:))))
+        win.submenu = wm
+        m.addItem(win)
+        NSApp.windowsMenu = wm
+        let help = NSMenuItem(title: T("Aide"), action: nil, keyEquivalent: "")
+        let hm = NSMenu(title: T("Aide"))
+        hm.addItem(plain(T("Bienvenue dans Héon"), #selector(showWelcome), target: self))
+        help.submenu = hm
+        m.addItem(help)
+        NSApp.helpMenu = hm
+        NSApp.mainMenu = m
+    }
+
+    /// Actions proposées dans la barre de commande (« > »).
+    func commandActions() -> [CmdItem] {
+        func a(_ id: String, _ icon: String, _ title: String, _ sc: String = "", _ fn: @escaping () -> Void) -> CmdItem {
+            CmdItem(id: "act-" + id, icon: .symbol(icon), title: title, badge: shortcuts.label(id, fallback: sc), run: fn)
+        }
+        var out = [
+            a("settings", "gearshape", T("Réglages"), "⌘,") { self.openSettings() },
+            a("addons", "puzzlepiece", T("Addons et sécurité"), "⇧⌘A") { self.openAddons() },
+            a("passwords", "key", T("Mots de passe"), "⌥⌘P") { self.openPasswords() },
+            a("pw-strong", "key.viewfinder", T("Générer un mot de passe fort (copié)")) {
+                let p = strongPassword(); NSPasteboard.general.clearContents(); NSPasteboard.general.setString(p, forType: .string)
+                self.main.model.toast = T("Mot de passe copié : {0}", p); self.clearToastLater(3)
+            },
+            a("archive", "clock.arrow.circlepath", T("Bibliothèque : archive, historique, captures"), "⌘Y") { self.openLibrary() },
+            a("downloads", "arrow.down.circle", T("Téléchargements"), "⌥⌘L") { self.openDownloads() },
+            a("new-space", "plus.square.on.square", T("Nouvel espace"), "⌃⌘N") { self.newSpace() },
+            a("new-private", "eye.slash", T("Nouvel espace privé"), "⇧⌘P") { self.newPrivateSpace() },
+            a("new-private-window", "eye.slash.circle", T("Fenêtre de navigation privée"), "⇧⌘N") { self.newPrivateWindow() },
+            a("new-folder", "folder.badge.plus", T("Nouveau dossier"), "⌥⌘N") { self.newFolder() },
+            a("live-github", "arrow.triangle.pull", T("Nouveau dossier vivant : pull requests GitHub")) { self.newLiveFolder(kind: "github", spaceId: self.main.model.spaceId) },
+            a("live-rss", "dot.radiowaves.up.forward", T("Nouveau dossier vivant : flux RSS")) { self.newLiveFolder(kind: "rss", spaceId: self.main.model.spaceId) },
+            a("live-youtube", "play.rectangle", T("Nouveau dossier vivant : chaîne YouTube")) { self.newLiveFolder(kind: "youtube", spaceId: self.main.model.spaceId) },
+            a("appearance", "paintpalette", T("Apparence de l’espace")) { self.editSpace(self.main.model.spaceId) },
+            a("split", "rectangle.split.2x1", T("Split view"), "⌃⇧=") { self.splitAction() },
+            a("reader", "doc.plaintext", T("Mode lecture"), "⌥⌘R") { self.toggleReader() },
+            a("dark-site", "moon", T("Mode sombre pour ce site"), "⌥⌘D") { self.toggleDarkSite() },
+            a("dark-all", "moon.stars", store.addons.darkAll ? T("Désactiver le mode sombre pour tous les sites") : T("Mode sombre pour tous les sites")) { self.toggleDarkAll() },
+            a("screenshot", "camera.viewfinder", T("Capture d’écran"), "⇧⌘2") { self.screenshot() },
+            a("translate", "character.bubble", T("Traduire la page"), "⌥⌘T") { self.translate() },
+            a("copy-url", "link", T("Copier le lien"), "⇧⌘C") { self.copyURL() },
+            a("share", "square.and.arrow.up", T("Partager la page")) { self.share() },
+            a("pin", "pin", T("Épingler / désépingler l’onglet"), "⌘D") { self.togglePin() },
+            a("clear-data", "trash", T("Effacer les données de navigation"), "⇧⌘⌫") { self.openClearData() },
+            a("shortcuts", "keyboard", T("Raccourcis clavier")) { self.openShortcuts() },
+            a("import-arc", "square.and.arrow.down", T("Importer depuis Arc")) { self.importArc() },
+            a("import-browser", "square.and.arrow.down.on.square", T("Importer depuis un autre navigateur")) { self.importBrowser() },
+            a("extensions", "puzzlepiece.extension", T("Extensions")) { self.openExtensions() },
+            a("default", "star", T("Faire de Héon le navigateur par défaut")) { self.makeDefaultBrowser() },
+            a("updates", "arrow.triangle.2.circlepath", T("Rechercher les mises à jour")) { self.checkUpdates() },
+            a("print", "printer", T("Imprimer"), "⌘P") { self.print() },
+            a("welcome", "hand.wave", T("Bienvenue dans Héon (raccourcis)")) { self.showWelcome() },
+        ]
+        if AI.shared.available {
+            out.append(a("ai-tidy", "sparkles", T("Ranger les onglets du jour (IA)")) { self.tidyWithAI(self.main.model.spaceId) })
+            out.append(a("ai-page", "sparkles", T("Demander à la page (IA)")) { self.askPage(nil) })
+            out.append(a("ai-rename", "sparkles", T("Renommer les onglets du jour (IA)")) { AI.shared.rename(spaceId: self.main.model.spaceId, in: self.main) })
+        }
+        return out
+    }
+
+    // MARK: petites aides
+    static func prompt(_ title: String, value: String, info: String = "", secure: Bool = false) -> String? {
+        let a = NSAlert()
+        a.messageText = title
+        a.informativeText = info
+        let f: NSTextField = secure ? NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 320, height: 24)) : NSTextField(frame: NSRect(x: 0, y: 0, width: 320, height: 24))
+        f.stringValue = value
+        a.accessoryView = f
+        a.addButton(withTitle: "OK"); a.addButton(withTitle: T("Annuler"))
+        a.window.initialFirstResponder = f
+        return a.runModal() == .alertFirstButtonReturn ? f.stringValue.trimmingCharacters(in: .whitespaces) : nil
+    }
+
+    // Service macOS « Ouvrir dans Héon » (texte sélectionné dans une autre app)
+    @objc func openURLService(_ pb: NSPasteboard, userData: String, error: AutoreleasingUnsafeMutablePointer<NSString>) {
+        if let s = pb.string(forType: .string), let r = URLs.toUrl(s) { openInSpace(r.url, spaceId: main.model.spaceId) }
+    }
+}
+
+/// Préférences hors de l'état (langue : lang.json, comme avant).
+enum Prefs {
+    static var lang: String {
+        get { (JSONFile.readAny("lang.json") as? [String: Any])?["lang"] as? String ?? "auto" }
+        set { JSONFile.writeAny(["lang": newValue], "lang.json") }
+    }
+}
+
+final class ClosureMenuItem: NSMenuItem {
+    private let fn: () -> Void
+    init(title: String, action fn: @escaping () -> Void) {
+        self.fn = fn
+        super.init(title: title, action: #selector(run), keyEquivalent: "")
+        target = self
+    }
+    required init(coder: NSCoder) { fatalError() }
+    @objc private func run() { fn() }
+}

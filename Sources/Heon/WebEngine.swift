@@ -1,0 +1,611 @@
+// Héon — moteur des pages : une WKWebView par onglet (créée à la demande, détruite en veille),
+// configuration (profils, scripts, bloqueur), délégués de navigation et d'interface, pont avec les pages.
+import AppKit
+import WebKit
+import Observation
+import HeonCore
+
+/// État vivant d'un onglet (pas enregistré) : chargement, son, aperçu…
+@Observable
+final class TabRuntime {
+    var loading = false
+    var progress: Double = 0
+    var canBack = false
+    var canForward = false
+    var playing = false
+    var muted = false
+    var crashed = false
+    var secure = true
+    var favicon: NSImage?
+    var thumbnail: NSImage?
+    var themeColor: NSColor?
+    var mediaTitle = ""
+    var mediaArtist = ""
+    var mediaArtwork = ""
+    var hasMedia = false
+    var findMatches = 0
+    var httpWarning: String?   // HTTPS indisponible : adresse en http proposée
+    var blockedCount = 0
+    var camera = false
+    var microphone = false
+}
+
+/// Ce que le moteur demande à l'interface (implémenté par BrowserController).
+protocol WebHost: AnyObject {
+    func openTab(url: String, from tabId: String?, background: Bool)
+    func adoptPopup(_ webView: HeonWebView, from tabId: String?, url: String)
+    func openPeek(url: String, from tabId: String?)
+    func closeTabFromPage(_ tabId: String)
+    func tabDidUpdate(_ tabId: String)
+    func windowFor(tabId: String?) -> NSWindow?
+    func contextMenu(_ menu: NSMenu, webView: HeonWebView, info: [String: String])
+    func installExtension(storeId: String) async -> [String: Any]
+}
+
+final class HeonWebView: WKWebView {
+    var tabId: String = ""
+    var privateMode = false
+    var frames: [WKFrameInfo] = []
+    var lastContext: [String: String] = [:]
+    weak var host: WebHost?
+
+    override func willOpenMenu(_ menu: NSMenu, with event: NSEvent) {
+        super.willOpenMenu(menu, with: event)
+        host?.contextMenu(menu, webView: self, info: lastContext)
+    }
+    override var acceptsFirstResponder: Bool { true }
+}
+
+final class WebEngine: NSObject {
+    static let shared = WebEngine()
+    let world = WKContentWorld.world(name: "heon")
+    private(set) var views: [String: HeonWebView] = [:]
+    private var runtimes: [String: TabRuntime] = [:]
+    private var observers: [String: [NSKeyValueObservation]] = [:]
+    private var privateStores: [String: WKWebsiteDataStore] = [:]
+    private var httpAllowed = Set<String>()   // hôtes sans HTTPS que l'utilisateur a acceptés en http
+    private var httpsTried = Set<String>()
+    weak var host: WebHost?
+    lazy var bridge = Bridge(engine: self)
+    private lazy var pageScript = Paths.resourceText("page.js")
+    private var mediaTimer: Timer?
+
+    func runtime(_ id: String) -> TabRuntime {
+        if let r = runtimes[id] { return r }
+        let r = TabRuntime()
+        runtimes[id] = r
+        return r
+    }
+    func existing(_ id: String?) -> HeonWebView? { id.flatMap { views[$0] } }
+
+    // ---------- profils ----------
+    func dataStore(spaceId: String?) -> WKWebsiteDataStore {
+        guard let sp = Store.shared.space(spaceId) else { return .default() }
+        if sp.isPrivate {
+            if let s = privateStores[sp.id] { return s }
+            let s = WKWebsiteDataStore.nonPersistent()
+            privateStores[sp.id] = s
+            return s
+        }
+        if sp.isolated { return WKWebsiteDataStore(forIdentifier: stableUUID("heon-space-" + sp.id)) }
+        return .default()
+    }
+    func dropPrivateStore(_ spaceId: String) { privateStores[spaceId] = nil }
+
+    // ---------- configuration d'une page ----------
+    func makeConfiguration(spaceId: String?, hold: Bool) -> WKWebViewConfiguration {
+        let c = WKWebViewConfiguration()
+        c.websiteDataStore = dataStore(spaceId: spaceId)
+        c.applicationNameForUserAgent = "Version/\(safariVersion) Safari/605.1.15"
+        c.preferences.isElementFullscreenEnabled = true
+        c.preferences.isFraudulentWebsiteWarningEnabled = Store.shared.addons.on("phishing")
+        c.preferences.javaScriptCanOpenWindowsAutomatically = false
+        c.preferences.setValue(true, forKey: "developerExtrasEnabled")
+        c.defaultWebpagePreferences.preferredContentMode = .desktop
+        c.defaultWebpagePreferences.allowsContentJavaScript = true
+        c.mediaTypesRequiringUserActionForPlayback = []
+        c.allowsAirPlayForMediaPlayback = true
+        c.upgradeKnownHostsToHTTPS = true
+        if #available(macOS 15.4, *) { Extensions.shared.attach(to: c) }
+        installScripts(c.userContentController, hold: hold)
+        Blocker.shared.apply(to: c.userContentController)
+        return c
+    }
+
+    func installScripts(_ ucc: WKUserContentController, hold: Bool) {
+        ucc.removeAllUserScripts()
+        ucc.removeAllScriptMessageHandlers()
+        ucc.addScriptMessageHandler(bridge, contentWorld: world, name: "heon")
+        ucc.addScriptMessageHandler(bridge, contentWorld: .page, name: "heonPage")
+        let cfg = "window.__HEON = \(jsonString(Store.shared.addons.pagePayload())); window.__HEON_TAB = {hold: \(hold)};"
+        ucc.addUserScript(WKUserScript(source: cfg, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: world))
+        ucc.addUserScript(WKUserScript(source: pageScript, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: world))
+        ucc.addUserScript(WKUserScript(source: Self.mediaSessionHook, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .page))
+    }
+
+    // Lecteur de la sidebar : on garde les commandes déclarées par le site (Media Session)
+    static let mediaSessionHook = """
+    (() => { try {
+      const MS = navigator.mediaSession;
+      if (!MS || MS.__heon) return;
+      const orig = MS.setActionHandler;
+      const map = {};
+      Object.defineProperty(window, '__heonMS', { value: map });
+      Object.defineProperty(MS, '__heon', { value: true });
+      MS.setActionHandler = function (action, handler) {
+        map[action] = typeof handler === 'function' ? handler : null;
+        return orig.call(this, action, handler);
+      };
+    } catch (_) {} })();
+    """
+
+    // ---------- création / destruction ----------
+    /// La vue de l'onglet (créée et chargée au besoin).
+    @discardableResult
+    func view(for id: String, hold: Bool = false, load: Bool = true) -> HeonWebView? {
+        if let v = views[id] { return v }
+        guard let tab = Store.shared.tab(id) else { return nil }
+        let spaceId = Store.shared.state.spaceOf(id) ?? Store.shared.state.activeSpaceId
+        let v = HeonWebView(frame: .zero, configuration: makeConfiguration(spaceId: spaceId, hold: hold))
+        register(v, id: id, spaceId: spaceId)
+        if hold { v.setAllMediaPlaybackSuspended(true) }
+        if load, let u = URL(string: tab.url), tab.url != "about:blank" { v.load(URLRequest(url: u)) }
+        return v
+    }
+
+    /// Une fenêtre ouverte par la page (window.open, target=_blank) : WebKit fournit la configuration.
+    func makePopup(configuration: WKWebViewConfiguration, id: String) -> HeonWebView {
+        let v = HeonWebView(frame: .zero, configuration: configuration)
+        register(v, id: id, spaceId: Store.shared.state.spaceOf(id))
+        return v
+    }
+
+    /// Une page déjà chargée (Peek, Little Héon) devient un onglet.
+    func adopt(_ v: HeonWebView, id: String) {
+        v.removeFromSuperview()
+        register(v, id: id, spaceId: Store.shared.state.spaceOf(id))
+        if let u = v.url?.absoluteString { Store.shared.update(id) { $0.url = u; $0.title = v.title ?? "" } }
+    }
+
+    private func register(_ v: HeonWebView, id: String, spaceId: String?) {
+        v.tabId = id
+        v.host = host
+        v.privateMode = Store.shared.space(spaceId)?.isPrivate ?? false
+        v.navigationDelegate = self
+        v.uiDelegate = self
+        v.allowsBackForwardNavigationGestures = true
+        v.allowsMagnification = true
+        v.isInspectable = true
+        v.underPageBackgroundColor = .clear
+        let lvl = Store.shared.zoomLevel(for: Store.shared.tab(id)?.url ?? "")
+        v.pageZoom = pow(1.2, lvl)
+        views[id] = v
+        let r = runtime(id)
+        r.crashed = false
+        observers[id] = [
+            v.observe(\.title, options: .new) { [weak self] wv, _ in self?.titleChanged(wv as! HeonWebView) },
+            v.observe(\.url, options: .new) { [weak self] wv, _ in self?.urlChanged(wv as! HeonWebView) },
+            v.observe(\.estimatedProgress, options: .new) { wv, _ in r.progress = wv.estimatedProgress },
+            v.observe(\.isLoading, options: .new) { wv, _ in r.loading = wv.isLoading },
+            v.observe(\.canGoBack, options: .new) { wv, _ in r.canBack = wv.canGoBack },
+            v.observe(\.canGoForward, options: .new) { wv, _ in r.canForward = wv.canGoForward },
+            v.observe(\.hasOnlySecureContent, options: .new) { wv, _ in r.secure = wv.hasOnlySecureContent || !(wv.url?.scheme == "http") },
+            v.observe(\.themeColor, options: .new) { wv, _ in r.themeColor = wv.themeColor },
+            v.observe(\.cameraCaptureState, options: .new) { wv, _ in r.camera = wv.cameraCaptureState == .active },
+            v.observe(\.microphoneCaptureState, options: .new) { wv, _ in r.microphone = wv.microphoneCaptureState == .active },
+        ]
+        startMediaTimer()
+    }
+
+    /// Détruit la vue (mise en veille, fermeture). L'onglet reste dans l'état.
+    func destroy(_ id: String) {
+        guard let v = views.removeValue(forKey: id) else { return }
+        observers[id] = nil
+        v.stopLoading()
+        v.navigationDelegate = nil
+        v.uiDelegate = nil
+        v.configuration.userContentController.removeAllScriptMessageHandlers()
+        v.removeFromSuperview()
+        let r = runtime(id)
+        r.loading = false; r.playing = false; r.hasMedia = false
+    }
+    func forget(_ id: String) { destroy(id); runtimes[id] = nil }
+    var liveIds: [String] { Array(views.keys) }
+
+    // ---------- mises à jour de l'état ----------
+    private func titleChanged(_ v: HeonWebView) {
+        let title = v.title ?? ""
+        guard !title.isEmpty else { return }
+        Store.shared.update(v.tabId) { $0.title = title }
+        if let u = v.url?.absoluteString { Store.shared.retitle(url: u, title: title) }
+        host?.tabDidUpdate(v.tabId)
+    }
+    private func urlChanged(_ v: HeonWebView) {
+        guard let u = v.url?.absoluteString, !u.isEmpty, u != "about:blank" else { return }
+        Store.shared.update(v.tabId) { $0.url = u }
+        host?.tabDidUpdate(v.tabId)
+    }
+
+    // ---------- son, lecteur ----------
+    private func startMediaTimer() {
+        guard mediaTimer == nil else { return }
+        mediaTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in self?.pollMedia() }
+    }
+    private func pollMedia() {
+        for (id, v) in views {
+            v.requestMediaPlaybackState { st in
+                let r = self.runtime(id)
+                let playing = st == .playing
+                if r.playing != playing { r.playing = playing }
+                if st != .none, !r.hasMedia { r.hasMedia = true }
+            }
+        }
+    }
+
+    func setMuted(_ id: String, _ muted: Bool) {
+        guard let v = views[id] else { return }
+        runtime(id).muted = muted
+        if v.responds(to: NSSelectorFromString("_setPageMuted:")) {
+            v.setValue(muted ? 1 : 0, forKey: "pageMuted") // KVC trouve _setPageMuted:
+        } else {
+            v.evaluateJavaScript("document.querySelectorAll('video,audio').forEach(m=>m.muted=\(muted))")
+        }
+    }
+
+    /// Médias d'un onglet ouvert en arrière-plan : en attente jusqu'à son affichage.
+    func release(_ id: String) {
+        guard let v = views[id] else { return }
+        v.setAllMediaPlaybackSuspended(false)
+        emit(v, "arco-media:hold", false)
+    }
+
+    // ---------- pont vers les pages ----------
+    /// Envoie un événement au script de Héon de chaque frame de la page.
+    func emit(_ v: HeonWebView, _ name: String, _ data: Any) {
+        let js = "window.__heonEmit && window.__heonEmit(\(name.jsLiteral), \(jsonString([data]).dropFirst().dropLast()))"
+        let frames = v.frames.isEmpty ? [nil] : v.frames.map { Optional($0) }
+        for f in frames { v.evaluateJavaScript(js, in: f, in: world) { _ in } }
+    }
+
+    /// Réglages des addons modifiés : à chaud dans les pages ouvertes, et pour les prochains chargements.
+    func addonsChanged() {
+        Store.shared.addons.save()
+        let payload = Store.shared.addons.pagePayload()
+        for v in views.values {
+            installScripts(v.configuration.userContentController, hold: false)
+            Blocker.shared.apply(to: v.configuration.userContentController)
+            emit(v, "arco-addons:update", payload)
+        }
+    }
+
+    // ---------- pages internes ----------
+    func showErrorPage(_ v: HeonWebView, title: String, message: String, actions: [(String, String)], url: URL?) {
+        let buttons = actions.map { "<a class='b' href='\($0.1)'>\($0.0)</a>" }.joined()
+        let html = """
+        <!doctype html><meta charset=utf-8><meta name=color-scheme content='light dark'><title>\(title)</title>
+        <style>body{font:15px -apple-system,system-ui;display:grid;place-items:center;min-height:90vh;margin:0;color:#333;background:#f6f5f8}
+        @media(prefers-color-scheme:dark){body{background:#1d1c21;color:#ddd}}
+        .c{max-width:460px;padding:24px}h1{font-size:22px;margin:0 0 10px}p{line-height:1.5;opacity:.8}
+        .b{display:inline-block;margin:14px 10px 0 0;padding:9px 16px;border-radius:9px;background:#8b7cf6;color:#fff;text-decoration:none;font-weight:600}
+        .b+.b{background:transparent;color:inherit;box-shadow:inset 0 0 0 1px rgba(127,127,127,.4)}</style>
+        <div class=c><div style='font-size:40px'>🌙</div><h1>\(title)</h1><p>\(message)</p>\(buttons)</div>
+        """
+        v.loadHTMLString(html, baseURL: url)
+    }
+}
+
+// MARK: - Navigation
+extension WebEngine: WKNavigationDelegate {
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, preferences: WKWebpagePreferences,
+                 decisionHandler: @escaping (WKNavigationActionPolicy, WKWebpagePreferences) -> Void) {
+        guard let v = webView as? HeonWebView, let url = action.request.url else { return decisionHandler(.allow, preferences) }
+        let scheme = url.scheme?.lowercased() ?? ""
+        let mainFrame = action.targetFrame?.isMainFrame ?? true
+
+        // liens internes de Héon (pages d'erreur)
+        if scheme == "heon-internal" {
+            decisionHandler(.cancel, preferences)
+            let q = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+            if url.host == "http", let t = q.first(where: { $0.name == "u" })?.value, let tu = URL(string: t) {
+                httpAllowed.insert(tu.host ?? ""); v.load(URLRequest(url: tu))
+            } else if url.host == "back" { if v.canGoBack { v.goBack() } else { host?.closeTabFromPage(v.tabId) } }
+            else if url.host == "reload", let t = q.first(where: { $0.name == "u" })?.value, let tu = URL(string: t) { v.load(URLRequest(url: tu)) }
+            return
+        }
+        if scheme == "heon" { decisionHandler(.cancel, preferences); AppDelegate.shared.handleHeonURL(url); return }
+
+        // autre app (mailto:, zoommtg:, spotify:…) : on demande d'abord
+        if !["http", "https", "about", "data", "blob", "file", "javascript", "webkit-extension", "safari-web-extension"].contains(scheme) {
+            decisionHandler(.cancel, preferences)
+            if action.navigationType == .linkActivated || action.sourceFrame.isMainFrame { askOpenExternal(url, in: v) }
+            return
+        }
+        if action.shouldPerformDownload || (action.modifierFlags.contains(.option) && action.navigationType == .linkActivated) {
+            return decisionHandler(.download, preferences)
+        }
+        // ⌘+clic / clic molette : nouvel onglet en arrière-plan ; ⇧⌘ : au premier plan ; ⇧ : Peek
+        if action.navigationType == .linkActivated, scheme.hasPrefix("http") {
+            let m = action.modifierFlags
+            if m.contains(.command) || action.buttonNumber == 2 {
+                decisionHandler(.cancel, preferences)
+                host?.openTab(url: url.absoluteString, from: v.tabId, background: !m.contains(.shift))
+                return
+            }
+            if m.contains(.shift), mainFrame {
+                decisionHandler(.cancel, preferences)
+                host?.openPeek(url: url.absoluteString, from: v.tabId)
+                return
+            }
+        }
+        if mainFrame, scheme.hasPrefix("http") {
+            // liens nettoyés (utm_*, fbclid…)
+            if Store.shared.addons.on("cleanLinks"), let clean = URLs.cleaned(url) {
+                decisionHandler(.cancel, preferences); v.load(URLRequest(url: clean)); return
+            }
+            // HTTPS uniquement
+            if scheme == "http", Store.shared.addons.on("httpsOnly"), let h = url.host, !Self.isLocal(h), !httpAllowed.contains(h) {
+                var c = URLComponents(url: url, resolvingAgainstBaseURL: false)!
+                c.scheme = "https"
+                if c.port == 80 { c.port = nil }
+                if let su = c.url {
+                    httpsTried.insert(h)
+                    decisionHandler(.cancel, preferences); v.load(URLRequest(url: su)); return
+                }
+            }
+            // anti-hameçonnage / malware (listes locales, en plus de la protection de WebKit)
+            if let h = url.host, Store.shared.addons.on("phishing"), Security.shared.isBad(host: h) {
+                decisionHandler(.cancel, preferences)
+                showErrorPage(v, title: T("Site dangereux bloqué"),
+                              message: T("{0} figure sur une liste de sites d’hameçonnage ou de logiciels malveillants. Héon l’a bloqué pour te protéger.", h),
+                              actions: [(T("Revenir en lieu sûr"), "heon-internal://back")], url: nil)
+                return
+            }
+        }
+        decisionHandler(.allow, preferences)
+    }
+
+    static func isLocal(_ h: String) -> Bool {
+        h == "localhost" || h.hasSuffix(".local") || h.hasSuffix(".localhost") || h == "127.0.0.1" || h == "[::1]"
+            || h.range(of: "^(\\d{1,3}\\.){3}\\d{1,3}$", options: .regularExpression) != nil
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse, decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
+        if let r = response.response as? HTTPURLResponse,
+           let cd = r.value(forHTTPHeaderField: "Content-Disposition"), cd.lowercased().hasPrefix("attachment") {
+            return decisionHandler(.download)
+        }
+        decisionHandler(response.canShowMIMEType ? .allow : .download)
+    }
+
+    func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
+        Downloads.shared.track(download, privateMode: (webView as? HeonWebView)?.privateMode ?? false)
+    }
+    func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
+        Downloads.shared.track(download, privateMode: (webView as? HeonWebView)?.privateMode ?? false)
+    }
+
+    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        guard let v = webView as? HeonWebView else { return }
+        let r = runtime(v.tabId)
+        r.crashed = false
+        r.httpWarning = nil
+    }
+
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        guard let v = webView as? HeonWebView else { return }
+        v.frames = []
+        runtime(v.tabId).blockedCount = 0
+        runtime(v.tabId).findMatches = 0
+        // zoom mémorisé par site
+        if let u = v.url?.absoluteString { v.pageZoom = pow(1.2, Store.shared.zoomLevel(for: u)) }
+        host?.tabDidUpdate(v.tabId)
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        guard let v = webView as? HeonWebView, let url = v.url else { return }
+        let id = v.tabId
+        Favicons.shared.fetch(for: v) { [weak self] link, image in
+            guard let self else { return }
+            if let image { self.runtime(id).favicon = image }
+            if let link { Store.shared.update(id) { $0.favicon = link } }
+            Store.shared.visit(url: url.absoluteString, title: v.title ?? "", favicon: link ?? "", privateMode: v.privateMode)
+            self.host?.tabDidUpdate(id)
+        }
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        guard let v = webView as? HeonWebView else { return }
+        let e = error as NSError
+        if e.code == NSURLErrorCancelled || e.domain == "WebKitErrorDomain" && e.code == 102 { return } // annulé / téléchargement
+        let failing = (e.userInfo[NSURLErrorFailingURLErrorKey] as? URL) ?? v.url
+        // HTTPS forcé mais indisponible : proposer http
+        if let f = failing, f.scheme == "https", let h = f.host, httpsTried.contains(h),
+           [NSURLErrorSecureConnectionFailed, NSURLErrorServerCertificateUntrusted, NSURLErrorServerCertificateHasBadDate, NSURLErrorCannotConnectToHost,
+            NSURLErrorServerCertificateHasUnknownRoot, NSURLErrorServerCertificateNotYetValid, NSURLErrorTimedOut, NSURLErrorNetworkConnectionLost].contains(e.code) {
+            var c = URLComponents(url: f, resolvingAgainstBaseURL: false)!
+            c.scheme = "http"
+            let http = c.url!.absoluteString
+            showErrorPage(v, title: T("Ce site ne propose pas de connexion sécurisée"),
+                          message: T("{0} ne répond pas en HTTPS. En http, ce que tu envoies (mots de passe, formulaires) peut être lu sur le réseau.", h),
+                          actions: [(T("Revenir"), "heon-internal://back"), (T("Continuer en http"), "heon-internal://http?u=" + (http.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""))],
+                          url: nil)
+            return
+        }
+        if e.code == NSURLErrorNotConnectedToInternet || e.code == NSURLErrorCannotFindHost || e.code == NSURLErrorTimedOut || e.code == NSURLErrorDNSLookupFailed {
+            let u = failing?.absoluteString ?? ""
+            showErrorPage(v, title: e.code == NSURLErrorNotConnectedToInternet ? T("Pas de connexion Internet") : T("Site introuvable"),
+                          message: e.localizedDescription,
+                          actions: [(T("Réessayer"), "heon-internal://reload?u=" + (u.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""))], url: nil)
+        }
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        guard let v = webView as? HeonWebView else { return }
+        runtime(v.tabId).crashed = true
+        host?.tabDidUpdate(v.tabId)
+    }
+
+    func webView(_ webView: WKWebView, respondTo challenge: URLAuthenticationChallenge, completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+        let m = challenge.protectionSpace.authenticationMethod
+        guard m == NSURLAuthenticationMethodHTTPBasic || m == NSURLAuthenticationMethodHTTPDigest else { return completionHandler(.performDefaultHandling, nil) }
+        let a = NSAlert()
+        a.messageText = T("Connexion à {0}", challenge.protectionSpace.host)
+        a.informativeText = challenge.protectionSpace.realm ?? ""
+        let user = NSTextField(frame: NSRect(x: 0, y: 30, width: 260, height: 24))
+        user.placeholderString = T("Nom d’utilisateur")
+        let pass = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
+        pass.placeholderString = T("Mot de passe")
+        let box = NSView(frame: NSRect(x: 0, y: 0, width: 260, height: 56))
+        box.addSubview(user); box.addSubview(pass)
+        a.accessoryView = box
+        a.addButton(withTitle: T("Se connecter")); a.addButton(withTitle: T("Annuler"))
+        if a.runModal() == .alertFirstButtonReturn {
+            completionHandler(.useCredential, URLCredential(user: user.stringValue, password: pass.stringValue, persistence: .forSession))
+        } else { completionHandler(.cancelAuthenticationChallenge, nil) }
+    }
+
+    private func askOpenExternal(_ url: URL, in v: HeonWebView) {
+        guard let app = NSWorkspace.shared.urlForApplication(toOpen: url) else { return }
+        let name = FileManager.default.displayName(atPath: app.path).replacingOccurrences(of: ".app", with: "")
+        let a = NSAlert()
+        a.messageText = T("Ouvrir « {0} » ?", name)
+        a.informativeText = T("{0} veut ouvrir une autre application.", v.url?.host ?? T("Ce site"))
+        a.addButton(withTitle: T("Ouvrir")); a.addButton(withTitle: T("Annuler"))
+        if let w = v.window {
+            a.beginSheetModal(for: w) { r in if r == .alertFirstButtonReturn { NSWorkspace.shared.open(url) } }
+        } else if a.runModal() == .alertFirstButtonReturn { NSWorkspace.shared.open(url) }
+    }
+}
+
+// MARK: - Interface (fenêtres, alertes, permissions)
+extension WebEngine: WKUIDelegate {
+    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+        guard let opener = webView as? HeonWebView else { return nil }
+        let url = action.request.url?.absoluteString ?? ""
+        let m = action.modifierFlags
+        // ⌘+clic sur un lien target=_blank : simple onglet en arrière-plan (sans lien avec l'ouvreur)
+        if !url.isEmpty, url != "about:blank", m.contains(.command) {
+            host?.openTab(url: url, from: opener.tabId, background: !m.contains(.shift))
+            return nil
+        }
+        let id = Store.shared.createTab(url: url.isEmpty ? "about:blank" : url, spaceId: Store.shared.state.spaceOf(opener.tabId), after: opener.tabId)
+        let v = makePopup(configuration: configuration, id: id)
+        host?.adoptPopup(v, from: opener.tabId, url: url)
+        return v
+    }
+
+    func webViewDidClose(_ webView: WKWebView) {
+        guard let v = webView as? HeonWebView else { return }
+        host?.closeTabFromPage(v.tabId)
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping () -> Void) {
+        let a = NSAlert()
+        a.messageText = frame.securityOrigin.host
+        a.informativeText = message
+        a.addButton(withTitle: "OK")
+        sheet(a, webView) { _ in completionHandler() }
+    }
+    func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (Bool) -> Void) {
+        let a = NSAlert()
+        a.messageText = frame.securityOrigin.host
+        a.informativeText = message
+        a.addButton(withTitle: "OK"); a.addButton(withTitle: T("Annuler"))
+        sheet(a, webView) { completionHandler($0 == .alertFirstButtonReturn) }
+    }
+    func webView(_ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String, defaultText: String?, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (String?) -> Void) {
+        let a = NSAlert()
+        a.messageText = frame.securityOrigin.host
+        a.informativeText = prompt
+        let f = NSTextField(frame: NSRect(x: 0, y: 0, width: 280, height: 24))
+        f.stringValue = defaultText ?? ""
+        a.accessoryView = f
+        a.addButton(withTitle: "OK"); a.addButton(withTitle: T("Annuler"))
+        sheet(a, webView) { completionHandler($0 == .alertFirstButtonReturn ? f.stringValue : nil) }
+    }
+    private func sheet(_ a: NSAlert, _ wv: WKWebView, _ done: @escaping (NSApplication.ModalResponse) -> Void) {
+        if let w = wv.window { a.beginSheetModal(for: w, completionHandler: done) } else { done(a.runModal()) }
+    }
+
+    func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping ([URL]?) -> Void) {
+        let p = NSOpenPanel()
+        p.allowsMultipleSelection = parameters.allowsMultipleSelection
+        p.canChooseDirectories = parameters.allowsDirectories
+        p.canChooseFiles = true
+        if let w = webView.window { p.beginSheetModal(for: w) { completionHandler($0 == .OK ? p.urls : nil) } }
+        else { completionHandler(p.runModal() == .OK ? p.urls : nil) }
+    }
+
+    func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin, initiatedByFrame frame: WKFrameInfo,
+                 type: WKMediaCaptureType, decisionHandler: @escaping (WKPermissionDecision) -> Void) {
+        let kind: String = type == .camera ? "camera" : type == .microphone ? "microphone" : "camera+microphone"
+        Permissions.shared.ask(origin: origin, kind: kind, window: webView.window) { decisionHandler($0 ? .grant : .deny) }
+    }
+
+}
+
+// MARK: - Pont avec le script des pages (Resources/page.js)
+final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
+    static let debug = ProcessInfo.processInfo.environment["HEON_DEBUG"] != nil
+    unowned let engine: WebEngine
+    init(engine: WebEngine) { self.engine = engine }
+
+    func userContentController(_ ucc: WKUserContentController, didReceive message: WKScriptMessage, replyHandler: @escaping (Any?, String?) -> Void) {
+        guard let v = message.webView as? HeonWebView, let body = message.body as? [String: Any], let ch = body["ch"] as? String else {
+            return replyHandler(nil, nil)
+        }
+        let args = body["args"] as? [Any] ?? []
+        if Bridge.debug { Log.w("pont : \(ch) depuis \(message.frameInfo.securityOrigin.host)") }
+        let frame = message.frameInfo
+        let origin = frame.securityOrigin
+        let originString = origin.port > 0 && !((origin.protocol == "https" && origin.port == 443) || (origin.protocol == "http" && origin.port == 80))
+            ? "\(origin.protocol)://\(origin.host):\(origin.port)" : "\(origin.protocol)://\(origin.host)"
+        switch ch {
+        case "frame":
+            if !v.frames.contains(where: { $0 == frame }) { v.frames.append(frame) }
+            replyHandler(nil, nil)
+        case "ctx":
+            v.lastContext = (args.first as? [String: String]) ?? [:]
+            replyHandler(nil, nil)
+        case "arco-addons:speed":
+            if let h = args.first as? String, let s = args.dropFirst().first as? Double {
+                Store.shared.addons.speeds[h] = s == 1 ? nil : s
+                Store.shared.addons.save()
+            }
+            replyHandler(nil, nil)
+        case "link:open-tab":
+            if let href = args.first as? String, href.hasPrefix("http") {
+                engine.host?.openTab(url: href, from: v.tabId, background: !((args.dropFirst().first as? Bool) ?? false))
+            }
+            replyHandler(nil, nil)
+        case "peek:request":
+            if let href = args.first as? String, href.hasPrefix("http") { engine.host?.openPeek(url: href, from: v.tabId) }
+            replyHandler(nil, nil)
+        case "main-world":
+            if let code = args.first as? String { v.evaluateJavaScript(code, in: frame, in: .page) { _ in } }
+            replyHandler(nil, nil)
+        case "pw:query":
+            guard !v.privateMode else { return replyHandler([], nil) }
+            replyHandler(Passwords.shared.accounts(for: originString), nil)
+        case "pw:fill":
+            guard let id = args.first as? String else { return replyHandler(nil, nil) }
+            Passwords.shared.fill(id: id, origin: originString) { replyHandler($0, nil) }
+        case "pw:captured":
+            if !v.privateMode, let d = args.first as? [String: Any] {
+                Passwords.shared.captured(origin: originString, username: d["username"] as? String ?? "", password: d["password"] as? String ?? "",
+                                          generated: d["generated"] as? Bool ?? false, window: v.window)
+            }
+            replyHandler(nil, nil)
+        case "pw:generate":
+            replyHandler(strongPassword(), nil)
+        case "ext:install-from-store-page":
+            guard frame.isMainFrame, origin.host == "chromewebstore.google.com", let id = args.first as? String else { return replyHandler(["error": "refusé"], nil) }
+            Task { @MainActor in
+                let r = await self.engine.host?.installExtension(storeId: id) ?? ["error": "indisponible"]
+                replyHandler(r, nil)
+            }
+        default:
+            replyHandler(nil, nil)
+        }
+    }
+}
