@@ -706,6 +706,9 @@ body.dark #empty {
 #empty.show {
   display: flex;
 }
+#empty > * {
+  transform: translateX(var(--center-shift, 0px));
+}
 #empty .big {
   font-size: 54px;
   line-height: 1;

@@ -1,7 +1,7 @@
 {
   "name": "arco",
   "productName": "Heon",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Héon — un navigateur à la Arc : sidebar verticale, espaces, onglets épinglés, barre de commande, split view.",
   "main": "main.js",
   "author": "André Joaquim",
