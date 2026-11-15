@@ -29,6 +29,22 @@ async function onNpm(version) {
 
 const installed = () => JSON.parse(fs.readFileSync(path.join(ROOT, 'node_modules', 'electron', 'package.json'), 'utf8')).version.replace(/\+.*/, '');
 
+// Electron.app (moteur servant à compiler Héon) rangé dans dist.noindex : invisible pour Spotlight / Alfred.
+// « dist » reste un lien vers lui, là où le paquet electron et electron-builder le cherchent.
+function hideElectron() {
+  const base = path.join(ROOT, 'node_modules', 'electron');
+  const dist = path.join(base, 'dist');
+  const hidden = path.join(base, 'dist.noindex');
+  try {
+    if (fs.lstatSync(dist).isSymbolicLink()) return;
+    fs.rmSync(hidden, { recursive: true, force: true });
+    fs.renameSync(dist, hidden);
+    fs.symlinkSync('dist.noindex', dist);
+  } catch (_) {
+    /* pas de binaire : rien à cacher */
+  }
+}
+
 async function castlabsTag(major) {
   // dernière version castlabs (Widevine) stable de cette branche
   const list = await getJson('https://api.github.com/repos/castlabs/electron-releases/releases?per_page=60');
@@ -66,6 +82,7 @@ async function main() {
   // --legacy-peer-deps : sinon npm boucle sans fin sur le « peer electron » du bloqueur de pubs
   sh('npm', ['install', '--save-dev', '--save-exact', '--legacy-peer-deps', `electron@${s.target}`]);
   sh('npx', ['install-electron', '--no']); // depuis Electron 42, le binaire n'est plus téléchargé à l'installation
+  hideElectron();
   const tag = await castlabsTag(major).catch(() => null);
   const pkgFile = path.join(ROOT, 'package.json');
   const pkg = JSON.parse(fs.readFileSync(pkgFile, 'utf8'));

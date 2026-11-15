@@ -54,7 +54,9 @@ function newer(a, b) {
 // ---------- canal local ----------
 async function checkLocal(own) {
   if (!own.source) return null;
-  const distDir = path.join(own.source, 'dist', process.arch === 'arm64' ? 'mac-arm64' : 'mac');
+  // dist.noindex (pas indexé par Spotlight / Alfred) ; « dist » reste un lien vers lui pour les anciennes versions
+  const sub = process.arch === 'arm64' ? 'mac-arm64' : 'mac';
+  const distDir = [path.join(own.source, 'dist.noindex', sub), path.join(own.source, 'dist', sub)].find((d) => fs.existsSync(d)) || path.join(own.source, 'dist.noindex', sub);
   let candidate = path.join(distDir, path.basename(bundlePath()));
   if (!fs.existsSync(candidate)) {
     const any = (fs.existsSync(distDir) ? fs.readdirSync(distDir) : []).find((n) => n.endsWith('.app'));

@@ -6,7 +6,7 @@
 // Étapes : version ↑ → compilation publique (signature anonyme, sans e-mail ni chemin local) →
 // .zip signé Ed25519 (clé privée : ~/.config/heon/release-key.pem, jamais publiée) + .dmg →
 // release GitHub sur le dépôt public (installeurs seulement) → commit + tag poussés sur le dépôt du code →
-// compilation locale dans dist/ (ta copie dans Applications se met à jour depuis là).
+// compilation locale dans dist.noindex/ (ta copie dans Applications se met à jour depuis là).
 const { execFileSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
@@ -16,7 +16,7 @@ const crypto = require('crypto');
 const ROOT = path.resolve(__dirname, '..');
 const PUBLIC_REPO = 'Andre27aj/heon-versions';
 const KEY = path.join(os.homedir(), '.config', 'heon', 'release-key.pem');
-const OUT = path.join(ROOT, 'dist-public');
+const OUT = path.join(ROOT, 'dist-public.noindex'); // .noindex : jamais indexé par Spotlight / Alfred
 const sh = (cmd, args, opts = {}) => execFileSync(cmd, args, { cwd: ROOT, stdio: 'inherit', ...opts });
 const shOut = (cmd, args) => execFileSync(cmd, args, { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
 const step = (s) => console.log(`\n▸ ${s}`);
@@ -136,9 +136,9 @@ function main() {
     console.warn('  (code non poussé :', String(e.message).split('\n')[0], ')');
   }
 
-  // Ta propre copie (/Applications) suit le canal local : elle se met à jour depuis dist/,
+  // Ta propre copie (/Applications) suit le canal local : elle se met à jour depuis dist.noindex/,
   // pas depuis GitHub. Sans cette étape, elle resterait sur l'ancienne version.
-  step('Ta copie : compilation locale dans dist/ (proposée par la mise à jour de Héon)');
+  step('Ta copie : compilation locale dans dist.noindex/ (proposée par la mise à jour de Héon)');
   try {
     sh('npm', ['run', 'dist', '--silent']);
     console.log('  ✓ Héon te proposera de redémarrer pour passer en ' + version);

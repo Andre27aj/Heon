@@ -12,7 +12,7 @@ npm start
 Version `.app` (pour la mettre dans /Applications et en faire ton navigateur par défaut) :
 
 ```bash
-npm run dist          # → dist/mac-arm64/Héon.app (ta copie, signée avec ton certificat)
+npm run dist          # → dist.noindex/mac-arm64/Héon.app (ta copie, signée avec ton certificat ; « .noindex » : invisible pour Spotlight / Alfred)
 ```
 
 ## Ce qu'il y a
@@ -137,7 +137,7 @@ npm run release -- minor "Nouveautés…"   # 0.2.1 → 0.3.0 avec ces notes
 
 Le script compile la version publique (signature anonyme : ni e-mail ni chemin local dans l’app), fabrique le `.dmg` (installation) et le `.zip` (mises à jour), signe le `.zip` avec la clé Ed25519 `~/.config/heon/release-key.pem` — **à garder, jamais sur GitHub** (sans elle, plus de mise à jour possible) —, publie la release sur heon-versions, puis pousse le code et le tag sur heon. Les Héon installés depuis GitHub vérifient cette signature avant d’installer une mise à jour.
 
-Pour finir, il recompile ta copie locale dans `dist/` (`npm run dist`) : ton Héon dans Applications suit ce dossier, pas GitHub, et te propose donc la même version.
+Pour finir, il recompile ta copie locale dans `dist.noindex/` (`npm run dist`) : ton Héon dans Applications suit ce dossier, pas GitHub, et te propose donc la même version.
 
 ## Mettre le moteur à jour
 

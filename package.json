@@ -80,6 +80,9 @@
       "enableNodeCliInspectArguments": false,
       "enableEmbeddedAsarIntegrityValidation": true,
       "onlyLoadAppFromAsar": true
+    },
+    "directories": {
+      "output": "dist.noindex"
     }
   },
   "dependencies": {
