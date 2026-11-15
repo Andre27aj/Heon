@@ -44,8 +44,11 @@ struct SpaceBackdrop: View {
     var body: some View {
         let sp = store.space(model.spaceId)
         let look = sp?.look ?? Look()
-        let a = Color(nsColor: NSColor(hex: sp?.color ?? "#B9A9F0"))
-        let b = Color(nsColor: NSColor(hex: look.grad.isEmpty ? (sp?.color ?? "#B9A9F0") : look.grad))
+        // une seule couleur : léger dégradé de la même teinte (plus doux qu'un aplat, surtout en noir)
+        let base = NSColor(hex: sp?.color ?? "#B9A9F0")
+        let dark = Colors.isDark(sp?.color ?? "#B9A9F0")
+        let a = Color(nsColor: look.grad.isEmpty && dark ? (base.blended(withFraction: 0.04, of: .white) ?? base) : base)
+        let b = Color(nsColor: look.grad.isEmpty ? (base.blended(withFraction: dark ? 0.13 : 0.1, of: dark ? .white : .black) ?? base) : NSColor(hex: look.grad))
         let theme = SpaceTheme.of(sp)
         ZStack {
             if let bg = look.bg {
@@ -302,7 +305,7 @@ struct SidebarTop: View {
     var body: some View {
         let rt = ctl?.activeTab.map { WebEngine.shared.runtime($0) }
         HStack(spacing: 1) {
-            Spacer().frame(width: model.fullscreen ? 0 : 62)
+            Spacer().frame(width: model.trafficLights && !model.fullscreen ? 62 : 0)
             ToolButton(icon: "sidebar.left", help: T("Masquer la sidebar (⌘S)"), theme: theme) { AppDelegate.shared.toggleSidebar() }
             ExtensionsMenuButton(theme: theme)
             Spacer()
@@ -463,7 +466,6 @@ struct FavoriteTile: View {
     let index: Int
     let theme: SpaceTheme
     @State private var hover = false
-    @State private var preview = false
     @State private var indicator = 99
     var body: some View {
         let active = model.activeId == id
@@ -486,13 +488,11 @@ struct FavoriteTile: View {
         .onTapGesture { ctl?.select(id) }
         .onHover { h in
             withAnimation(.easeOut(duration: 0.12)) { hover = h }
-            // aperçu de l'app épinglée au survol (idée d'Arc)
+            // au survol, la page se prépare en arrière-plan (ouverture instantanée au clic) — sans aperçu affiché
             if h {
-                if WebEngine.shared.existing(id) == nil { DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { if hover { WebEngine.shared.view(for: id, hold: true) } } }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1.1) { if hover, !active { preview = true } }
-            } else { preview = false }
+                if WebEngine.shared.existing(id) == nil { DispatchQueue.main.asyncAfter(deadline: .now() + 0.11) { if hover { WebEngine.shared.warm(id) } } }
+            }
         }
-        .popover(isPresented: $preview, arrowEdge: .trailing) { TabPreview(id: id) }
         .help(store.tab(id)?.title ?? "")
         .onDrag { DragPayload.tab(id) }
         .onDrop(of: [.text], delegate: RowDrop(target: (.fav, nil, nil, index), indicator: $indicator, height: 44))
@@ -801,7 +801,8 @@ struct TabRow: View {
         let inSplit = split.map { ($0.a == id || $0.b == id) && (model.activeId == $0.a || model.activeId == $0.b) } ?? false
         let active = model.activeId == id || inSplit
         let selected = model.selection.contains(id)
-        let asleep = WebEngine.shared.existing(id) == nil
+        // préparé au survol / au lancement mais jamais affiché : toujours montré en veille (comme avant)
+        let asleep = WebEngine.shared.existing(id) == nil || WebEngine.shared.runtime(id).warm
         let drifted = zone == .pinned && tab?.pinnedUrl != nil && !URLs.sameish(tab?.pinnedUrl ?? "", tab?.url ?? "")
         HStack(spacing: 9) {
             ZStack {
@@ -829,7 +830,8 @@ struct TabRow: View {
                     if let p = tab?.pinnedUrl, let u = URL(string: p) { WebEngine.shared.view(for: id)?.load(URLRequest(url: u)); ctl?.select(id) }
                 }
             }
-            if hover {
+            if inSplit { Image(systemName: "rectangle.split.2x1").font(.system(size: 10)).foregroundStyle(theme.dim) }
+            if hover && (zone == .today || !asleep) {
                 RowAction(icon: zone == .today ? "xmark" : "minus", help: zone == .today ? T("Fermer (⌘W)") : T("Mettre en veille"), theme: theme) {
                     withAnimation(.easeOut(duration: 0.18)) { ctl?.close(id) }
                     Tips.used("closeTab")
@@ -850,11 +852,10 @@ struct TabRow: View {
         .onHover { h in
             withAnimation(.easeOut(duration: 0.1)) { hover = h }
             // onglet en veille réveillé au survol (son coupé jusqu'à l'affichage)
-            if h && asleep { DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { if hover, WebEngine.shared.existing(id) == nil { WebEngine.shared.view(for: id, hold: true) } } }
+            if h && asleep { DispatchQueue.main.asyncAfter(deadline: .now() + 0.11) { if hover { WebEngine.shared.warm(id) } } }
         }
         .onTapGesture(count: 2) { if zone != .fav { name = store.label(id); renaming = true } }
         .simultaneousGesture(TapGesture().onEnded { click() })
-        .help((tab?.title ?? "") + "\n" + (tab?.url ?? ""))
         .onDrag { DragPayload.tab(id) }
         .onDrop(of: [.text], delegate: RowDrop(target: (zone, spaceId, folderId, index), indicator: $indicator, height: 34))
         .contextMenu {
@@ -1149,7 +1150,8 @@ struct SpaceDot: View {
         .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(theme.focus, lineWidth: hot ? 2 : 0))
         .contentShape(Rectangle())
         .onHover { h in withAnimation(.easeOut(duration: 0.12)) { hover = h } }
-        .onTapGesture { ctl?.switchSpace(space.id) }
+        .onTapGesture(count: 2) { AppDelegate.shared.editSpace(space.id) }
+        .simultaneousGesture(TapGesture().onEnded { ctl?.switchSpace(space.id) })
         .help(space.name)
         .onDrop(of: [.text], delegate: ZoneDrop(zone: .today, spaceId: space.id, hot: $hot))
         .contextMenu { SpaceMenu(spaceId: space.id) }

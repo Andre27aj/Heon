@@ -1001,7 +1001,9 @@ const webFrame = {
       true
     );
     window.addEventListener('pointermove', (e) => start && Math.hypot(e.clientX - start.x, e.clientY - start.y) > 8 && cancel(), true);
-    window.addEventListener('pointerup', cancel, true);
+    // WebKit : pointerup n'arrive pas toujours (sites qui naviguent au clic, comme YouTube) → tout relâchement annule
+    for (const t of ['pointerup', 'pointercancel', 'mouseup', 'click', 'auxclick', 'contextmenu', 'blur', 'pagehide', 'popstate'])
+      window.addEventListener(t, cancel, true);
     window.addEventListener('scroll', cancel, { capture: true, passive: true });
     window.addEventListener('dragstart', cancel, true);
     window.addEventListener(

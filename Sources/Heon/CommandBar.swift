@@ -11,9 +11,12 @@ struct CmdItem: Identifiable {
     var subtitle: String = ""
     var badge: String = ""
     var url: String? = nil
+    var section: String? = nil
     var run: () -> Void
 }
 
+/// Barre de commande, comme la version Electron : trois modes (nouvel onglet ⌘T, onglet actuel ⌘L,
+/// split view ⌃⇧=), mêmes résultats dans le même ordre (onglets, historique, archive, actions).
 struct CommandBar: View {
     @Environment(WindowModel.self) var model
     @Environment(Store.self) var store
@@ -23,38 +26,51 @@ struct CommandBar: View {
     @State private var selected = 0
     @State private var completion: Search.Completion?
 
+    var mode: String { editURL ? (store.tab(model.activeId) == nil ? "new" : "edit") : (model.splitPicker ? "split" : "new") }
+
     var body: some View {
         let items = results()
         VStack(spacing: 0) {
             HStack(spacing: 10) {
-                Image(systemName: editURL ? "globe" : "magnifyingglass").font(.system(size: 16)).foregroundStyle(.secondary)
-                CommandField(text: $query, completion: completion, placeholder: editURL ? T("Adresse ou recherche") : T("Rechercher ou saisir une adresse — « > » pour les actions"),
-                             initial: editURL ? (ctl?.activeTab.flatMap { store.tab($0)?.url } ?? "") : "",
-                             onMove: { d in selected = max(0, min(items.count - 1, selected + d)) },
-                             onEnter: { mods in run(items, mods) },
-                             onEscape: { model.overlay = .none },
+                Image(systemName: "magnifyingglass").font(.system(size: 15)).foregroundStyle(.secondary)
+                CommandField(text: $query, completion: completion,
+                             placeholder: mode == "split" ? T("Onglet ou URL à ouvrir à côté…") : mode == "edit" ? T("Aller à…") : T("Rechercher ou saisir une URL…"),
+                             initial: mode == "edit" ? (store.tab(model.activeId)?.url ?? "") : "",
+                             onMove: { d in let n = max(1, items.count); selected = (selected + d + n) % n },
+                             onEnter: { _ in run(items) },
+                             onEscape: { close() },
                              onTyped: { typed, deleting in
                                 selected = 0
-                                completion = deleting || editURL ? nil : Search.autocomplete(typed, history: store.history)
+                                completion = deleting || mode == "edit" ? nil : Search.autocomplete(typed, history: store.history)
                              })
                     .frame(height: 26)
+                if mode != "new" {
+                    Text(mode == "edit" ? T("Onglet actuel") : T("Split view")).font(.system(size: 11, weight: .medium))
+                        .padding(.horizontal, 8).padding(.vertical, 3)
+                        .background(Capsule().fill(Color.primary.opacity(0.08)))
+                        .foregroundStyle(.secondary)
+                }
             }
             .padding(.horizontal, 16).padding(.vertical, 14)
             if !items.isEmpty {
                 Divider()
                 ScrollViewReader { proxy in
                     ScrollView {
-                        VStack(spacing: 2) {
+                        VStack(alignment: .leading, spacing: 2) {
                             ForEach(Array(items.enumerated()), id: \.element.id) { i, it in
+                                if let sec = it.section, i == 0 || items[i - 1].section != sec {
+                                    Text(sec).font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+                                        .padding(.horizontal, 10).padding(.top, i == 0 ? 2 : 8).padding(.bottom, 2)
+                                }
                                 CmdRow(item: it, selected: i == selected)
                                     .id(i)
-                                    .onTapGesture { selected = i; run(items, []) }
+                                    .onTapGesture { selected = i; run(items) }
                                     .onHover { if $0 { selected = i } }
                             }
                         }
                         .padding(6)
                     }
-                    .frame(maxHeight: 400)
+                    .frame(maxHeight: 420)
                     .onChange(of: selected) { proxy.scrollTo(selected); speculate(items) }
                     .onChange(of: query) { speculate(items) }
                 }
@@ -63,89 +79,128 @@ struct CommandBar: View {
         .background(RoundedRectangle(cornerRadius: 14).fill(.regularMaterial))
         .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Color.primary.opacity(0.1)))
         .shadow(color: .black.opacity(0.25), radius: 30, y: 12)
+        .onDisappear {
+            model.splitPicker = false
+            // pas utilisé dans la seconde qui suit la fermeture : le pré-rendu est abandonné
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { if model.overlay == .none { Prerender.shared.cancel() } }
+        }
     }
+
+    func close() { model.overlay = .none }
 
     /// Pré-rendu de l'adresse sélectionnée (site souvent visité) : Entrée l'affiche aussitôt.
     func speculate(_ items: [CmdItem]) {
-        guard !editURL, items.indices.contains(selected), let u = items[selected].url, Prerender.worth(u), let sid = ctl?.model.spaceId else { return }
+        guard mode == "new", items.indices.contains(selected), let u = items[selected].url, Prerender.worth(u), let sid = ctl?.model.spaceId else { return }
         let q = query
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { if q == query { Prerender.shared.start(u, spaceId: sid) } }
     }
 
-    func run(_ items: [CmdItem], _ mods: NSEvent.ModifierFlags) {
-        guard !items.isEmpty else { return }
-        let it = items[min(selected, items.count - 1)]
+    func run(_ items: [CmdItem]) {
+        guard items.indices.contains(selected) else { return }
+        let it = items[selected]
         model.overlay = .none
+        model.splitPicker = false
         it.run()
     }
 
     func results() -> [CmdItem] {
         let q = query.trimmingCharacters(in: .whitespaces)
-        var out: [CmdItem] = []
-        let actionsOnly = q.hasPrefix(">")
-        let aq = actionsOnly ? String(q.dropFirst()).trimmingCharacters(in: .whitespaces) : q
+        let m = mode
         let ctl = self.ctl
-        let edit = editURL
-
-        if !actionsOnly && !q.isEmpty {
-            // 1. aller / chercher
-            let typed = completion.map { $0.display } ?? q
-            if let r = URLs.toUrl(typed, engine: store.settings.searchEngine) {
-                let engine = Engines.get(store.settings.searchEngine).name
-                out.append(CmdItem(id: "go", icon: r.search ? .symbol("magnifyingglass") : .url(r.url),
-                                   title: r.search ? T("Rechercher « {0} »", q) : (completion?.display ?? q),
-                                   subtitle: r.search ? engine : T("Aller au site"), url: r.search ? nil : (completion?.url ?? r.url), run: { ctl?.open(completion?.url ?? r.url, newTab: !edit) }))
-            }
-            if AI.shared.available {
-                out.append(CmdItem(id: "ai", icon: .symbol("sparkles"), title: T("Demander à l’IA : {0}", q), subtitle: AI.shared.label, run: { AppDelegate.shared.askAI(q) }))
-            }
-            // 2. onglets ouverts (tous les espaces)
-            let tabs = store.state.allTabIds.compactMap { id -> (String, Double)? in
-                guard let t = store.tab(id), id != ctl?.activeTab else { return nil }
-                let s = max(Search.score(q, store.label(id)) * 1.1, Search.score(q, t.title), Search.score(q, t.url) * 0.8)
-                return s > 0 ? (id, s) : nil
-            }.sorted { $0.1 > $1.1 }.prefix(5)
-            for (id, _) in tabs {
-                let sp = store.space(store.state.spaceOf(id))
-                out.append(CmdItem(id: "tab-" + id, icon: .tab(id), title: store.label(id), subtitle: URLs.hostOf(store.tab(id)?.url ?? ""),
-                                   badge: sp.map { ($0.emoji.isEmpty ? "" : $0.emoji + " ") + $0.name } ?? T("Favori"), run: { ctl?.select(id) }))
-            }
-            // 3. historique, dédoublonné (par titre + domaine pour les sites concernés)
-            var seen = Set(tabs.compactMap { store.tab($0.0).map { Search.dedupKey(url: $0.url, title: $0.title, rules: store.rules) } })
-            let hist = store.history.compactMap { h -> (HistoryEntry, Double)? in
-                let s = max(Search.score(q, h.title), Search.score(q, h.url) * 0.9)
-                return s > 0 ? (h, s + log(Double(h.visits) + 1) * 2) : nil
-            }.sorted { $0.1 > $1.1 }
-            var n = 0
-            for (h, _) in hist where n < 6 {
-                guard seen.insert(Search.dedupKey(url: h.url, title: h.title, rules: store.rules)).inserted else { continue }
-                n += 1
-                out.append(CmdItem(id: "h-" + h.url, icon: .url(h.favicon.isEmpty ? URLs.faviconFor(h.url) : h.favicon), title: h.title.nilIfEmpty ?? h.url,
-                                   subtitle: URLs.hostOf(h.url), badge: T("Historique"), url: h.url, run: { ctl?.open(h.url, newTab: !edit) }))
-            }
-            // 4. archive
-            for a in store.state.archive where Search.score(q, a.title + " " + a.url) > 0 {
-                if out.count > 16 { break }
-                out.append(CmdItem(id: "a-\(a.url)-\(a.archivedAt)", icon: .url(a.favicon.isEmpty ? URLs.faviconFor(a.url) : a.favicon), title: a.title.nilIfEmpty ?? a.url,
-                                   subtitle: URLs.hostOf(a.url), badge: T("Archive"), run: { ctl?.open(a.url) }))
+        let act = model.activeId
+        let engine = Engines.get(store.settings.searchEngine)
+        func openWith(_ url: String) -> () -> Void {
+            {
+                if m == "edit", act != nil { ctl?.open(url, newTab: false) }
+                else if m == "split" { ctl?.openBeside(url) }
+                else { ctl?.open(url) }
             }
         }
-        // 5. actions
-        let acts = AppDelegate.shared.commandActions()
-        let scored = aq.isEmpty ? (actionsOnly ? acts.map { ($0, 1.0) } : []) : acts.compactMap { a -> (CmdItem, Double)? in
-            let s = Search.score(aq, a.title)
-            return s > 0 ? (a, s) : nil
-        }.sorted { $0.1 > $1.1 }
-        out += scored.prefix(actionsOnly ? 60 : 4).map(\.0)
+        func switchTo(_ id: String) -> () -> Void { { if m == "split" { AppDelegate.shared.splitWith(id) } else { ctl?.select(id) } } }
+        func tabItem(_ id: String, section: String? = nil) -> CmdItem {
+            CmdItem(id: "tab-" + id, icon: .tab(id), title: store.label(id), subtitle: URLs.hostOf(store.tab(id)?.url ?? ""),
+                    badge: kindOf(id), section: section, run: switchTo(id))
+        }
+        let actions = AppDelegate.shared.commandActions()
 
-        // vide : onglets récents de l'espace
-        if q.isEmpty && !actionsOnly {
-            let recent = (ctl?.recentOrder ?? []).filter { $0 != ctl?.activeTab && store.tab($0) != nil }.prefix(6)
-            for id in recent {
-                out.append(CmdItem(id: "r-" + id, icon: .tab(id), title: store.label(id), subtitle: URLs.hostOf(store.tab(id)?.url ?? ""), badge: T("Onglet"), run: { ctl?.select(id) }))
+        // « > » : actions seulement
+        if q.hasPrefix(">") {
+            let qq = String(q.dropFirst()).trimmingCharacters(in: .whitespaces)
+            return actions.map { ($0, qq.isEmpty ? 1 : Search.score(qq, $0.title)) }.filter { $0.1 > 0 }
+                .sorted { $0.1 > $1.1 }.prefix(14).map { $0.0 }
+        }
+        // vide : onglets récents, puis actions mises en avant
+        if q.isEmpty {
+            var out = store.state.allTabIds.filter { $0 != act && store.tab($0) != nil }
+                .sorted { (store.tab($0)?.lastActive ?? 0) > (store.tab($1)?.lastActive ?? 0) }
+                .prefix(6).map { tabItem($0, section: T("Récents")) }
+            if m == "new" {
+                for var a in actions where AppDelegate.shared.featuredActions.contains(a.id) { a.section = T("Actions"); out.append(a) }
             }
+            return out
+        }
+        guard let u = URLs.toUrl(q, engine: store.settings.searchEngine) else { return [] }
+        let top = CmdItem(id: "top", icon: .symbol(u.search ? "magnifyingglass" : "globe"), title: u.search ? q : u.url,
+                          subtitle: u.search ? "— " + engine.name : "", badge: m == "edit" ? T("Aller") : u.search ? T("Rechercher") : T("Ouvrir"),
+                          url: u.search ? nil : u.url, run: openWith(u.url))
+        var cands: [(s: Double, item: CmdItem)] = []
+        var openUrls = Set<String>()
+        for id in store.state.allTabIds {
+            guard let t = store.tab(id) else { continue }
+            openUrls.insert(t.url)
+            if id == act { continue }
+            let sc = max(Search.score(q, store.label(id)), Search.score(q, t.url) * 0.85)
+            if sc > 0 { cands.append((sc + 6, tabItem(id))) }
+        }
+        for e in store.history where !openUrls.contains(e.url) {
+            let sc = max(Search.score(q, e.title), Search.score(q, e.url) * 0.9)
+            if sc > 0 {
+                cands.append((sc + min(5, log2(1 + Double(e.visits))), CmdItem(id: "h-" + e.url, icon: .url(e.favicon.isEmpty ? URLs.faviconFor(e.url) : e.favicon),
+                    title: e.title.nilIfEmpty ?? e.url, subtitle: URLs.hostOf(e.url), badge: T("Historique"), url: e.url, run: openWith(e.url))))
+            }
+        }
+        for a in store.state.archive where !openUrls.contains(a.url) {
+            let sc = max(Search.score(q, a.title), Search.score(q, a.url) * 0.85)
+            if sc > 0 {
+                cands.append((sc - 1, CmdItem(id: "a-\(a.url)-\(a.archivedAt)", icon: .url(a.favicon.isEmpty ? URLs.faviconFor(a.url) : a.favicon),
+                    title: a.title.nilIfEmpty ?? a.url, subtitle: URLs.hostOf(a.url), badge: T("Archive"), url: a.url,
+                    run: m == "new" ? { AppDelegate.shared.restoreArchived(a) } : openWith(a.url))))
+            }
+        }
+        if m == "new" { for a in actions { let sc = Search.score(q, a.title); if sc > 0 { cands.append((sc + 2, a)) } } }
+        cands.sort { $0.s > $1.s }
+        // même site sur plusieurs URL (Figma, Notion…) : une seule ligne (titre + domaine)
+        var seen = Set<String>()
+        var picked: [(s: Double, item: CmdItem)] = []
+        for c in cands {
+            let key = c.item.url.map { Search.dedupKey(url: $0, title: c.item.title, rules: store.rules) } ?? (c.item.badge + "|" + c.item.title + "|" + c.item.subtitle)
+            if !seen.insert(key).inserted { continue }
+            picked.append(c)
+            if picked.count >= 9 { break }
+        }
+        var out: [CmdItem] = []
+        if u.search, let f = picked.first, f.s >= 27, f.item.badge != T("Historique") { out.append(picked.removeFirst().item) }
+        out.append(top)
+        out += picked.map(\.item)
+        // la complétion devient le 1er choix (Entrée y va)
+        if let c = completion, m != "edit" {
+            let first = CmdItem(id: "auto", icon: .symbol("globe"), title: c.display, badge: T("Ouvrir"), url: c.url,
+                                run: { if m == "split" { ctl?.openBeside(c.url) } else { ctl?.open(c.url) } })
+            out = [first] + out.filter { $0.url != c.url }
+        }
+        if AI.shared.available && m == "new" {
+            out.append(CmdItem(id: "ai", icon: .symbol("sparkles"), title: T("Demander à l’IA : {0}", q), badge: AI.shared.label, run: { AppDelegate.shared.askAI(q) }))
         }
         return out
+    }
+
+    func kindOf(_ id: String) -> String {
+        guard let loc = store.state.locate(id) else { return T("Onglet") }
+        let base = loc.zone == .fav ? T("Favori") : loc.zone == .pinned ? T("Épinglé") : T("Onglet")
+        if let sid = loc.spaceId, sid != model.spaceId, let sp = store.space(sid) {
+            return base + " · " + (sp.emoji.isEmpty ? "" : sp.emoji + " ") + sp.name
+        }
+        return base
     }
 }
 
@@ -241,8 +296,8 @@ struct CommandField: NSViewRepresentable {
         }
         func control(_ control: NSControl, textView: NSTextView, doCommandBy sel: Selector) -> Bool {
             switch sel {
-            case #selector(NSResponder.moveUp(_:)): parent.onMove(-1); return true
-            case #selector(NSResponder.moveDown(_:)): parent.onMove(1); return true
+            case #selector(NSResponder.moveUp(_:)), #selector(NSResponder.moveBackward(_:)): parent.onMove(-1); return true
+            case #selector(NSResponder.moveDown(_:)), #selector(NSResponder.moveForward(_:)): parent.onMove(1); return true
             case #selector(NSResponder.insertNewline(_:)):
                 if let f = control as? NSTextField, f.stringValue != parent.text, parent.completion != nil { parent.text = f.stringValue }
                 parent.onEnter(NSEvent.modifierFlags); return true

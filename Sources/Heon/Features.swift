@@ -366,6 +366,15 @@ final class Peek: NSPanel, WKNavigationDelegate {
     override func keyDown(with e: NSEvent) {
         if e.keyCode == 36, e.modifierFlags.contains(.command) { keep() } else { super.keyDown(with: e) }
     }
+    /// ⌘O (ou ⌘Entrée) : la page devient un onglet de l'espace.
+    override func performKeyEquivalent(with e: NSEvent) -> Bool {
+        if Self.isOpenShortcut(e) { keep(); return true }
+        return super.performKeyEquivalent(with: e)
+    }
+    static func isOpenShortcut(_ e: NSEvent) -> Bool {
+        let m = e.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        return m == .command && (e.charactersIgnoringModifiers?.lowercased() == "o" || e.keyCode == 36)
+    }
     override func close() {
         webView.stopLoading()
         super.close()
@@ -391,7 +400,7 @@ struct PeekBar: View {
             Spacer().frame(width: 60)
             Text(peek.webView.url?.host ?? "").font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
             Spacer()
-            Button(T("Ouvrir en onglet")) { peek.keep() }.controlSize(.small).keyboardShortcut(.return, modifiers: .command)
+            Button(T("Ouvrir en onglet  ⌘O")) { peek.keep() }.controlSize(.small).keyboardShortcut(.return, modifiers: .command)
         }
         .padding(.horizontal, 10)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -431,6 +440,11 @@ final class LittleWindow: NSPanel {
     }
     override func close() { webView.stopLoading(); super.close(); LittleWindow.all.removeAll { $0 === self } }
     override func cancelOperation(_ sender: Any?) { close() }
+    /// ⌘O : la page passe dans un onglet de l'espace actuel.
+    override func performKeyEquivalent(with e: NSEvent) -> Bool {
+        if Peek.isOpenShortcut(e) { openInHeon(spaceId: nil); return true }
+        return super.performKeyEquivalent(with: e)
+    }
 
     /// « Ouvrir dans Héon » : la page passe dans un onglet de l'espace choisi.
     func openInHeon(spaceId: String?) {
@@ -469,7 +483,7 @@ struct LittleBar: View {
                 ForEach(Store.shared.state.spaces.filter { !$0.isPrivate }) { sp in
                     Button((sp.emoji.isEmpty ? "" : sp.emoji + " ") + sp.name) { win.openInHeon(spaceId: sp.id) }
                 }
-            } label: { Text(T("Ouvrir dans Héon")) } primaryAction: { win.openInHeon(spaceId: nil) }
+            } label: { Text(T("Ouvrir dans Héon  ⌘O")) } primaryAction: { win.openInHeon(spaceId: nil) }
                 .menuStyle(.borderedButton).fixedSize().controlSize(.small)
         }
         .padding(.horizontal, 10)

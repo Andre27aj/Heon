@@ -9,6 +9,8 @@ import HeonCore
 @Observable
 final class TabRuntime {
     var loading = false
+    var warmedAt: Double = 0          // préparé en arrière-plan (survol, lancement) : compte comme un usage pour la veille
+    var warm = false                  // préparé mais pas encore affiché : refermé tout seul s'il n'est pas ouvert
     var progress: Double = 0
     var canBack = false
     var canForward = false
@@ -153,6 +155,28 @@ final class WebEngine: NSObject {
         return v
     }
 
+    /// Prépare un onglet en arrière-plan (survol, lancement), son coupé jusqu'à l'affichage : le clic l'affiche aussitôt.
+    /// Au plus 3 réveils par 5 s (survol rapide de la liste), comme la version Electron.
+    private var warmBudget = (n: 0, t: Date.distantPast)
+    /// Pas ouvert dans le délai (`closeAfter`, en secondes) : la page préparée est refermée (l'onglet reste en veille).
+    func warm(_ id: String, force: Bool = false, closeAfter: TimeInterval = 30) {
+        guard views[id] == nil, let t = Store.shared.tab(id), t.url.hasPrefix("http") else { return }
+        if !force {
+            if Date().timeIntervalSince(warmBudget.t) > 5 { warmBudget = (0, Date()) }
+            warmBudget.n += 1
+            if warmBudget.n > 3 { return }
+        }
+        view(for: id, hold: true)
+        let r = runtime(id)
+        r.warmedAt = nowMs()
+        r.warm = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + closeAfter) { [weak self] in
+            guard let self, r.warm, self.views[id] != nil, !AppDelegate.shared.visibleIds.contains(id) else { return }
+            self.destroy(id)
+            r.warm = false
+        }
+    }
+
     /// Une fenêtre ouverte par la page (window.open, target=_blank) : WebKit fournit la configuration.
     func makePopup(configuration: WKWebViewConfiguration, id: String) -> HeonWebView {
         let v = HeonWebView(frame: .zero, configuration: configuration)
@@ -254,6 +278,7 @@ final class WebEngine: NSObject {
 
     /// Médias d'un onglet ouvert en arrière-plan : en attente jusqu'à son affichage.
     func release(_ id: String) {
+        runtime(id).warm = false
         guard let v = views[id] else { return }
         v.setAllMediaPlaybackSuspended(false)
         emit(v, "arco-media:hold", false)
@@ -579,7 +604,8 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
             }
             replyHandler(nil, nil)
         case "peek:request":
-            if let href = args.first as? String, href.hasPrefix("http") { engine.host?.openPeek(url: href, from: v.tabId) }
+            // appui long seulement : le bouton de la souris doit encore être enfoncé (sinon c'était un simple clic)
+            if let href = args.first as? String, href.hasPrefix("http"), NSEvent.pressedMouseButtons & 1 != 0 { engine.host?.openPeek(url: href, from: v.tabId) }
             replyHandler(nil, nil)
         case "main-world":
             if let code = args.first as? String { v.evaluateJavaScript(code, in: frame, in: .page) { _ in } }

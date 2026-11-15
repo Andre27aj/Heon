@@ -44,6 +44,8 @@ final class WindowModel {
     var anchor: String?
     var draggingTab: String?         // onglet en cours de glisser (zone « split view » sur la page)
     var fullscreen = false
+    var trafficLights = true
+    var splitPicker = false          // barre de commande ouverte pour choisir l'onglet du split view         // pastilles de la fenêtre affichées (place réservée en haut de la sidebar)
 
     init(spaceId: String) { self.spaceId = spaceId }
     var activeId: String? { activeBySpace[spaceId] }
@@ -105,7 +107,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         super.init(window: w)
         w.delegate = self
         w.controller = self
-        for (k, v) in store.state.activeTabBySpace { if let v { model.activeBySpace[k] = v } }
+        // au lancement, aucune page n'est ouverte : on choisit dans la sidebar (comme avant)
         // onglets récents : du plus récemment utilisé au plus ancien
         recentOrder = store.state.allTabIds.sorted { (store.tab($0)?.lastActive ?? 0) > (store.tab($1)?.lastActive ?? 0) }
         build()
@@ -125,10 +127,12 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         backdropHost = NSHostingView(rootView: env(AnyView(SpaceBackdrop())))
         sidebarHost = NSHostingView(rootView: env(AnyView(SidebarView())))
         sidebarHost.sizingOptions = []
-        emptyHost = NSHostingView(rootView: env(AnyView(EmptyState())))
-        crashHost = NSHostingView(rootView: env(AnyView(SadTab())))
+        emptyHost = HideableHostingView(rootView: env(AnyView(EmptyState())))
+        crashHost = HideableHostingView(rootView: env(AnyView(SadTab())))
         overlayHost = PassthroughHostingView(rootView: env(AnyView(OverlayLayer())))
         overlayHost.sizingOptions = []
+        // pas de marge de la barre de titre : la rangée du haut de la sidebar est celle des pastilles (comme avant)
+        for h in [backdropHost!, sidebarHost!, emptyHost!, crashHost!, overlayHost!] { h.safeAreaRegions = [] }
         for v in [emptyHost!, crashHost!] {
             v.wantsLayer = true
             v.layer?.cornerRadius = 10
@@ -180,6 +184,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     func layout(animated: Bool = false) {
         let b = root.bounds
         guard b.width > 0 else { return }
+        let fs = window?.styleMask.contains(.fullScreen) ?? false
+        if model.fullscreen != fs { model.fullscreen = fs }
         backdropHost.frame = b
         overlayHost.frame = b
         let g = model.fullscreen ? 0 : Self.gap
@@ -233,7 +239,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     /// Pastilles de la fenêtre centrées dans la rangée du haut de la sidebar (comme Arc / l'ancienne version).
     func positionTrafficLights() {
         guard let w = window, let close = w.standardWindowButton(.closeButton), let titlebar = close.superview,
-              let container = titlebar.superview, !model.fullscreen else { return }
+              let container = titlebar.superview, !model.fullscreen else {
+            if model.trafficLights { model.trafficLights = false }
+            return
+        }
         let h = Self.topHeight
         container.frame = NSRect(x: 0, y: w.frame.height - h, width: container.frame.width, height: h)
         titlebar.frame = container.bounds
@@ -243,6 +252,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
             b.setFrameOrigin(NSPoint(x: 16 + CGFloat(i) * 20, y: (h - b.frame.height) / 2))
             b.isHidden = !show
         }
+        if model.trafficLights != show { model.trafficLights = show }
     }
 
     private func resizeSidebar(_ dx: CGFloat) {
@@ -358,6 +368,14 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         } else { select(id) }
     }
 
+    /// Ouvre une adresse à côté de l'onglet actuel (split view).
+    func openBeside(_ url: String) {
+        guard let a = activeTab else { open(url); return }
+        let id = store.createTab(url: url, spaceId: model.spaceId, after: a)
+        store.mutate { $0.split = Split(a: a, b: id) }
+        select(id)
+    }
+
     func reload(_ id: String? = nil) {
         guard let id = id ?? activeTab else { return }
         if let v = engine.existing(id) {
@@ -367,8 +385,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
 
     func closeActive() {
         if model.selection.count > 1 { closeMany(Array(model.selection)); return }
-        guard let id = activeTab else { window?.performClose(nil); return }
-        close(id)
+        if let id = activeTab { close(id) }
     }
     func close(_ id: String) {
         if store.state.isPinnedLike(id) {
@@ -394,17 +411,15 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
             for _ in 0..<n { if let id = Store.shared.reopen() { self?.select(id) } }
         }
     }
-    /// Après une fermeture : l'onglet utilisé juste avant (dans l'espace), sinon le voisin dans la sidebar.
+    /// Après une fermeture (comme la version Electron) : l'onglet déjà ouvert utilisé le plus récemment
+    /// dans l'espace (ou les favoris) ; s'il n'y en a pas, aucun : page vide. Jamais un onglet en veille.
     private func selectNeighbor(of id: String) {
-        let inSpace = Set(store.state.spaceTabIds(model.spaceId) + store.state.favorites)
-        if let prev = recentOrder.first(where: { $0 != id && inSpace.contains($0) && store.tab($0) != nil && engine.existing($0) != nil }) {
-            model.activeBySpace[model.spaceId] = prev; return
+        let pool = (store.state.spaceTabIds(model.spaceId) + store.state.favorites).filter {
+            $0 != id && store.tab($0) != nil && engine.existing($0) != nil
         }
-        let order = store.state.visibleOrder()
-        if let i = order.firstIndex(of: id) {
-            let n = order.indices.contains(i + 1) ? order[i + 1] : (i > 0 ? order[i - 1] : nil)
-            model.activeBySpace[model.spaceId] = n == id ? nil : n
-        } else { model.activeBySpace[model.spaceId] = nil }
+        let next = pool.max { (store.tab($0)?.lastActive ?? 0) < (store.tab($1)?.lastActive ?? 0) }
+        model.activeBySpace[model.spaceId] = next
+        if let next { store.touch { $0.tabs[next]?.lastActive = nowMs() } }
     }
 
     // ---------- aperçus (⌃Tab) ----------
@@ -545,6 +560,12 @@ final class PaneView: NSView {
         a.timingFunction = CAMediaTimingFunction(name: .easeOut)
         clip.layer?.add(a, forKey: "fade")
     }
+}
+
+/// NSHostingView répond aux clics même cachée : la page vide / l'onglet planté, cachés au-dessus de la page,
+/// volaient le relâchement du clic (lien jamais suivi, « appui long » → Peek). Cachée = transparente aux clics.
+final class HideableHostingView<V: View>: NSHostingView<V> {
+    override func hitTest(_ point: NSPoint) -> NSView? { isHidden ? nil : super.hitTest(point) }
 }
 
 /// Surcouche SwiftUI qui laisse passer les clics là où elle n'affiche rien.

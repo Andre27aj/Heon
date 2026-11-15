@@ -59,6 +59,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WebHost, NSMenuDelegat
         for u in pendingURLs { open(external: u) }
         pendingURLs = []
         startTimers()
+        // les 4 onglets utilisés le plus récemment se préparent en silence : le premier clic les affiche aussitôt
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [self] in
+            let sid = main.model.spaceId
+            let ids = (store.state.spaceTabIds(sid) + store.state.favorites).filter { store.tab($0) != nil }
+                .sorted { (store.tab($0)?.lastActive ?? 0) > (store.tab($1)?.lastActive ?? 0) }.prefix(4)
+            for (i, id) in ids.enumerated() { DispatchQueue.main.asyncAfter(deadline: .now() + Double(i) * 0.4) { self.engine.warm(id, force: true, closeAfter: 120) } }
+        }
         Migration.runIfNeeded()
         LiveFolders.shared.start()
         LiveCalendar.shared.start()
@@ -238,18 +245,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WebHost, NSMenuDelegat
     }
 
     // MARK: actions
-    @objc func newTab() { main.model.overlay = .command(editURL: false) }
+    @objc func newTab() {
+        let c = main
+        if c.model.overlay == .command(editURL: false) && !c.model.splitPicker { c.model.overlay = .none; return }
+        c.model.splitPicker = false
+        c.model.overlay = .command(editURL: false)
+    }
     @objc func editURL() {
         guard main.activeTab != nil else { return newTab() }
         main.model.overlay = .command(editURL: true)
     }
     @objc func closeTab() {
         if let k = NSApp.keyWindow, !(k is HeonWindow) { k.performClose(nil); return }
-        if main.model.overlay != .none { main.model.overlay = .none; return }
-        main.closeActive()
+        let c = main
+        if c.model.overlay != .none { c.model.overlay = .none; return }
+        if c.model.findVisible { c.model.findVisible = false; return }
+        if c.model.selection.count > 1 { c.closeMany(Array(c.model.selection)); return }
+        if let id = c.activeTab { c.close(id) }
     }
     @objc func reopenTab() { if let id = store.reopen() { main.select(id) } }
-    @objc func togglePin() { if let id = main.activeTab { store.togglePin(id); Tips.shown("pin") } }
+    @objc func togglePin() {
+        guard let id = main.activeTab, let loc = store.state.locate(id) else { return }
+        withAnimation(.spring(duration: 0.3)) { store.togglePin(id) }
+        main.model.show(loc.zone == .today ? T("Onglet épinglé") : T("Onglet désépinglé"), seconds: 1.6)
+        Tips.shown("pin")
+    }
     @objc func reload() { main.reload() }
     @objc func hardReload() { main.activeWebView?.reloadFromOrigin() }
     @objc func goBack() { main.activeWebView?.goBack() }
@@ -334,22 +354,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WebHost, NSMenuDelegat
         store.mutate { s in if let i = s.spaceIndex(sid) { s.spaces[i].pinned.insert(.folder(Folder(name: T("Nouveau dossier"))), at: 0) } }
     }
     @objc func splitAction() {
-        guard let id = main.activeTab else { return }
-        if let s = store.state.split, s.a == id || s.b == id { store.mutate { $0.split = nil }; return }
-        split(with: id)
+        let c = main
+        if let id = c.activeTab, let s = store.state.split, s.a == id || s.b == id { store.mutate { $0.split = nil }; return }
+        // comme avant : on choisit l'onglet (ou l'adresse) à ouvrir à côté
+        c.model.splitPicker = c.activeTab != nil
+        c.model.overlay = .command(editURL: false)
     }
     /// Split view : l'onglet donné à côté de l'onglet actif (ou du suivant).
-    func split(with id: String) {
-        guard let a = main.activeTab, a != id else {
-            let order = store.state.visibleOrder()
-            if let i = order.firstIndex(of: id), order.count > 1 { split(id, order[(i + 1) % order.count]) }
-            return
-        }
-        split(a, id)
-    }
+    func split(with id: String) { splitWith(id) }
     func split(_ a: String, _ b: String) {
         store.mutate { $0.split = Split(a: a, b: b) }
-        main.select(a)
+        main.select(b)
         Tips.shown("split")
     }
     @objc func toggleReader() { if let v = main.activeWebView { Reader.toggle(v) } }
@@ -545,7 +560,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WebHost, NSMenuDelegat
         m.resume()
         memory = m
     }
-    private var visibleIds: Set<String> {
+    var visibleIds: Set<String> {
         var s = Set<String>()
         for c in windows {
             if let a = c.model.activeId { s.insert(a) }
@@ -564,7 +579,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WebHost, NSMenuDelegat
                 let rt = engine.runtime(id)
                 if rt.playing || rt.camera || rt.microphone { continue }
                 if store.rules.isKeepAlive(t.url, extra: store.settings.keepAlive) { continue }
-                if now - t.lastActive > sleepMs { engine.destroy(id) }
+                if now - max(t.lastActive, rt.warmedAt) > sleepMs { engine.destroy(id) }
             }
         }
         // archivage des onglets du jour inactifs
@@ -721,54 +736,129 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WebHost, NSMenuDelegat
         NSApp.mainMenu = m
     }
 
-    /// Actions proposées dans la barre de commande (« > »).
+    /// Actions mises en avant quand ⌘T est vide (comme avant).
+    var featuredActions: Set<String> {
+        var f: Set<String> = ["act-new-space", "act-archive"]
+        if main.activeTab != nil { f.insert("act-split") }
+        if !store.state.importedArc { f.insert("act-import-arc") }
+        return f
+    }
+
+    /// Actions de la barre de commande (« > » pour n'afficher qu'elles) : même liste que la version Electron.
     func commandActions() -> [CmdItem] {
         func a(_ id: String, _ icon: String, _ title: String, _ sc: String = "", _ fn: @escaping () -> Void) -> CmdItem {
             CmdItem(id: "act-" + id, icon: .symbol(icon), title: title, badge: shortcuts.label(id, fallback: sc), run: fn)
         }
-        var out = [
+        let c = main
+        let id = c.activeTab
+        let t = store.tab(id)
+        let loc = id.flatMap { store.state.locate($0) }
+        let splitShown = id.map { i in store.state.split.map { $0.a == i || $0.b == i } ?? false } ?? false
+        var list = [
+            a("new-space", "plus.square.on.square", T("Nouvel espace"), "⌃⌘N") { self.newSpace() },
+            a("split", "rectangle.split.2x1", splitShown ? T("Quitter le split view") : T("Split view"), "⌃⇧=") { self.splitAction() },
+            a("archive", "archivebox", T("Archive et historique"), "⌘Y") { self.openLibrary() },
+            a("import-arc", "square.and.arrow.down", T("Importer depuis Arc")) { self.importArc() },
+            a("new-folder", "folder.badge.plus", T("Nouveau dossier"), "⌥⌘N") { self.newFolder() },
+            a("toggle-sidebar", "sidebar.left", T("Afficher/masquer la sidebar"), "⌘S") { self.toggleSidebar() },
+            a("edit-space", "square.on.circle", T("Modifier l’espace")) { self.editSpace(c.model.spaceId) },
+            a("appearance", "paintpalette", T("Apparence : couleurs et fond d’écran de l’espace")) { self.editSpace(c.model.spaceId) },
             a("settings", "gearshape", T("Réglages"), "⌘,") { self.openSettings() },
-            a("addons", "puzzlepiece", T("Addons et sécurité"), "⇧⌘A") { self.openAddons() },
+            a("dark-site", "moon", T("Mode sombre pour ce site"), "⌥⌘D") { self.toggleDarkSite() },
+            a("dark-all", "moon.stars", T("Mode sombre pour tous les sites")) { self.toggleDarkAll() },
+            a("screenshot", "camera.viewfinder", T("Capture d’écran"), "⇧⌘2") { self.screenshot() },
+            a("shortcuts", "keyboard", T("Raccourcis clavier")) { self.openShortcuts() },
+            a("clear-data", "clock.arrow.circlepath", T("Effacer les données de navigation"), "⇧⌘⌫") { self.openClearData() },
+            a("addons", "bolt", T("Addons"), "⇧⌘A") { self.openAddons() },
+            a("new-private", "eye.slash", T("Nouvel espace privé"), "⇧⌘P") { self.newPrivateSpace() },
             a("passwords", "key", T("Mots de passe"), "⌥⌘P") { self.openPasswords() },
             a("pw-strong", "key.viewfinder", T("Générer un mot de passe fort (copié)")) {
                 let p = strongPassword(); NSPasteboard.general.clearContents(); NSPasteboard.general.setString(p, forType: .string)
-                self.main.model.toast = T("Mot de passe copié : {0}", p); self.clearToastLater(3)
+                c.model.show(T("Mot de passe copié : {0}", p), seconds: 3)
             },
-            a("archive", "clock.arrow.circlepath", T("Bibliothèque : archive, historique, captures"), "⌘Y") { self.openLibrary() },
+            a("import-browser", "square.and.arrow.down.on.square", T("Importer depuis un autre navigateur (Chrome, Safari…)")) { self.importBrowser() },
             a("downloads", "arrow.down.circle", T("Téléchargements"), "⌥⌘L") { self.openDownloads() },
-            a("new-space", "plus.square.on.square", T("Nouvel espace"), "⌃⌘N") { self.newSpace() },
-            a("new-private", "eye.slash", T("Nouvel espace privé"), "⇧⌘P") { self.newPrivateSpace() },
-            a("new-private-window", "eye.slash.circle", T("Fenêtre de navigation privée"), "⇧⌘N") { self.newPrivateWindow() },
-            a("new-folder", "folder.badge.plus", T("Nouveau dossier"), "⌥⌘N") { self.newFolder() },
-            a("live-github", "arrow.triangle.pull", T("Nouveau dossier vivant : pull requests GitHub")) { self.newLiveFolder(kind: "github", spaceId: self.main.model.spaceId) },
-            a("live-rss", "dot.radiowaves.up.forward", T("Nouveau dossier vivant : flux RSS")) { self.newLiveFolder(kind: "rss", spaceId: self.main.model.spaceId) },
-            a("live-youtube", "play.rectangle", T("Nouveau dossier vivant : chaîne YouTube")) { self.newLiveFolder(kind: "youtube", spaceId: self.main.model.spaceId) },
-            a("appearance", "paintpalette", T("Apparence de l’espace")) { self.editSpace(self.main.model.spaceId) },
-            a("split", "rectangle.split.2x1", T("Split view"), "⌃⇧=") { self.splitAction() },
-            a("reader", "doc.plaintext", T("Mode lecture"), "⌥⌘R") { self.toggleReader() },
-            a("dark-site", "moon", T("Mode sombre pour ce site"), "⌥⌘D") { self.toggleDarkSite() },
-            a("dark-all", "moon.stars", store.addons.darkAll ? T("Désactiver le mode sombre pour tous les sites") : T("Mode sombre pour tous les sites")) { self.toggleDarkAll() },
-            a("screenshot", "camera.viewfinder", T("Capture d’écran"), "⇧⌘2") { self.screenshot() },
-            a("translate", "character.bubble", T("Traduire la page"), "⌥⌘T") { self.translate() },
-            a("copy-url", "link", T("Copier le lien"), "⇧⌘C") { self.copyURL() },
-            a("share", "square.and.arrow.up", T("Partager la page")) { self.share() },
-            a("pin", "pin", T("Épingler / désépingler l’onglet"), "⌘D") { self.togglePin() },
-            a("clear-data", "trash", T("Effacer les données de navigation"), "⇧⌘⌫") { self.openClearData() },
-            a("shortcuts", "keyboard", T("Raccourcis clavier")) { self.openShortcuts() },
-            a("import-arc", "square.and.arrow.down", T("Importer depuis Arc")) { self.importArc() },
-            a("import-browser", "square.and.arrow.down.on.square", T("Importer depuis un autre navigateur")) { self.importBrowser() },
+            a("new-window", "macwindow", T("Nouvelle fenêtre"), "⌘N") { self.newWindowAction() },
+            a("new-private-window", "eye.slash.circle", T("Nouvelle fenêtre de navigation privée"), "⇧⌘N") { self.newPrivateWindow() },
             a("extensions", "puzzlepiece.extension", T("Extensions")) { self.openExtensions() },
-            a("default", "star", T("Faire de Héon le navigateur par défaut")) { self.makeDefaultBrowser() },
+            a("ext-store", "puzzlepiece.extension", T("Ajouter une extension du Chrome Web Store")) { self.openExtensions() },
+            a("link-settings", "link", T("Liens des autres apps (Little Héon, règles)")) { self.openSettings() },
+            a("reopen", "arrow.uturn.backward", T("Rouvrir l’onglet fermé"), "⇧⌘T") { self.reopenTab() },
+            a("clear-today", "archivebox", T("Effacer les onglets du jour")) { self.clearToday(c.model.spaceId) },
+            a("default", "globe", T("Définir comme navigateur par défaut")) { self.makeDefaultBrowser() },
             a("updates", "arrow.triangle.2.circlepath", T("Rechercher les mises à jour")) { self.checkUpdates() },
-            a("print", "printer", T("Imprimer"), "⌘P") { self.print() },
+            a("live-github", "arrow.triangle.pull", T("Nouveau dossier vivant : pull requests GitHub")) { self.newLiveFolder(kind: "github", spaceId: c.model.spaceId) },
+            a("live-rss", "dot.radiowaves.up.forward", T("Nouveau dossier vivant : flux RSS")) { self.newLiveFolder(kind: "rss", spaceId: c.model.spaceId) },
+            a("live-youtube", "play.rectangle", T("Nouveau dossier vivant : chaîne YouTube")) { self.newLiveFolder(kind: "youtube", spaceId: c.model.spaceId) },
             a("welcome", "hand.wave", T("Bienvenue dans Héon (raccourcis)")) { self.showWelcome() },
         ]
-        if AI.shared.available {
-            out.append(a("ai-tidy", "sparkles", T("Ranger les onglets du jour (IA)")) { self.tidyWithAI(self.main.model.spaceId) })
-            out.append(a("ai-page", "sparkles", T("Demander à la page (IA)")) { self.askPage(nil) })
-            out.append(a("ai-rename", "sparkles", T("Renommer les onglets du jour (IA)")) { AI.shared.rename(spaceId: self.main.model.spaceId, in: self.main) })
+        if let id, let t {
+            let web = t.url.hasPrefix("http")
+            list += [
+                a("copy-url", "link", T("Copier le lien"), "⇧⌘C") { self.copyURL() },
+                a("pin", "pin", loc?.zone == .today ? T("Épingler l’onglet") : T("Désépingler l’onglet"), "⌘D") { self.togglePin() },
+                a("fav", "star", loc?.zone == .fav ? T("Retirer des favoris") : T("Ajouter aux favoris")) { self.toggleFav(id) },
+                a("dup", "plus.square.on.square", T("Dupliquer l’onglet")) { c.open(t.url, background: true, after: id) },
+                a("rename", "pencil", T("Renommer l’onglet")) {
+                    if let n = AppDelegate.prompt(T("Nom de l’onglet"), value: self.store.label(id)) { self.store.mutate { $0.tabs[id]?.customTitle = n.isEmpty ? nil : n } }
+                },
+                a("find", "magnifyingglass", T("Rechercher dans la page"), "⌘F") { self.find() },
+                a("print", "printer", T("Imprimer"), "⌘P") { self.print() },
+            ]
+            if web {
+                list += [
+                    a("share", "square.and.arrow.up", T("Partager… (AirDrop, Messages, Mail…)")) { self.share() },
+                    a("reader", "doc.plaintext", T("Mode lecture"), "⌥⌘R") { self.toggleReader() },
+                    a("translate", "character.bubble", T("Traduire la page"), "⌥⌘T") { self.translate() },
+                    a("boost", "paintbrush", T("Booster {0} (CSS / JS perso)", URLs.hostOf(t.url))) { self.editBoost(URLs.hostOf(t.url)) },
+                    a("peek", "rectangle.on.rectangle", T("Ouvrir dans Peek")) { self.openPeek(url: t.url, from: id) },
+                ]
+            }
+            list += [
+                a("devtools", "hammer", T("Outils de développement"), "⌥⌘I") { self.devTools() },
+                a("system-browser", "safari", T("Ouvrir dans le navigateur système")) { if let u = URL(string: t.url) { NSWorkspace.shared.open(u) } },
+            ]
         }
-        return out
+        if AI.shared.available {
+            list += [
+                a("ai-tidy", "sparkles", T("Ranger les onglets du jour (IA)")) { self.tidyWithAI(c.model.spaceId) },
+                a("ai-page", "sparkles", T("Demander à la page (IA)")) { self.askPage(nil) },
+                a("ai-rename", "sparkles", T("Renommer les onglets du jour (IA)")) { AI.shared.rename(spaceId: c.model.spaceId, in: c) },
+            ]
+        }
+        for sp in store.state.spaces where sp.id != c.model.spaceId && !sp.isPrivate {
+            list.append(a("space-" + sp.id, "square.on.circle", T("Aller à l’espace {0}", sp.name)) { c.switchSpace(sp.id) })
+        }
+        return list
+    }
+
+    func toggleFav(_ id: String) {
+        guard let loc = store.state.locate(id) else { return }
+        withAnimation(.spring(duration: 0.3)) {
+            if loc.zone == .fav { store.mutate { $0.moveTab(id, to: Target(zone: .pinned, spaceId: main.model.spaceId)) } }
+            else { store.mutate { $0.moveTab(id, to: Target(zone: .fav)) } }
+        }
+    }
+    /// Onglet de l'archive : retiré de l'archive et rouvert dans les onglets du jour.
+    func restoreArchived(_ e: ArchiveEntry) {
+        let c = main
+        let t = Tab(url: e.url, title: e.title)
+        store.mutate { s in
+            s.archive.removeAll { $0 == e }
+            var tab = t
+            tab.favicon = e.favicon
+            s.tabs[t.id] = tab
+            if let i = s.spaceIndex(c.model.spaceId) { s.spaces[i].today.insert(t.id, at: 0) }
+        }
+        c.select(t.id)
+    }
+    /// Split view avec un onglet : l'onglet actuel à gauche, l'autre à droite (et affiché).
+    func splitWith(_ other: String) {
+        let c = main
+        guard store.tab(other) != nil else { return }
+        guard let act = c.activeTab, act != other else { c.select(other); return }
+        store.mutate { $0.split = Split(a: act, b: other) }
+        c.select(other)
     }
 
     // MARK: petites aides

@@ -111,17 +111,20 @@ struct CCButton: View {
 struct EmptyState: View {
     @Environment(WindowModel.self) var model
     @Environment(Store.self) var store
+    /// Sobre : pas de logo ni de nom, juste la carte translucide et le raccourci, discret.
     var body: some View {
+        let theme = SpaceTheme.of(store.space(model.spaceId))
         ZStack {
-            Color.clear
-            VStack(spacing: 10) {
-                Text(store.space(model.spaceId)?.emoji.nilIfEmpty ?? "✦").font(.system(size: 40))
-                Text(store.space(model.spaceId)?.name ?? "Héon").font(.system(size: 20, weight: .semibold))
-                Text(T("⌘T pour ouvrir un onglet ou chercher")).foregroundStyle(.secondary)
+            Rectangle().fill(theme.dark ? Color.black.opacity(0.12) : Color.white.opacity(0.28))
+            HStack(spacing: 6) {
+                Text("⌘ T").font(.system(size: 11.5, weight: .medium))
+                    .padding(.horizontal, 6).padding(.vertical, 2)
+                    .background(RoundedRectangle(cornerRadius: 5).fill(theme.text.opacity(0.08)))
+                Text(T("pour ouvrir quelque chose")).font(.system(size: 12.5))
             }
-            .foregroundStyle(SpaceTheme.of(store.space(model.spaceId)).text)
-            .environment(\.colorScheme, SpaceTheme.of(store.space(model.spaceId)).dark ? .dark : .light)
+            .foregroundStyle(theme.text.opacity(0.45))
         }
+        .environment(\.colorScheme, theme.dark ? .dark : .light)
     }
 }
 
