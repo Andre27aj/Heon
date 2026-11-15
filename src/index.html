@@ -4,12 +4,13 @@
     <meta charset="utf-8" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https: data: blob:; font-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https: data: blob:; font-src 'self' data:; media-src blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'"
     />
     <title>Héon</title>
     <link rel="stylesheet" href="styles.css" />
   </head>
   <body>
+    <div id="backdrop" aria-hidden="true"><div class="bd-media"></div><div class="bd-tint"></div></div>
     <div id="app">
       <aside id="sidebar">
         <div class="sb-top">

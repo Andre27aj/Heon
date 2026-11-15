@@ -96,6 +96,9 @@ async function init() {
   applySidebar();
   render();
   setTimeout(warmFrequentSites, 1500);
+  setTimeout(bgCleanup, 15e3);
+  document.addEventListener('visibilitychange', () => syncBgVideo());
+  matchMedia('(prefers-reduced-motion: reduce)').addEventListener('change', () => syncBgVideo());
   autoArchive();
   setInterval(autoArchive, 60e3);
   setInterval(sleepIdle, 3 * 60e3);
@@ -409,9 +412,70 @@ function render() {
 }
 
 function applyTheme() {
-  const { r, g, b } = C.hexToRgb(space().color);
-  document.documentElement.style.setProperty('--space-rgb', `${r}, ${g}, ${b}`);
-  document.body.classList.toggle('dark', C.isDark(space().color));
+  paintLook(space().color, space().look);
+}
+
+// ---------------------------------------------------------------------------
+// Apparence de l'espace : couleur ou dégradé (animé ou non), intensité de la teinte,
+// fond image / GIF / vidéo (#backdrop, derrière toute l'interface), texte clair ou sombre.
+// ---------------------------------------------------------------------------
+const bgUrls = new Map(); // fichier → Promise<URL blob:>
+const reduceMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+function bgUrl(file) {
+  if (!bgUrls.has(file))
+    bgUrls.set(
+      file,
+      A.bg
+        .read(file)
+        .then((r) => (r && r.data ? URL.createObjectURL(new Blob([r.data], { type: r.mime })) : null))
+        .catch(() => null)
+    );
+  return bgUrls.get(file);
+}
+
+function paintLook(color, look) {
+  const l = C.sanitizeLook(look);
+  const root = document.documentElement.style;
+  const a = C.hexToRgb(color);
+  const b = C.hexToRgb(l.grad || color);
+  root.setProperty('--space-rgb', `${a.r}, ${a.g}, ${a.b}`);
+  root.setProperty('--space2-rgb', `${b.r}, ${b.g}, ${b.b}`);
+  root.setProperty('--tint', String(l.tint));
+  document.body.classList.toggle('dark', C.lookDark(color, l));
+  document.body.classList.toggle('has-bg', !!l.bg);
+  document.body.classList.toggle('flow', l.anim);
+  const bd = $('#backdrop');
+  bd.style.setProperty('--blur', (l.bg ? l.bg.blur : 0) + 'px');
+  bd.style.setProperty('--dim', String(l.bg ? l.bg.dim : 0));
+  const key = l.bg ? l.bg.file : '';
+  if (bd.dataset.file === key) return;
+  bd.dataset.file = key;
+  const media = bd.querySelector('.bd-media');
+  if (!l.bg) return media.replaceChildren();
+  bgUrl(l.bg.file).then((url) => {
+    if (bd.dataset.file !== key) return;
+    if (!url) return media.replaceChildren();
+    let el;
+    if (l.bg.kind === 'video') {
+      el = document.createElement('video');
+      Object.assign(el, { muted: true, defaultMuted: true, loop: true, playsInline: true, src: url });
+      el.addEventListener('loadeddata', () => syncBgVideo(el), { once: true });
+    } else el = h('img', { src: url, alt: '' });
+    media.replaceChildren(el);
+  });
+}
+
+// vidéo de fond : tourne seulement quand la fenêtre est visible (batterie), jamais avec « réduire les animations »
+function syncBgVideo(v = $('#backdrop video')) {
+  if (!v) return;
+  if (!document.hidden && !reduceMotion()) v.play().catch(() => {});
+  else v.pause();
+}
+
+// fichiers de fond encore utilisés : le reste est supprimé (fond remplacé, espace supprimé)
+function bgCleanup() {
+  if (PRIVATE_WIN) return;
+  A.bg.gc(state.spaces.map((sp) => sp.look && sp.look.bg && sp.look.bg.file).filter(Boolean));
 }
 
 function applySidebar() {
@@ -1723,13 +1787,12 @@ function deleteSpace(id) {
 function editSpace(id) {
   const existing = id ? C.getSpace(state, id) : null;
   const draft = existing
-    ? { name: existing.name, emoji: existing.emoji, color: existing.color, isolated: !!existing.isolated }
-    : { name: '', emoji: '', color: C.PALETTE[state.spaces.length % C.PALETTE.length].hex, isolated: false };
+    ? { name: existing.name, emoji: existing.emoji, color: existing.color, isolated: !!existing.isolated, look: C.sanitizeLook(existing.look) }
+    : { name: '', emoji: '', color: C.PALETTE[state.spaces.length % C.PALETTE.length].hex, isolated: false, look: C.sanitizeLook() };
 
   const preview = () => {
-    const { r, g, b } = C.hexToRgb(draft.color);
-    document.documentElement.style.setProperty('--space-rgb', `${r}, ${g}, ${b}`);
-    document.body.classList.toggle('dark', C.isDark(draft.color));
+    paintLook(draft.color, draft.look);
+    syncLook();
   };
   const name = h('input', { type: 'text', value: draft.name, placeholder: 'Travail, Perso, École…', maxlength: '40' });
   const emoji = h('input', { type: 'text', class: 'emoji', value: draft.emoji, placeholder: '🙂', maxlength: '8' });
@@ -1754,6 +1817,79 @@ function editSpace(id) {
   custom.addEventListener('input', () => pick(custom.value.toUpperCase()));
   sw.append(h('label', { class: 'swatch custom', title: 'Couleur personnalisée' }, custom));
 
+  // --- apparence : dégradé, intensité, fond, texte ---
+  const L = draft.look;
+  const range = (min, max, step, val, on) => {
+    const r = h('input', { type: 'range', min, max, step, value: String(val) });
+    r.addEventListener('input', () => {
+      on(Number(r.value));
+      preview();
+    });
+    return r;
+  };
+  const segOf = (opts, get, set) => {
+    const el = h('div', { class: 'seg look-seg' });
+    for (const [v, label] of opts) {
+      const b = h('button', { dataset: { v } }, label);
+      b.addEventListener('click', () => {
+        set(v);
+        preview();
+      });
+      el.append(b);
+    }
+    el.sync = () => $$('button', el).forEach((b) => b.classList.toggle('on', b.dataset.v === get()));
+    return el;
+  };
+  const grad2 = h('input', { type: 'color', value: L.grad || '#F3A9C6' });
+  grad2.addEventListener('input', () => {
+    L.grad = grad2.value.toUpperCase();
+    preview();
+  });
+  const fill = segOf(
+    [['plain', 'Uni'], ['grad', 'Dégradé'], ['flow', 'Dégradé animé']],
+    () => (!L.grad ? 'plain' : L.anim ? 'flow' : 'grad'),
+    (v) => {
+      L.grad = v === 'plain' ? '' : L.grad || grad2.value.toUpperCase();
+      L.anim = v === 'flow';
+    }
+  );
+  const gradPick = h('label', { class: 'swatch custom look-grad', title: 'Seconde couleur du dégradé' }, grad2);
+  const tint = range(30, 100, 1, Math.round(L.tint * 100), (v) => (L.tint = v / 100));
+  const bgName = h('span', { class: 'muted look-bg-name' });
+  const bgPick = h('button', { class: 'btn' }, 'Choisir une image ou une vidéo…');
+  const bgDel = h('button', { class: 'btn' }, 'Retirer');
+  bgPick.addEventListener('click', async () => {
+    const r = await A.bg.pick();
+    if (!r) return;
+    if (r.error) return toast(r.error, { ms: 3000 });
+    L.bg = { file: r.file, kind: r.kind, blur: L.bg ? L.bg.blur : 0, dim: L.bg ? L.bg.dim : 0.15 };
+    preview();
+  });
+  bgDel.addEventListener('click', () => {
+    L.bg = null;
+    preview();
+  });
+  const blur = range(0, 40, 1, L.bg ? L.bg.blur : 0, (v) => L.bg && (L.bg.blur = v));
+  const dim = range(0, 80, 1, Math.round((L.bg ? L.bg.dim : 0.15) * 100), (v) => L.bg && (L.bg.dim = v / 100));
+  const bgOpts = h('div', { class: 'look-bg-opts' }, h('label', null, 'Flou', blur), h('label', null, 'Assombrir', dim));
+  const text = segOf(
+    [['auto', 'Auto'], ['light', 'Clair'], ['dark', 'Sombre']],
+    () => L.theme,
+    (v) => (L.theme = v)
+  );
+  function syncLook() {
+    fill.sync();
+    text.sync();
+    gradPick.style.display = L.grad ? '' : 'none';
+    bgDel.style.display = L.bg ? '' : 'none';
+    bgOpts.style.display = L.bg ? '' : 'none';
+    bgName.textContent = L.bg ? (L.bg.kind === 'video' ? 'Vidéo' : /\.gif$/.test(L.bg.file) ? 'GIF animé' : 'Image') : 'Aucun';
+    if (L.bg) {
+      blur.value = String(L.bg.blur);
+      dim.value = String(Math.round(L.bg.dim * 100));
+    }
+  }
+
   const iso = addonRow(
     '🔒',
     'Profil séparé',
@@ -1770,12 +1906,13 @@ function editSpace(id) {
     const e = emoji.value.trim();
     if (existing) {
       const wasIsolated = !!existing.isolated;
-      Object.assign(existing, { name: n, emoji: e, color: draft.color, isolated: draft.isolated });
+      Object.assign(existing, { name: n, emoji: e, color: draft.color, isolated: draft.isolated, look: C.sanitizeLook(draft.look) });
       // retour au profil commun : on efface les données du profil séparé
       if (wasIsolated && !draft.isolated) A.clearPartition(`persist:space-${existing.id}`);
       if (wasIsolated !== draft.isolated) toast(draft.isolated ? 'Profil séparé activé : reconnecte-toi aux sites de cet espace.' : 'Retour au profil commun.', { ms: 4500 });
     } else {
       const sp = C.createSpace(n, e, draft.color);
+      sp.look = C.sanitizeLook(draft.look);
       if (draft.isolated) sp.isolated = true;
       state.spaces.push(sp);
       setSpace(sp.id);
@@ -1801,10 +1938,14 @@ function editSpace(id) {
       field('Nom', name),
       field('Icône', h('div', { class: 'inline' }, emoji, emojiBtn)),
       field('Couleur', sw),
+      field('Remplissage', h('div', { class: 'inline look-fill' }, fill, gradPick)),
+      field('Intensité', h('div', { class: 'look-range' }, tint)),
+      field('Fond', h('div', { class: 'look-bg' }, h('div', { class: 'inline' }, bgPick, bgDel, bgName), bgOpts)),
+      field('Texte', text),
       existing && existing.private ? h('p', { class: 'lead' }, '🕶️ Espace privé : rien n’est gardé (historique, cookies, onglets). Tout disparaît à sa fermeture ou en quittant Héon.') : h('div', { class: 'addon-list' }, iso),
       h('div', { class: 'actions' }, del, cancel, ok)
     ),
-    { onClose: applyTheme }
+    { onClose: () => (applyTheme(), bgCleanup()) }
   );
   pick(draft.color);
   name.focus();
@@ -2495,6 +2636,7 @@ function actionList() {
     { label: 'Nouveau dossier', icon: 'folder', hint: k('⌥⌘N', ''), run: () => newFolder() },
     { label: 'Afficher/masquer la sidebar', icon: 'sidebar', hint: k('⌘S', 'Ctrl+S'), run: toggleSidebar },
     { label: 'Modifier l’espace', icon: 'space', run: () => editSpace(state.activeSpaceId) },
+    { label: 'Apparence : couleurs et fond d’écran de l’espace', icon: 'space', run: () => editSpace(state.activeSpaceId) },
     { label: 'Réglages', icon: 'settings', hint: k('⌘,', 'Ctrl+,'), run: openSettings },
     { label: 'Addons', icon: 'bolt', hint: k('⇧⌘A', 'Ctrl+Maj+A'), run: openAddons },
     { label: 'Nouvel espace privé', icon: 'space', hint: k('⇧⌘P', 'Ctrl+Maj+P'), run: newPrivateSpace },

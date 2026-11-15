@@ -1,6 +1,8 @@
 :root {
   --sbw: 250px;
   --space-rgb: 185, 169, 240;
+  --space2-rgb: 185, 169, 240;
+  --tint: 0.74;
   --fg: rgba(20, 16, 30, 0.88);
   --fg-dim: rgba(20, 16, 30, 0.5);
   --hover: rgba(255, 255, 255, 0.36);
@@ -34,11 +36,58 @@ body {
   cursor: default;
 }
 body {
-  background-color: rgba(var(--space-rgb), 0.74);
-  transition: background-color 0.35s ease;
+  background: linear-gradient(135deg, rgba(var(--space-rgb), var(--tint)), rgba(var(--space2-rgb), var(--tint)));
+  background-size: 100% 100%;
 }
 body:not(.mac) {
-  background-color: rgb(var(--space-rgb));
+  background: linear-gradient(135deg, rgb(var(--space-rgb)), rgb(var(--space2-rgb)));
+}
+/* dégradé animé : les deux couleurs glissent lentement */
+body.flow:not(.has-bg) {
+  background-image: linear-gradient(120deg, rgba(var(--space-rgb), var(--tint)), rgba(var(--space2-rgb), var(--tint)), rgba(var(--space-rgb), var(--tint)));
+  background-size: 300% 300%;
+  animation: heonFlow 22s ease-in-out infinite;
+}
+@keyframes heonFlow {
+  0%, 100% { background-position: 0% 30%; }
+  50% { background-position: 100% 70%; }
+}
+/* fond image / GIF / vidéo de l'espace, sous toute l'interface */
+body.has-bg {
+  background: #000;
+}
+#backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: -2;
+  pointer-events: none;
+  overflow: hidden;
+  display: none;
+}
+body.has-bg #backdrop {
+  display: block;
+}
+.bd-media > img,
+.bd-media > video {
+  position: absolute;
+  inset: calc(-2 * var(--blur, 0px));
+  width: calc(100% + 4 * var(--blur, 0px));
+  height: calc(100% + 4 * var(--blur, 0px));
+  object-fit: cover;
+  filter: blur(var(--blur, 0px));
+  animation: bdIn 0.5s ease;
+}
+.bd-tint {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(rgba(0, 0, 0, var(--dim, 0)), rgba(0, 0, 0, var(--dim, 0))),
+    linear-gradient(135deg, rgba(var(--space-rgb), calc(var(--tint) * 0.35)), rgba(var(--space2-rgb), calc(var(--tint) * 0.35)));
+}
+@keyframes bdIn {
+  from { opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  body.flow:not(.has-bg) { animation: none; }
 }
 button {
   font: inherit;
@@ -1043,6 +1092,20 @@ body.fullscreen .pane {
 }
 .actions .left {
   margin-right: auto;
+}
+/* fenêtre longue (ex. « Modifier l'espace ») : les boutons restent visibles en bas pendant le défilement */
+.modal > .actions {
+  position: sticky;
+  bottom: -22px;
+  margin: 18px -22px -22px;
+  padding: 12px 22px 22px;
+  /* même teinte que la fenêtre, mais presque opaque (3 couches) : le contenu ne se lit pas au travers */
+  background: linear-gradient(var(--s-bg), var(--s-bg)), linear-gradient(var(--s-bg), var(--s-bg)), var(--s-bg);
+  -webkit-backdrop-filter: blur(24px) saturate(1.6);
+  backdrop-filter: blur(24px) saturate(1.6);
+  box-shadow: 0 -12px 16px -12px rgba(0, 0, 0, 0.18);
+  border-top: 0.5px solid var(--s-line);
+  z-index: 5;
 }
 .stack {
   display: flex;
@@ -2459,4 +2522,38 @@ body.resizing .pane {
   .switcher {
     animation: none;
   }
+}
+
+/* ---------- apparence de l'espace (fenêtre « Modifier l'espace ») ---------- */
+.look-seg {
+  margin: 0;
+}
+.look-fill {
+  align-items: center;
+  gap: 10px;
+}
+.look-range input[type='range'],
+.look-bg-opts input[type='range'] {
+  width: 100%;
+  accent-color: rgb(var(--space-rgb));
+}
+.look-bg .inline {
+  align-items: center;
+  gap: 8px;
+}
+.look-bg-name {
+  font-size: 12px;
+}
+.look-bg-opts {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px 16px;
+  margin-top: 10px;
+}
+.look-bg-opts label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--s-dim);
 }

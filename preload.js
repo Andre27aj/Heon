@@ -28,6 +28,11 @@ contextBridge.exposeInMainWorld('arco', {
   platform: process.platform,
   load: () => ipcRenderer.invoke('state:load'),
   thumb: (wcId) => ipcRenderer.invoke('tab:thumb', wcId),
+  bg: {
+    pick: () => ipcRenderer.invoke('bg:pick'),
+    read: (file) => ipcRenderer.invoke('bg:read', file),
+    gc: (keep) => ipcRenderer.send('bg:gc', keep),
+  },
   save: (s) => ipcRenderer.send('state:save', s),
   saveSync: (s) => ipcRenderer.sendSync('state:save-sync', s),
   saveHistory: (h) => ipcRenderer.send('history:save', h),

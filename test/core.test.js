@@ -353,3 +353,29 @@ test('autocomplete : complète vers un site visité au moins 2 fois', () => {
   assert.strictEqual(C.autocomplete('a b', H), null);
   assert.strictEqual(C.autocomplete('javascript:x', H), null);
 });
+
+test('apparence d’un espace : valeurs bornées, fichier de fond vérifié', () => {
+  const d = C.sanitizeLook();
+  assert.deepStrictEqual(d, { grad: '', anim: false, tint: 0.74, theme: 'auto', bg: null });
+  const l = C.sanitizeLook({ grad: '#ff00aa', anim: true, tint: 9, theme: 'dark', bg: { file: '0123456789abcdef.webm', kind: 'video', blur: 99, dim: -1 } });
+  assert.deepStrictEqual(l, { grad: '#FF00AA', anim: true, tint: 1, theme: 'dark', bg: { file: '0123456789abcdef.webm', kind: 'video', blur: 40, dim: 0 } });
+  // jamais de chemin : seulement un nom aléatoire de userData/backgrounds
+  for (const file of ['../state.json', '/etc/passwd', '0123456789abcdef.html', 'x.png', '0123456789ABCDEF.png'])
+    assert.strictEqual(C.sanitizeLook({ bg: { file } }).bg, null, file);
+  assert.strictEqual(C.sanitizeLook({ anim: true }).anim, false); // pas d'animation sans dégradé
+  assert.strictEqual(C.sanitizeLook({ grad: 'red' }).grad, '');
+});
+
+test('apparence : texte clair ou sombre', () => {
+  assert.strictEqual(C.lookDark('#B9A9F0', {}), false);
+  assert.strictEqual(C.lookDark('#2B2D42', {}), true);
+  assert.strictEqual(C.lookDark('#2B2D42', { theme: 'light' }), false);
+  assert.strictEqual(C.lookDark('#B9A9F0', { theme: 'dark' }), true);
+  assert.strictEqual(C.lookDark('#2B2D42', { grad: '#F2DE8A' }), false); // dégradé vers une couleur claire
+  const bg = (dim) => ({ bg: { file: '0123456789abcdef.jpg', dim } });
+  assert.strictEqual(C.lookDark('#B9A9F0', bg(0.5)), true); // fond bien assombri
+  assert.strictEqual(C.lookDark('#B9A9F0', bg(0.1)), false);
+  // l'état chargé reçoit toujours une apparence propre
+  const st = C.migrate({ spaces: [{ id: 's1', name: 'A', color: '#B9A9F0', pinned: [], today: [], look: { tint: 'x', bg: { file: '../x' } } }], tabs: {} });
+  assert.deepStrictEqual(st.spaces[0].look, C.sanitizeLook());
+});

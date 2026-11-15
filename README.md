@@ -19,6 +19,7 @@ npm run dist          # → dist/mac-arm64/Héon.app (ta copie, signée avec ton
 
 - **Sidebar verticale** teintée par la couleur de l'espace, redimensionnable, masquable (⌘S) avec apparition au bord gauche
 - **Espaces** : nom, emoji, couleur ; swipe horizontal sur la sidebar ou ⌥⌘←/→, ⌃1…9
+- **Apparence de l'espace** (double-clic sur l'espace, ou ⌘T › « Apparence ») : couleur, dégradé fixe ou animé, intensité de la teinte, **fond d'écran** image, GIF ou vidéo (flou, assombrissement), texte clair / sombre / auto. Les fonds sont copiés dans `userData/backgrounds` ; une vidéo de fond ne tourne que quand la fenêtre est visible, et jamais avec « Réduire les animations »
 - **Favoris** (grille en haut, partagés entre espaces), **onglets épinglés** avec **dossiers**, **onglets du jour**
 - Onglet épinglé qui a dérivé de son URL → bouton ↺ pour y revenir ; ⌘W le met en veille au lieu de le fermer
 - **Archivage auto** des onglets du jour inactifs (12 h par défaut, réglable) + bouton « Effacer » avec annulation

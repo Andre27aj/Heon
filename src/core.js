@@ -38,7 +38,7 @@
 
   // ---------- fabrique ----------
   function createSpace(name, emoji, color) {
-    return { id: uid('s_'), name: name || 'Espace', emoji: emoji || '', color: color || PALETTE[0].hex, pinned: [], today: [] };
+    return { id: uid('s_'), name: name || 'Espace', emoji: emoji || '', color: color || PALETTE[0].hex, look: sanitizeLook(), pinned: [], today: [] };
   }
 
   function createTab(url, title, extra) {
@@ -90,6 +90,7 @@
       sp.pinned = prune(sp.pinned);
       sp.today = (Array.isArray(sp.today) ? sp.today : []).filter((id) => exists(id) && once(id));
       if (!sp.id) sp.id = uid('s_');
+      sp.look = sanitizeLook(sp.look);
     }
     if (!state.spaces.find((s) => s.id === state.activeSpaceId)) state.activeSpaceId = state.spaces[0].id;
     const referenced = new Set(allTabIds(state));
@@ -533,6 +534,26 @@
     return { r: (n >> 16) & 255, g: (n >> 8) & 255, b: n & 255 };
   }
 
+  // Apparence d'un espace : dégradé, intensité de la teinte, fond (image, GIF ou vidéo), texte clair / sombre.
+  // Toujours repassée par ici (état chargé du disque, réglages) : valeurs bornées, nom de fichier vérifié.
+  const BG_FILE_RE = /^[a-f0-9]{16}\.(png|jpe?g|gif|webp|avif|mp4|webm|mov|m4v)$/;
+  function sanitizeLook(l) {
+    const o = l && typeof l === 'object' ? l : {};
+    const hex = (v) => (typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v) ? v.toUpperCase() : '');
+    const num = (v, a, b, d) => (typeof v === 'number' && isFinite(v) ? Math.min(b, Math.max(a, v)) : d);
+    const bg = o.bg && typeof o.bg === 'object' && BG_FILE_RE.test(o.bg.file || '')
+      ? { file: o.bg.file, kind: o.bg.kind === 'video' ? 'video' : 'image', blur: num(o.bg.blur, 0, 40, 0), dim: num(o.bg.dim, 0, 0.8, 0.15) }
+      : null;
+    return { grad: hex(o.grad), anim: !!o.anim && !!hex(o.grad), tint: num(o.tint, 0.3, 1, 0.74), theme: ['light', 'dark'].includes(o.theme) ? o.theme : 'auto', bg };
+  }
+  // Texte clair sur fond sombre ? « auto » : d'après la couleur, ou d'après l'assombrissement du fond
+  function lookDark(color, look) {
+    const l = sanitizeLook(look);
+    if (l.theme !== 'auto') return l.theme === 'dark';
+    if (l.bg) return l.bg.dim >= 0.35 || isDark(color);
+    return isDark(color) && (!l.grad || isDark(l.grad));
+  }
+
   function isDark(hex) {
     const { r, g, b } = hexToRgb(hex);
     return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255 < 0.55;
@@ -643,6 +664,9 @@
     countTabs,
     hexToRgb,
     isDark,
+    sanitizeLook,
+    lookDark,
+    BG_FILE_RE,
     toHex,
     strongPassword,
     readerUrl,

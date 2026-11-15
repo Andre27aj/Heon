@@ -825,6 +825,53 @@ uiHandle('tab:thumb', async (e, wcId) => {
   }
 });
 
+// Fonds d'espace (image, GIF ou vidéo) : copiés dans userData/backgrounds sous un nom aléatoire,
+// relus par l'interface (qui en fait une URL blob:). Jamais de chemin venant de l'interface.
+const BG_DIR = () => path.join(app.getPath('userData'), 'backgrounds');
+const BG_MAX = 80 * 1024 * 1024;
+const BG_MIME = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', avif: 'image/avif', mp4: 'video/mp4', m4v: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm' };
+const BG_FILE_RE = /^[a-f0-9]{16}\.(png|jpe?g|gif|webp|avif|mp4|webm|mov|m4v)$/;
+uiHandle('bg:pick', async (e) => {
+  const r = await dialog.showOpenDialog(winOf(e), {
+    title: 'Fond de l’espace : image, GIF ou vidéo',
+    defaultPath: app.getPath('pictures'),
+    properties: ['openFile'],
+    filters: [{ name: 'Images et vidéos', extensions: Object.keys(BG_MIME) }],
+  });
+  if (r.canceled || !r.filePaths[0]) return null;
+  const src = r.filePaths[0];
+  const ext = path.extname(src).slice(1).toLowerCase();
+  if (!BG_MIME[ext]) return { error: 'Format non pris en charge.' };
+  const size = (await fs.promises.stat(src)).size;
+  if (size > BG_MAX) return { error: 'Fichier trop lourd (80 Mo maximum).' };
+  await fs.promises.mkdir(BG_DIR(), { recursive: true });
+  const file = `${require('crypto').randomBytes(8).toString('hex')}.${ext}`;
+  await fs.promises.copyFile(src, path.join(BG_DIR(), file));
+  return { file, kind: BG_MIME[ext].startsWith('video/') ? 'video' : 'image' };
+});
+uiHandle('bg:read', async (_e, file) => {
+  if (!BG_FILE_RE.test(String(file || ''))) return null;
+  try {
+    const data = await fs.promises.readFile(path.join(BG_DIR(), file));
+    return { data, mime: BG_MIME[file.split('.').pop()] };
+  } catch (_) {
+    return null;
+  }
+});
+// ménage : fichiers plus utilisés par aucun espace (fond remplacé, espace supprimé…).
+// Seulement après 10 min : un fond tout juste choisi (pas encore enregistré, ou choisi dans
+// une autre fenêtre) n'est jamais supprimé.
+uiOn('bg:gc', async (_e, keep) => {
+  const used = new Set((Array.isArray(keep) ? keep : []).filter((f) => BG_FILE_RE.test(String(f))));
+  const files = await fs.promises.readdir(BG_DIR()).catch(() => []);
+  for (const f of files) {
+    if (!BG_FILE_RE.test(f) || used.has(f)) continue;
+    const p = path.join(BG_DIR(), f);
+    const st = await fs.promises.stat(p).catch(() => null);
+    if (st && Date.now() - st.mtimeMs > 10 * 60e3) fs.promises.unlink(p).catch(() => {});
+  }
+});
+
 // Impression d'un onglet de cette fenêtre (⌘P)
 uiOn('page:print', (e, wcId) => {
   const wc = webContents.fromId(Number(wcId));
