@@ -1,8 +1,31 @@
 // Héon — process principal Electron
-const { app, BrowserWindow, ipcMain, Menu, shell, dialog, session, clipboard, webContents, ShareMenu, Notification, systemPreferences } = require('electron');
+const { app, BrowserWindow, ipcMain, Menu, shell, dialog, session, clipboard, webContents, ShareMenu, Notification, systemPreferences, nativeImage, ClipboardItem } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
+// Langue de l'interface (avant tout le reste : les modules lisent leurs textes au chargement).
+// « auto » = langue du Mac ; sinon le choix des Réglages (userData/lang.json).
+const I18N = require('./src/i18n.js');
+const { T } = I18N;
+const langFile = () => {
+  const ud = app.getPath('userData');
+  return path.join(/^(Héon|Héon|Heon)$/.test(path.basename(ud)) ? path.join(path.dirname(ud), 'Arco') : ud, 'lang.json');
+};
+let langPref = 'auto';
+try {
+  const l = JSON.parse(fs.readFileSync(langFile(), 'utf8')).lang;
+  if (['auto', 'fr', 'en'].includes(l)) langPref = l;
+} catch (_) {
+  /* langue du Mac */
+}
+const systemLang = () => {
+  try {
+    return (app.getPreferredSystemLanguages() || [])[0] || app.getLocale() || 'fr';
+  } catch (_) {
+    return 'fr';
+  }
+};
+I18N.setLang(langPref === 'auto' ? systemLang() : langPref);
 const { parseArcSidebar } = require('./src/core.js');
 const addons = require('./src/addons/main.js');
 const passwords = require('./src/passwords.js');
@@ -28,7 +51,7 @@ app.setName('Arco');
   const ud = app.getPath('userData');
   if (path.basename(ud) !== 'Arco' && /^(Héon|Héon|Heon)$/.test(path.basename(ud))) app.setPath('userData', path.join(path.dirname(ud), 'Arco'));
 }
-app.setAboutPanelOptions({ applicationName: 'Héon' });
+app.setAboutPanelOptions({ applicationName: T('Héon') });
 
 // UA propre : sans "Electron/x" ni "arco/x" (certains sites bloquent sinon)
 const cleanUA = (ua) => ua.replace(/\s?Electron\/\S+/i, '').replace(/\s?arco\/\S+/i, '');
@@ -206,7 +229,7 @@ function createPrivateWindow() {
     minWidth: 720,
     minHeight: 460,
     show: false,
-    title: 'Navigation privée — Héon',
+    title: T('Navigation privée — Héon'),
     ...macChrome(),
     ...(isMac ? { vibrancy: 'under-window', backgroundColor: '#00000000' } : { backgroundColor: '#1c1c22' }),
     webPreferences: uiPrefs(),
@@ -244,7 +267,7 @@ function createWindow() {
     minWidth: 720,
     minHeight: 460,
     show: false,
-    title: 'Héon',
+    title: T('Héon'),
     ...macChrome(),
     webPreferences: uiPrefs(),
   });
@@ -283,7 +306,7 @@ function openLittle(url) {
     minWidth: 480,
     minHeight: 320,
     show: false,
-    title: 'Little Héon',
+    title: T('Little Héon'),
     ...macChrome(14, 15),
     webPreferences: uiPrefs(),
   });
@@ -398,10 +421,10 @@ app.on('web-contents-created', (_e, contents) => {
     dialog
       .showMessageBox(w, {
         type: 'question',
-        buttons: ['Annuler', 'Ouvrir'],
+        buttons: [T('Annuler'), T('Ouvrir')],
         defaultId: 1,
         cancelId: 0,
-        message: `${hostOf(contents.getURL()) || 'Ce site'} veut ouvrir une autre application (« ${scheme}: »).`,
+        message: T`${hostOf(contents.getURL()) || T('Ce site')} veut ouvrir une autre application (« ${scheme}: »).`,
       })
       .then(({ response }) => response === 1 && shell.openExternal(url).catch(() => {}));
   });
@@ -482,7 +505,7 @@ function goNav(contents, dir) {
   if (h) return dir < 0 ? h.goBack() : h.goForward();
   return dir < 0 ? contents.goBack() : contents.goForward();
 }
-const translateUrl = (u) => `https://translate.google.com/translate?sl=auto&tl=${encodeURIComponent((app.getLocale() || 'fr').split('-')[0])}&hl=fr&u=${encodeURIComponent(u)}`;
+const translateUrl = (u) => `https://translate.google.com/translate?sl=auto&tl=${I18N.lang()}&hl=${I18N.lang()}&u=${encodeURIComponent(u)}`;
 
 function pageMenu(contents, p) {
   const sep = { type: 'separator' };
@@ -493,59 +516,64 @@ function pageMenu(contents, p) {
   }
   if (p.linkURL) {
     items.push(
-      { label: 'Ouvrir le lien dans un nouvel onglet', click: () => sendTo(contents, 'tab:open', { url: p.linkURL, background: true }) },
-      { label: 'Ouvrir dans Peek (⇧ clic)', click: () => sendTo(contents, 'peek:open', { url: p.linkURL, wcId: contents.id }) },
-      { label: 'Ouvrir le lien en split view', click: () => sendTo(contents, 'tab:open', { url: p.linkURL, split: true }) },
-      { label: 'Copier le lien', click: () => clipboard.writeText(security.cleanUrl(p.linkURL) || p.linkURL) },
-      ...(isMac && /^https?:/i.test(p.linkURL) ? [{ label: 'Partager', role: 'shareMenu', sharingItem: { urls: [security.cleanUrl(p.linkURL) || p.linkURL] } }] : []),
-      { label: 'Enregistrer le lien sous…', click: () => contents.downloadURL(p.linkURL) },
+      { label: T('Ouvrir le lien dans un nouvel onglet'), click: () => sendTo(contents, 'tab:open', { url: p.linkURL, background: true }) },
+      { label: T('Ouvrir dans Peek (⇧ clic)'), click: () => sendTo(contents, 'peek:open', { url: p.linkURL, wcId: contents.id }) },
+      { label: T('Ouvrir le lien en split view'), click: () => sendTo(contents, 'tab:open', { url: p.linkURL, split: true }) },
+      { label: T('Copier le lien'), click: () => clipboard.writeText(security.cleanUrl(p.linkURL) || p.linkURL) },
+      ...(isMac && /^https?:/i.test(p.linkURL) ? [{ label: T('Partager'), role: 'shareMenu', sharingItem: { urls: [security.cleanUrl(p.linkURL) || p.linkURL] } }] : []),
+      { label: T('Enregistrer le lien sous…'), click: () => contents.downloadURL(p.linkURL) },
       sep
     );
   }
   if (p.mediaType === 'image' && p.srcURL) {
     items.push(
-      { label: 'Ouvrir l’image dans un nouvel onglet', click: () => sendTo(contents, 'tab:open', { url: p.srcURL, background: true }) },
-      { label: 'Copier l’image', click: () => contents.copyImageAt(p.x, p.y) },
-      { label: 'Copier l’adresse de l’image', click: () => clipboard.writeText(p.srcURL) },
-      { label: 'Enregistrer l’image…', click: () => contents.downloadURL(p.srcURL) },
+      { label: T('Ouvrir l’image dans un nouvel onglet'), click: () => sendTo(contents, 'tab:open', { url: p.srcURL, background: true }) },
+      { label: T('Copier l’image'), click: () => contents.copyImageAt(p.x, p.y) },
+      { label: T('Copier l’adresse de l’image'), click: () => clipboard.writeText(p.srcURL) },
+      { label: T('Enregistrer l’image…'), click: () => contents.downloadURL(p.srcURL) },
       sep
     );
   }
   if (p.isEditable) {
     items.push(
-      { label: 'Couper', enabled: p.editFlags.canCut, click: () => contents.cut() },
-      { label: 'Copier', enabled: p.editFlags.canCopy, click: () => contents.copy() },
-      { label: 'Coller', enabled: p.editFlags.canPaste, click: () => contents.paste() },
-      { label: 'Tout sélectionner', click: () => contents.selectAll() },
+      { label: T('Couper'), enabled: p.editFlags.canCut, click: () => contents.cut() },
+      { label: T('Copier'), enabled: p.editFlags.canCopy, click: () => contents.copy() },
+      { label: T('Coller'), enabled: p.editFlags.canPaste, click: () => contents.paste() },
+      { label: T('Tout sélectionner'), click: () => contents.selectAll() },
       sep
     );
   } else if (p.selectionText && p.selectionText.trim()) {
     const txt = p.selectionText.trim();
     const short = txt.length > 28 ? txt.slice(0, 28) + '…' : txt;
-    items.push({ label: 'Copier', click: () => contents.copy() }, { label: `Rechercher « ${short} »`, click: () => sendTo(contents, 'tab:search', txt) }, sep);
+    items.push({ label: T('Copier'), click: () => contents.copy() }, { label: T`Rechercher « ${short} »`, click: () => sendTo(contents, 'tab:search', txt) }, sep);
   }
   if (!p.linkURL && !p.isEditable && !p.selectionText && p.mediaType === 'none') {
     const pageUrl = contents.getURL();
     items.push(
-      { label: 'Précédent', enabled: canNav(contents, -1), click: () => goNav(contents, -1) },
-      { label: 'Suivant', enabled: canNav(contents, 1), click: () => goNav(contents, 1) },
-      { label: 'Recharger', click: () => contents.reload() },
+      { label: T('Précédent'), enabled: canNav(contents, -1), click: () => goNav(contents, -1) },
+      { label: T('Suivant'), enabled: canNav(contents, 1), click: () => goNav(contents, 1) },
+      { label: T('Recharger'), click: () => contents.reload() },
       sep,
-      { label: 'Copier l’URL de la page', click: () => clipboard.writeText(security.cleanUrl(pageUrl) || pageUrl) },
-      ...(isMac && /^https?:/i.test(pageUrl) ? [{ label: 'Partager', role: 'shareMenu', sharingItem: { urls: [security.cleanUrl(pageUrl) || pageUrl] } }] : []),
-      ...(/^https?:/i.test(pageUrl) ? [{ label: 'Mode lecture', click: () => sendTo(contents, 'command', 'reader') }] : []),
-      ...(/^https?:/i.test(pageUrl) && !/translate\.(goog|google)/.test(pageUrl) ? [{ label: 'Traduire la page en français', click: () => contents.loadURL(translateUrl(pageUrl)) }] : []),
-      { label: 'Imprimer…', click: () => contents.print({}, () => {}) },
+      { label: T('Copier l’URL de la page'), click: () => clipboard.writeText(security.cleanUrl(pageUrl) || pageUrl) },
+      ...(isMac && /^https?:/i.test(pageUrl) ? [{ label: T('Partager'), role: 'shareMenu', sharingItem: { urls: [security.cleanUrl(pageUrl) || pageUrl] } }] : []),
+      ...(/^https?:/i.test(pageUrl)
+        ? [
+            { label: T('Mode lecture'), click: () => sendTo(contents, 'command', 'reader') },
+            { label: T('Mode sombre pour ce site'), click: () => sendTo(contents, 'command', 'dark-site') },
+          ]
+        : []),
+      ...(/^https?:/i.test(pageUrl) && !/translate\.(goog|google)/.test(pageUrl) ? [{ label: T('Traduire la page en français'), click: () => contents.loadURL(translateUrl(pageUrl)) }] : []),
+      { label: T('Imprimer…'), click: () => contents.print({}, () => {}) },
       sep
     );
     const host = addons.hostOf(pageUrl);
-    if (host) items.push({ label: `Booster ${host}…`, click: () => sendTo(contents, 'command', 'boost') }, sep);
+    if (host) items.push({ label: T`Booster ${host}…`, click: () => sendTo(contents, 'command', 'boost') }, sep);
     const snap = addons.snapshot();
     if (host && snap.enabled.adblock) {
       const allowed = addons.isAllowed(host);
       items.push(
         {
-          label: allowed ? `Réactiver le bloqueur de pubs sur ${host}` : `Désactiver le bloqueur de pubs sur ${host}`,
+          label: allowed ? T`Réactiver le bloqueur de pubs sur ${host}` : T`Désactiver le bloqueur de pubs sur ${host}`,
           click: () => {
             addons.setAllowed(host, !allowed);
             contents.reload();
@@ -555,7 +583,7 @@ function pageMenu(contents, p) {
       );
     }
   }
-  items.push({ label: 'Inspecter', click: () => contents.inspectElement(p.x, p.y) });
+  items.push({ label: T('Inspecter'), click: () => contents.inspectElement(p.x, p.y) });
   // nettoie les séparateurs en double
   const clean = items.filter((it, i, a) => !(it.type === 'separator' && (i === 0 || a[i - 1].type === 'separator')));
   const w = BrowserWindow.fromWebContents(contents.hostWebContents || contents) || activeWin();
@@ -568,20 +596,20 @@ let permsLoaded = false;
 const sessionsReady = new WeakSet();
 const SAFE_PERMS = new Set(['fullscreen', 'clipboard-sanitized-write', 'pointerLock', 'keyboardLock', 'window-management', 'speaker-selection']);
 const PERM_LABELS = {
-  media: 'utiliser ta caméra et/ou ton micro',
-  geolocation: 'connaître ta position',
-  notifications: 't’envoyer des notifications',
+  media: T('utiliser ta caméra et/ou ton micro'),
+  geolocation: T('connaître ta position'),
+  notifications: T('t’envoyer des notifications'),
   'clipboard-read': 'lire ton presse-papiers',
-  midi: 'accéder à tes appareils MIDI',
-  midiSysex: 'accéder à tes appareils MIDI',
-  openExternal: 'ouvrir une autre application',
-  'display-capture': 'capturer ton écran',
-  hid: 'accéder à un périphérique HID',
-  serial: 'accéder à un port série',
-  usb: 'accéder à un périphérique USB',
+  midi: T('accéder à tes appareils MIDI'),
+  midiSysex: T('accéder à tes appareils MIDI'),
+  openExternal: T('ouvrir une autre application'),
+  'display-capture': T('capturer ton écran'),
+  hid: T('accéder à un périphérique HID'),
+  serial: T('accéder à un port série'),
+  usb: T('accéder à un périphérique USB'),
   'idle-detection': 'savoir quand tu es inactif',
-  'storage-access': 'accéder à ses cookies depuis un autre site',
-  'top-level-storage-access': 'accéder à ses cookies depuis un autre site',
+  'storage-access': T('accéder à ses cookies depuis un autre site'),
+  'top-level-storage-access': T('accéder à ses cookies depuis un autre site'),
 };
 const originOf = (u) => {
   try {
@@ -623,11 +651,11 @@ function setupSession(ses) {
     dialog
       .showMessageBox(w, {
         type: 'question',
-        buttons: ['Autoriser', 'Bloquer'],
+        buttons: [T('Autoriser'), T('Bloquer')],
         defaultId: 1,
         cancelId: 1,
-        message: `${origin.replace(/^https?:\/\//, '')} veut ${PERM_LABELS[permission] || `la permission « ${permission} »`}`,
-        checkboxLabel: 'Se souvenir de mon choix pour ce site',
+        message: `${origin.replace(/^https?:\/\//, '')} veut ${PERM_LABELS[permission] || T`la permission « ${permission} »`}`,
+        checkboxLabel: T('Se souvenir de mon choix pour ce site'),
         checkboxChecked: true,
       })
       .then(({ response, checkboxChecked }) => {
@@ -728,7 +756,7 @@ uiHandle('arc:import', async (e) => {
   let file = arcSidebarCandidates().find((p) => fs.existsSync(p));
   if (!file) {
     const r = await dialog.showOpenDialog(winOf(e), {
-      title: 'Choisis le fichier StorableSidebar.json d’Arc',
+      title: T('Choisis le fichier StorableSidebar.json d’Arc'),
       properties: ['openFile', 'showHiddenFiles'],
       filters: [{ name: 'JSON', extensions: ['json'] }],
     });
@@ -797,6 +825,103 @@ uiHandle('space:clear-data', async (_e, partition) => {
   return true;
 });
 
+// Effacer les données de navigation : cookies et stockage des sites (tous, ou seulement ceux
+// visités pendant la période choisie), cache. Profil commun + profils séparés des espaces.
+// (l'historique, lui, est dans l'interface ; les mots de passe ne sont jamais touchés)
+uiHandle('data:clear', async (_e, opts) => {
+  const o = opts && typeof opts === 'object' ? opts : {};
+  const parts = ['', ...(Array.isArray(o.partitions) ? o.partitions : []).map(String).filter((p) => PARTITION_RE.test(p) && p.startsWith('persist:'))];
+  const origins = Array.isArray(o.origins) ? [...new Set(o.origins.map(String).filter((x) => /^https?:\/\/[^/\s]+$/i.test(x)))].slice(0, 5000) : null;
+  const dataTypes = ['cookies', 'localStorage', 'indexedDB', 'serviceWorkers', 'fileSystems', 'webSQL'];
+  for (const p of parts) {
+    const ses = p ? session.fromPartition(p) : session.defaultSession;
+    if (o.cookies) {
+      if (!origins) await ses.clearData({ dataTypes }).catch(() => {});
+      else if (origins.length) await ses.clearData({ dataTypes, origins }).catch(() => {});
+      await ses.clearAuthCache().catch(() => {});
+    }
+    if (o.cache) {
+      await ses.clearCache().catch(() => {});
+      await ses.clearHostResolverCache().catch(() => {});
+    }
+  }
+  return true;
+});
+
+// Capture d'écran d'un onglet (⇧⌘2) : zone choisie, page visible ou page entière.
+// Copiée dans le presse-papier ; « Enregistrer » la met dans Téléchargements.
+let lastShot = null;
+uiHandle('shot:capture', async (e, wcId, rect, full) => {
+  const wc = webContents.fromId(Number(wcId));
+  if (!wc || wc.isDestroyed() || wc.hostWebContents !== e.sender) return null;
+  let img = null;
+  if (full) {
+    // page entière : Chromium la dessine en une fois (protocole DevTools, sur cet onglet seulement)
+    const dbg = wc.debugger;
+    let mine = false;
+    try {
+      if (!dbg.isAttached()) {
+        dbg.attach('1.3');
+        mine = true;
+      }
+      const m = await dbg.sendCommand('Page.getLayoutMetrics');
+      const cs = m.cssContentSize || m.contentSize;
+      const width = Math.max(1, Math.ceil(cs.width));
+      const height = Math.max(1, Math.min(Math.ceil(cs.height), 12000));
+      const r = await dbg.sendCommand('Page.captureScreenshot', { format: 'png', captureBeyondViewport: true, clip: { x: 0, y: 0, width, height, scale: 1 } });
+      img = nativeImage.createFromBuffer(Buffer.from(r.data, 'base64'));
+    } catch (_) {
+      img = null;
+    } finally {
+      if (mine)
+        try {
+          dbg.detach();
+        } catch (_) {}
+    }
+    if (!img || img.isEmpty()) img = await wc.capturePage().catch(() => null); // repli : la partie visible
+  } else {
+    const ok = rect && ['x', 'y', 'width', 'height'].every((k) => Number.isFinite(rect[k]));
+    const r = ok ? { x: Math.max(0, Math.round(rect.x)), y: Math.max(0, Math.round(rect.y)), width: Math.max(1, Math.round(rect.width)), height: Math.max(1, Math.round(rect.height)) } : undefined;
+    img = await wc.capturePage(r).catch(() => null);
+  }
+  if (!img || img.isEmpty()) return null;
+  lastShot = img.toPNG();
+  // presse-papier d'Electron 45+ : même modèle que navigator.clipboard (ClipboardItem + Blob)
+  await clipboard.write([new ClipboardItem({ 'image/png': new Blob([lastShot], { type: 'image/png' }) })]).catch(() => {});
+  return img.getSize();
+});
+uiHandle('shot:save', async () => {
+  if (!lastShot) return null;
+  const d = new Date();
+  const p2 = (n) => String(n).padStart(2, '0');
+  const name = `Capture Héon ${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())} à ${p2(d.getHours())}.${p2(d.getMinutes())}.${p2(d.getSeconds())}.png`;
+  const file = path.join(app.getPath('downloads'), name);
+  await fs.promises.writeFile(file, lastShot);
+  shell.showItemInFolder(file);
+  return file;
+});
+
+// Langue : lue par l'interface au chargement (preload), changée dans les Réglages
+ipcMain.on('lang:get', (e) => {
+  e.returnValue = I18N.lang();
+});
+uiHandle('lang:set', async (_e, pref) => {
+  if (!['auto', 'fr', 'en'].includes(pref)) return null;
+  langPref = pref;
+  try {
+    fs.writeFileSync(langFile(), JSON.stringify({ lang: pref }));
+  } catch (_) {}
+  I18N.setLang(pref === 'auto' ? systemLang() : pref);
+  buildMenu();
+  addons.refresh && addons.refresh(); // les pages reçoivent la nouvelle langue
+  // l'interface se recharge (l'état a été enregistré juste avant par l'interface)
+  setTimeout(() => {
+    for (const w of [...windows, ...littles]) if (alive(w)) w.webContents.reload();
+  }, 150);
+  return I18N.lang();
+});
+uiHandle('lang:pref', () => langPref);
+
 // Peek : Échap ferme la fenêtre flottante même quand la page a le focus
 const peekBound = new WeakSet();
 uiOn('peek:bind', (e, wcId) => {
@@ -833,17 +958,17 @@ const BG_MIME = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 
 const BG_FILE_RE = /^[a-f0-9]{16}\.(png|jpe?g|gif|webp|avif|mp4|webm|mov|m4v)$/;
 uiHandle('bg:pick', async (e) => {
   const r = await dialog.showOpenDialog(winOf(e), {
-    title: 'Fond de l’espace : image, GIF ou vidéo',
+    title: T('Fond de l’espace : image, GIF ou vidéo'),
     defaultPath: app.getPath('pictures'),
     properties: ['openFile'],
-    filters: [{ name: 'Images et vidéos', extensions: Object.keys(BG_MIME) }],
+    filters: [{ name: T('Images et vidéos'), extensions: Object.keys(BG_MIME) }],
   });
   if (r.canceled || !r.filePaths[0]) return null;
   const src = r.filePaths[0];
   const ext = path.extname(src).slice(1).toLowerCase();
-  if (!BG_MIME[ext]) return { error: 'Format non pris en charge.' };
+  if (!BG_MIME[ext]) return { error: T('Format non pris en charge.') };
   const size = (await fs.promises.stat(src)).size;
-  if (size > BG_MAX) return { error: 'Fichier trop lourd (80 Mo maximum).' };
+  if (size > BG_MAX) return { error: T('Fichier trop lourd (80 Mo maximum).') };
   await fs.promises.mkdir(BG_DIR(), { recursive: true });
   const file = `${require('crypto').randomBytes(8).toString('hex')}.${ext}`;
   await fs.promises.copyFile(src, path.join(BG_DIR(), file));
@@ -881,10 +1006,10 @@ uiOn('page:print', (e, wcId) => {
 // Import depuis Chrome / Brave / Edge / Vivaldi / Safari
 uiHandle('browser:detect', () => importers.detect());
 uiHandle('browser:import', (_e, key) => importers.importFrom(String(key || '')));
-uiOn('open:fda-settings', () => shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles').catch(() => {}));
+uiOn('open:fda-settings', () => shell.openExternal(T('x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles')).catch(() => {}));
 
 uiHandle('ext:load', async (e) => {
-  const r = await dialog.showOpenDialog(winOf(e), { title: 'Dossier d’extension décompressée (avec manifest.json)', properties: ['openDirectory'] });
+  const r = await dialog.showOpenDialog(winOf(e), { title: T('Dossier d’extension décompressée (avec manifest.json)'), properties: ['openDirectory'] });
   if (r.canceled || !r.filePaths[0]) return { error: 'cancel' };
   try {
     const ext = await loadExtension(r.filePaths[0]);
@@ -923,140 +1048,190 @@ uiOn('little:promote', (e, url, spaceId) => {
 });
 
 // ---------- menu de l'app (raccourcis) ----------
+// Raccourcis personnalisés (Réglages › Raccourcis clavier) : { commande: raccourci, ou '' = aucun }
+const SHORTCUTS_FILE = () => dataFile('shortcuts.json');
+const ACCEL_RE = /^((Cmd|Ctrl|CmdOrCtrl|Alt|Shift)\+){0,4}([A-Z0-9]|F([1-9]|1[0-9]|20)|[=\-\[\];',./`\\]|Plus|Space|Tab|Backspace|Delete|Enter|Up|Down|Left|Right)$/;
+let shortcutOverrides = {};
+try {
+  const o = JSON.parse(fs.readFileSync(SHORTCUTS_FILE(), 'utf8'));
+  for (const [k, v] of Object.entries(o || {})) if (/^[a-z0-9-]{1,40}$/.test(k) && (v === '' || ACCEL_RE.test(String(v)))) shortcutOverrides[k] = String(v);
+} catch (_) {
+  /* aucun raccourci personnalisé */
+}
+let shortcutList = []; // [{ cmd, label, menu, def, now }] rempli par buildMenu
+let menuRecording = false; // pendant qu'on enregistre un raccourci : aucun raccourci du menu ne se déclenche
+
 function buildMenu() {
   const c = (cmd) => () => send('command', cmd);
-  const item = (label, accelerator, cmd, extra) => ({ label, accelerator, click: c(cmd), ...extra });
+  const list = [];
+  let menuName = '';
+  const item = (label, accelerator, cmd, extra) => {
+    const custom = extra && extra.registerAccelerator === false ? undefined : shortcutOverrides[cmd];
+    const now = custom !== undefined ? custom || undefined : accelerator;
+    if (cmd && !(extra && extra.registerAccelerator === false)) list.push({ cmd, label: label.replace(/…$/, ''), menu: menuName, def: accelerator || '', now: now || '' });
+    return { label, accelerator: now, click: c(cmd), ...extra, ...(menuRecording ? { registerAccelerator: false } : {}) };
+  };
+  const section = (name, submenu) => ((menuName = name), { label: name, submenu: submenu() });
   const hidden = (accelerator, cmd) => ({ label: cmd, accelerator, click: c(cmd), visible: false, acceleratorWorksWhenHidden: true });
   const checkUpdates = async () => {
     const r = await updater.check();
     if (!r) {
       const w = activeWin();
-      dialog.showMessageBox(w, { type: 'info', message: 'Héon est à jour.', detail: app.isPackaged ? 'Aucune version plus récente compilée dans le dossier du projet.' : 'Mode développement : pas de mise à jour.' });
+      dialog.showMessageBox(w, { type: 'info', message: T('Héon est à jour.'), detail: app.isPackaged ? T('Aucune version plus récente compilée dans le dossier du projet.') : T('Mode développement : pas de mise à jour.') });
     }
   };
   const template = [
     ...(isMac
       ? [
           {
-            label: 'Héon',
+            label: (menuName = T('Héon')),
             submenu: [
-              { role: 'about', label: 'À propos de Héon' },
-              { label: 'Rechercher des mises à jour…', click: checkUpdates },
+              { role: 'about', label: T('À propos de Héon') },
+              { label: T('Rechercher des mises à jour…'), click: checkUpdates },
               { type: 'separator' },
-              item('Réglages…', 'CmdOrCtrl+,', 'settings'),
-              item('Addons et sécurité…', 'CmdOrCtrl+Shift+A', 'addons'),
-              item('Mots de passe…', 'Alt+CmdOrCtrl+P', 'passwords'),
-              item('Extensions…', undefined, 'extensions'),
-              item('Importer depuis Arc…', undefined, 'import-arc'),
-              item('Importer depuis un autre navigateur…', undefined, 'import-browser'),
+              item(T('Réglages…'), 'CmdOrCtrl+,', 'settings'),
+              item(T('Addons et sécurité…'), 'CmdOrCtrl+Shift+A', 'addons'),
+              item(T('Mots de passe…'), 'Alt+CmdOrCtrl+P', 'passwords'),
+              item(T('Extensions…'), undefined, 'extensions'),
+              item(T('Importer depuis Arc…'), undefined, 'import-arc'),
+              item(T('Importer depuis un autre navigateur…'), undefined, 'import-browser'),
               { type: 'separator' },
               { role: 'services' },
               { type: 'separator' },
-              { role: 'hide', label: 'Masquer Héon' },
-              { role: 'hideOthers', label: 'Masquer les autres' },
-              { role: 'unhide', label: 'Tout afficher' },
+              { role: 'hide', label: T('Masquer Héon') },
+              { role: 'hideOthers', label: T('Masquer les autres') },
+              { role: 'unhide', label: T('Tout afficher') },
               { type: 'separator' },
-              { role: 'quit', label: 'Quitter Héon' },
+              { role: 'quit', label: T('Quitter Héon') },
             ],
           },
         ]
       : []),
-    {
-      label: 'Fichier',
-      submenu: [
-        item('Nouvel onglet', 'CmdOrCtrl+T', 'new-tab'),
-        { label: 'Nouvelle fenêtre', accelerator: 'CmdOrCtrl+N', click: () => createWindow() },
-        { label: 'Nouvelle fenêtre de navigation privée', accelerator: 'CmdOrCtrl+Shift+N', click: () => createPrivateWindow() },
-        item('Ouvrir une adresse…', 'CmdOrCtrl+L', 'location'),
-        item('Ouvrir le lien dans la fenêtre principale', 'CmdOrCtrl+O', 'open-in-main'),
-        item('Nouvel espace', 'Ctrl+CmdOrCtrl+N', 'new-space'),
-        item('Nouvel espace privé', 'CmdOrCtrl+Shift+P', 'new-private'),
-        item('Nouveau dossier', 'CmdOrCtrl+Alt+N', 'new-folder'),
+    section(T('Fichier'), () => [
+        item(T('Nouvel onglet'), 'CmdOrCtrl+T', 'new-tab'),
+        { label: T('Nouvelle fenêtre'), accelerator: 'CmdOrCtrl+N', click: () => createWindow() },
+        { label: T('Nouvelle fenêtre de navigation privée'), accelerator: 'CmdOrCtrl+Shift+N', click: () => createPrivateWindow() },
+        item(T('Ouvrir une adresse…'), 'CmdOrCtrl+L', 'location'),
+        item(T('Ouvrir le lien dans la fenêtre principale'), 'CmdOrCtrl+O', 'open-in-main'),
+        item(T('Nouvel espace'), 'Ctrl+CmdOrCtrl+N', 'new-space'),
+        item(T('Nouvel espace privé'), 'CmdOrCtrl+Shift+P', 'new-private'),
+        item(T('Nouveau dossier'), 'CmdOrCtrl+Alt+N', 'new-folder'),
         { type: 'separator' },
-        item('Rouvrir l’onglet fermé', 'CmdOrCtrl+Shift+T', 'reopen'),
-        item('Fermer l’onglet', 'CmdOrCtrl+W', 'close-tab'),
-        { role: 'close', label: 'Fermer la fenêtre', accelerator: 'CmdOrCtrl+Shift+W' },
+        item(T('Rouvrir l’onglet fermé'), 'CmdOrCtrl+Shift+T', 'reopen'),
+        item(T('Fermer l’onglet'), 'CmdOrCtrl+W', 'close-tab'),
+        { role: 'close', label: T('Fermer la fenêtre'), accelerator: 'CmdOrCtrl+Shift+W' },
         { type: 'separator' },
-        item('Imprimer…', 'CmdOrCtrl+P', 'print'),
+        item(T('Imprimer…'), 'CmdOrCtrl+P', 'print'),
         ...(isMac
           ? []
-          : [{ type: 'separator' }, item('Réglages…', 'Ctrl+,', 'settings'), item('Addons et sécurité…', 'Ctrl+Shift+A', 'addons'), { label: 'Rechercher des mises à jour…', click: checkUpdates }, { role: 'quit', label: 'Quitter' }]),
-      ],
-    },
-    {
-      label: 'Édition',
-      submenu: [
-        { role: 'undo', label: 'Annuler' },
-        { role: 'redo', label: 'Rétablir' },
+          : [{ type: 'separator' }, item(T('Réglages…'), 'Ctrl+,', 'settings'), item(T('Addons et sécurité…'), 'Ctrl+Shift+A', 'addons'), { label: T('Rechercher des mises à jour…'), click: checkUpdates }, { role: 'quit', label: T('Quitter') }]),
+    ]),
+    section(T('Édition'), () => [
+        { role: 'undo', label: T('Annuler') },
+        { role: 'redo', label: T('Rétablir') },
         { type: 'separator' },
-        { role: 'cut', label: 'Couper' },
-        { role: 'copy', label: 'Copier' },
-        { role: 'paste', label: 'Coller' },
-        { role: 'pasteAndMatchStyle', label: 'Coller sans le style' },
-        { role: 'selectAll', label: 'Tout sélectionner' },
+        { role: 'cut', label: T('Couper') },
+        { role: 'copy', label: T('Copier') },
+        { role: 'paste', label: T('Coller') },
+        { role: 'pasteAndMatchStyle', label: T('Coller sans le style') },
+        { role: 'selectAll', label: T('Tout sélectionner') },
         { type: 'separator' },
-        item('Rechercher dans la page', 'CmdOrCtrl+F', 'find'),
-        item('Copier le lien', 'CmdOrCtrl+Shift+C', 'copy-url'),
-      ],
-    },
-    {
-      label: 'Affichage',
-      submenu: [
-        item('Afficher/masquer la sidebar', 'CmdOrCtrl+S', 'toggle-sidebar'),
-        item('Split view', 'Ctrl+Shift+=', 'split'),
-        item('Mode lecture', 'Alt+CmdOrCtrl+R', 'reader'),
-        item('Traduire la page', 'Alt+CmdOrCtrl+T', 'translate'),
+        item(T('Rechercher dans la page'), 'CmdOrCtrl+F', 'find'),
+        item(T('Copier le lien'), 'CmdOrCtrl+Shift+C', 'copy-url'),
+    ]),
+    section(T('Affichage'), () => [
+        item(T('Afficher/masquer la sidebar'), 'CmdOrCtrl+S', 'toggle-sidebar'),
+        item(T('Split view'), 'Ctrl+Shift+=', 'split'),
+        item(T('Mode lecture'), 'Alt+CmdOrCtrl+R', 'reader'),
+        item(T('Mode sombre pour ce site'), 'Alt+CmdOrCtrl+D', 'dark-site'),
+        item(T('Capture d’écran…'), 'Shift+CmdOrCtrl+2', 'screenshot'),
+        item(T('Traduire la page'), 'Alt+CmdOrCtrl+T', 'translate'),
         { type: 'separator' },
-        item('Recharger', 'CmdOrCtrl+R', 'reload'),
-        item('Recharger sans cache', 'CmdOrCtrl+Shift+R', 'hard-reload'),
+        item(T('Recharger'), 'CmdOrCtrl+R', 'reload'),
+        item(T('Recharger sans cache'), 'CmdOrCtrl+Shift+R', 'hard-reload'),
         { type: 'separator' },
-        item('Zoom avant', 'CmdOrCtrl+=', 'zoom-in'),
+        item(T('Zoom avant'), 'CmdOrCtrl+=', 'zoom-in'),
         hidden('CmdOrCtrl+Plus', 'zoom-in'),
-        item('Zoom arrière', 'CmdOrCtrl+-', 'zoom-out'),
-        item('Taille réelle', 'CmdOrCtrl+0', 'zoom-reset'),
+        item(T('Zoom arrière'), 'CmdOrCtrl+-', 'zoom-out'),
+        item(T('Taille réelle'), 'CmdOrCtrl+0', 'zoom-reset'),
         { type: 'separator' },
-        item('Outils de développement (page)', isMac ? 'Alt+Cmd+I' : 'Ctrl+Shift+I', 'devtools'),
-        { label: 'Outils de développement (Héon)', accelerator: isMac ? 'Alt+Cmd+Shift+I' : 'Ctrl+Alt+Shift+I', click: () => alive(activeWin()) && activeWin().webContents.toggleDevTools() },
+        item(T('Outils de développement (page)'), isMac ? 'Alt+Cmd+I' : 'Ctrl+Shift+I', 'devtools'),
+        { label: T('Outils de développement (Héon)'), accelerator: isMac ? 'Alt+Cmd+Shift+I' : 'Ctrl+Alt+Shift+I', click: () => alive(activeWin()) && activeWin().webContents.toggleDevTools() },
         { type: 'separator' },
-        { role: 'togglefullscreen', label: 'Plein écran' },
-      ],
-    },
-    {
-      label: 'Navigation',
-      submenu: [
-        item('Précédent', 'CmdOrCtrl+[', 'back'),
-        item('Suivant', 'CmdOrCtrl+]', 'forward'),
+        { role: 'togglefullscreen', label: T('Plein écran') },
+    ]),
+    section(T('Navigation'), () => [
+        item(T('Précédent'), 'CmdOrCtrl+[', 'back'),
+        item(T('Suivant'), 'CmdOrCtrl+]', 'forward'),
         { type: 'separator' },
-        item('Archive et historique', 'CmdOrCtrl+Y', 'archive'),
-        item('Téléchargements', 'Alt+CmdOrCtrl+L', 'downloads'),
-      ],
-    },
-    {
-      label: 'Onglets',
-      submenu: [
-        item('Épingler / désépingler', 'CmdOrCtrl+D', 'pin'),
+        item(T('Archive et historique'), 'CmdOrCtrl+Y', 'archive'),
+        item(T('Effacer les données de navigation…'), 'Shift+CmdOrCtrl+Backspace', 'clear-data'),
+        item(T('Téléchargements'), 'Alt+CmdOrCtrl+L', 'downloads'),
+    ]),
+    section(T('Onglets'), () => [
+        item(T('Épingler / désépingler'), 'CmdOrCtrl+D', 'pin'),
         // Ctrl+Tab est lu par bindTabSwitcher (sélecteur avec aperçus) : affiché ici, pas intercepté
-        item('Onglet suivant', 'Ctrl+Tab', 'next-tab', { registerAccelerator: false }),
-        item('Onglet précédent', 'Ctrl+Shift+Tab', 'prev-tab', { registerAccelerator: false }),
+        item(T('Onglet suivant'), 'Ctrl+Tab', 'next-tab', { registerAccelerator: false }),
+        item(T('Onglet précédent'), 'Ctrl+Shift+Tab', 'prev-tab', { registerAccelerator: false }),
         hidden('Alt+CmdOrCtrl+Down', 'next-tab'),
         hidden('Alt+CmdOrCtrl+Up', 'prev-tab'),
         { type: 'separator' },
-        item('Espace suivant', 'Alt+CmdOrCtrl+Right', 'next-space'),
-        item('Espace précédent', 'Alt+CmdOrCtrl+Left', 'prev-space'),
+        item(T('Espace suivant'), 'Alt+CmdOrCtrl+Right', 'next-space'),
+        item(T('Espace précédent'), 'Alt+CmdOrCtrl+Left', 'prev-space'),
         { type: 'separator' },
-        ...Array.from({ length: 9 }, (_, i) => hidden(`CmdOrCtrl+${i + 1}`, `tab-${i + 1}`)),
-        ...Array.from({ length: 9 }, (_, i) => hidden(`Ctrl+${i + 1}`, `space-${i + 1}`)),
-      ],
-    },
-    { role: 'windowMenu', label: 'Fenêtre' },
+        ...Array.from({ length: 9 }, (_, i) => hidden(T`CmdOrCtrl+${i + 1}`, `tab-${i + 1}`)),
+        ...Array.from({ length: 9 }, (_, i) => hidden(T`Ctrl+${i + 1}`, `space-${i + 1}`)),
+    ]),
+    { role: 'windowMenu', label: T('Fenêtre') },
   ];
   // Sur Windows/Linux, Ctrl+chiffre sert déjà aux onglets
   if (!isMac) {
-    const tabs = template.find((m) => m.label === 'Onglets');
+    const tabs = template.find((m) => m.label === T('Onglets'));
     tabs.submenu = tabs.submenu.filter((x) => !(x.label && x.label.startsWith('space-')));
   }
+  if (menuRecording) {
+    // enregistrement d'un raccourci : les touches doivent arriver à l'interface, pas au menu
+    const off = (items) => items.forEach((x) => x && (x.accelerator && (x.registerAccelerator = false), Array.isArray(x.submenu) && off(x.submenu)));
+    off(template);
+  }
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+  shortcutList = list;
 }
+
+uiHandle('shortcuts:list', () => shortcutList.map((x) => ({ ...x })));
+// accel : nouveau raccourci, '' pour aucun, null pour revenir au raccourci d'origine
+uiHandle('shortcuts:set', (_e, cmd, accel) => {
+  const entry = shortcutList.find((x) => x.cmd === cmd);
+  if (!entry) return { error: T('Commande inconnue.') };
+  if (accel != null && accel !== '' && !ACCEL_RE.test(String(accel))) return { error: T('Raccourci invalide.') };
+  const target = accel == null ? entry.def : String(accel);
+  // le même raccourci ailleurs : retiré de l'autre commande (« CmdOrCtrl+Shift+2 » = « Shift+Cmd+2 »)
+  const norm = (a) => {
+    const parts = String(a || '').replace(/CmdOrCtrl/g, isMac ? 'Cmd' : 'Ctrl').split('+');
+    const key = parts.pop();
+    return [...parts.sort(), key].join('+').toLowerCase();
+  };
+  const taken = target ? shortcutList.filter((x) => x.cmd !== cmd && x.now && norm(x.now) === norm(target)) : [];
+  for (const t of taken) shortcutOverrides[t.cmd] = '';
+  if (accel == null) delete shortcutOverrides[cmd];
+  else shortcutOverrides[cmd] = String(accel);
+  try {
+    fs.writeFileSync(SHORTCUTS_FILE(), JSON.stringify(shortcutOverrides, null, 2));
+  } catch (_) {}
+  buildMenu();
+  return { ok: true, freed: taken.map((t) => t.label) };
+});
+uiHandle('shortcuts:reset', () => {
+  shortcutOverrides = {};
+  fs.promises.unlink(SHORTCUTS_FILE()).catch(() => {});
+  buildMenu();
+  return true;
+});
+uiOn('shortcuts:recording', (_e, on) => {
+  if (menuRecording === !!on) return;
+  menuRecording = !!on;
+  buildMenu();
+});
 
 // ---------- démarrage ----------
 app.on('open-url', (e, url) => {
@@ -1110,7 +1285,7 @@ if (!app.requestSingleInstanceLock()) {
         if (isMac && app.dock) app.dock.downloadFinished(d.path); // la pile Téléchargements du Dock rebondit
         // Héon en arrière-plan : notification macOS
         if (!BrowserWindow.getFocusedWindow() && Notification.isSupported() && !d.private) {
-          const n = new Notification({ title: 'Téléchargement terminé', body: d.name, silent: false });
+          const n = new Notification({ title: T('Téléchargement terminé'), body: d.name, silent: false });
           n.on('click', () => shell.showItemInFolder(d.path));
           n.show();
         }
@@ -1120,8 +1295,8 @@ if (!app.requestSingleInstanceLock()) {
     if (isMac && app.dock) {
       app.dock.setMenu(
         Menu.buildFromTemplate([
-          { label: 'Nouvelle fenêtre', click: () => createWindow() },
-          { label: 'Nouvelle fenêtre de navigation privée', click: () => createPrivateWindow() },
+          { label: T('Nouvelle fenêtre'), click: () => createWindow() },
+          { label: T('Nouvelle fenêtre de navigation privée'), click: () => createPrivateWindow() },
         ])
       );
     }

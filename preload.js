@@ -26,6 +26,15 @@ const CHANNELS = new Set([
 
 contextBridge.exposeInMainWorld('arco', {
   platform: process.platform,
+  lang: (() => {
+    try {
+      return ipcRenderer.sendSync('lang:get');
+    } catch (_) {
+      return 'fr';
+    }
+  })(),
+  setLang: (pref) => ipcRenderer.invoke('lang:set', pref),
+  langPref: () => ipcRenderer.invoke('lang:pref'),
   load: () => ipcRenderer.invoke('state:load'),
   thumb: (wcId) => ipcRenderer.invoke('tab:thumb', wcId),
   bg: {
@@ -47,6 +56,17 @@ contextBridge.exposeInMainWorld('arco', {
   setDefaultBrowser: () => ipcRenderer.invoke('app:default-browser'),
   loadExtension: () => ipcRenderer.invoke('ext:load'),
   clearPartition: (partition) => ipcRenderer.invoke('space:clear-data', partition),
+  clearData: (opts) => ipcRenderer.invoke('data:clear', opts),
+  shortcuts: {
+    list: () => ipcRenderer.invoke('shortcuts:list'),
+    set: (cmd, accel) => ipcRenderer.invoke('shortcuts:set', cmd, accel),
+    reset: () => ipcRenderer.invoke('shortcuts:reset'),
+    recording: (on) => ipcRenderer.send('shortcuts:recording', !!on),
+  },
+  shot: {
+    capture: (wcId, rect, full) => ipcRenderer.invoke('shot:capture', wcId, rect || null, !!full),
+    save: () => ipcRenderer.invoke('shot:save'),
+  },
   peekBind: (wcId) => ipcRenderer.send('peek:bind', wcId),
   print: (wcId) => ipcRenderer.send('page:print', wcId),
   newWindow: () => ipcRenderer.send('window:new'),
@@ -65,6 +85,9 @@ contextBridge.exposeInMainWorld('arco', {
     boostSet: (host, boost) => ipcRenderer.invoke('arco-addons:boost-set', host, boost),
     pip: (wcId, enter) => ipcRenderer.invoke('arco-addons:pip', wcId, enter),
     mediaHold: (wcId, on) => ipcRenderer.send('arco-addons:media-hold', wcId, !!on),
+    darkGet: (host) => ipcRenderer.invoke('arco-addons:dark-get', host),
+    darkSet: (host, value) => ipcRenderer.invoke('arco-addons:dark-set', host, value),
+    darkAll: (on) => ipcRenderer.invoke('arco-addons:dark-all', !!on),
   },
   passwords: {
     list: () => ipcRenderer.invoke('pw:list'),

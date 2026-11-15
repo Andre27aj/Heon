@@ -2,6 +2,7 @@
 // Une fois par jour, Héon compare sa version d'Electron à la liste officielle des versions. Si une
 // version de correction est sortie, ou si la branche n'est plus maintenue, une alerte s'affiche
 // (copie compilée sur ce Mac seulement : c'est là que l'on peut recompiler).
+const { T } = require('./i18n.js');
 const { app, ipcMain, net, Notification } = require('electron');
 const path = require('path');
 const fs = require('fs');
@@ -30,7 +31,7 @@ const writeState = (s) => {
 async function check() {
   try {
     const r = await net.fetch(status.FEED, { cache: 'no-store' });
-    if (!r.ok) throw new Error('HTTP ' + r.status);
+    if (!r.ok) throw new Error(T('HTTP ') + r.status);
     last = status.analyze(await r.json(), process.versions.electron);
   } catch (e) {
     console.warn('engine: check failed', e.message);
@@ -49,8 +50,8 @@ async function check() {
     try {
       if (Notification.isSupported())
         new Notification({
-          title: last.level === 'unsupported' ? 'Héon : moteur plus maintenu' : 'Héon : correctif de sécurité du moteur',
-          body: `${last.text} Recompile avec « npm run engine -- update ».`,
+          title: last.level === 'unsupported' ? T('Héon : moteur plus maintenu') : T('Héon : correctif de sécurité du moteur'),
+          body: T`${last.text} Recompile avec « npm run engine -- update ».`,
         }).show();
     } catch (_) {
       /* notifications indisponibles */

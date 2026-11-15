@@ -5,22 +5,24 @@
   else root.Core = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
   'use strict';
+  // traduction (src/i18n.js) : globale dans l'interface, require ailleurs
+  const T = typeof HeonI18n !== 'undefined' ? HeonI18n.T : require('./i18n.js').T;
 
   const PALETTE = [
-    { name: 'Lavande', hex: '#B9A9F0' },
-    { name: 'Ciel', hex: '#9CC8F2' },
-    { name: 'Menthe', hex: '#9EDCC2' },
-    { name: 'Citron', hex: '#F2DE8A' },
-    { name: 'Pêche', hex: '#F7BE9A' },
-    { name: 'Rose', hex: '#F3A9C6' },
-    { name: 'Corail', hex: '#EE8C7E' },
-    { name: 'Sauge', hex: '#B8C9A3' },
-    { name: 'Sable', hex: '#DCCDB8' },
-    { name: 'Ardoise', hex: '#5B6478' },
-    { name: 'Nuit', hex: '#2B2D42' },
-    { name: 'Forêt', hex: '#2F5D50' },
-    { name: 'Prune', hex: '#4A2F5D' },
-    { name: 'Encre', hex: '#1E3A5F' },
+    { name: T('Lavande'), hex: '#B9A9F0' },
+    { name: T('Ciel'), hex: '#9CC8F2' },
+    { name: T('Menthe'), hex: '#9EDCC2' },
+    { name: T('Citron'), hex: '#F2DE8A' },
+    { name: T('Pêche'), hex: '#F7BE9A' },
+    { name: T('Rose'), hex: '#F3A9C6' },
+    { name: T('Corail'), hex: '#EE8C7E' },
+    { name: T('Sauge'), hex: '#B8C9A3' },
+    { name: T('Sable'), hex: '#DCCDB8' },
+    { name: T('Ardoise'), hex: '#5B6478' },
+    { name: T('Nuit'), hex: '#2B2D42' },
+    { name: T('Forêt'), hex: '#2F5D50' },
+    { name: T('Prune'), hex: '#4A2F5D' },
+    { name: T('Encre'), hex: '#1E3A5F' },
   ];
 
   const ENGINES = {
@@ -28,7 +30,7 @@
     duckduckgo: { name: 'DuckDuckGo', url: 'https://duckduckgo.com/?q=%s' },
     bing: { name: 'Bing', url: 'https://www.bing.com/search?q=%s' },
     ecosia: { name: 'Ecosia', url: 'https://www.ecosia.org/search?q=%s' },
-    brave: { name: 'Brave Search', url: 'https://search.brave.com/search?q=%s' },
+    brave: { name: T('Brave Search'), url: 'https://search.brave.com/search?q=%s' },
     kagi: { name: 'Kagi', url: 'https://kagi.com/search?q=%s' },
     perplexity: { name: 'Perplexity', url: 'https://www.perplexity.ai/search?q=%s' },
     chatgpt: { name: 'ChatGPT', url: 'https://chatgpt.com/?q=%s' },
@@ -38,7 +40,7 @@
 
   // ---------- fabrique ----------
   function createSpace(name, emoji, color) {
-    return { id: uid('s_'), name: name || 'Espace', emoji: emoji || '', color: color || PALETTE[0].hex, look: sanitizeLook(), pinned: [], today: [] };
+    return { id: uid('s_'), name: name || T('Espace'), emoji: emoji || '', color: color || PALETTE[0].hex, look: sanitizeLook(), pinned: [], today: [] };
   }
 
   function createTab(url, title, extra) {
@@ -47,15 +49,15 @@
   }
 
   function createFolder(name) {
-    return { type: 'folder', id: uid('f_'), name: name || 'Nouveau dossier', open: true, children: [] };
+    return { type: 'folder', id: uid('f_'), name: name || T('Nouveau dossier'), open: true, children: [] };
   }
 
   function defaultSettings() {
-    return { searchEngine: 'google', archiveAfterHours: 12, sidebarVisible: true, sidebarWidth: 250, extensions: [], sleepAfterMinutes: 60 };
+    return { searchEngine: 'google', archiveAfterHours: 12, sidebarVisible: true, sidebarWidth: 250, extensions: [], sleepAfterMinutes: 60, siteZoom: {} };
   }
 
   function defaultState() {
-    const s = createSpace('Perso', '🏠', PALETTE[0].hex);
+    const s = createSpace(T('Perso'), '🏠', PALETTE[0].hex);
     return {
       version: 1,
       spaces: [s],
@@ -74,6 +76,10 @@
   function migrate(state) {
     if (!state || typeof state !== 'object' || !Array.isArray(state.spaces) || !state.spaces.length) return defaultState();
     state.settings = Object.assign(defaultSettings(), state.settings || {});
+    const z = state.settings.siteZoom;
+    state.settings.siteZoom = {};
+    if (z && typeof z === 'object')
+      for (const [h, v] of Object.entries(z)) if (typeof v === 'number' && isFinite(v) && v !== 0) state.settings.siteZoom[h] = Math.max(-3, Math.min(4.5, v));
     state.tabs = state.tabs && typeof state.tabs === 'object' ? state.tabs : {};
     state.favorites = Array.isArray(state.favorites) ? state.favorites : [];
     state.archive = Array.isArray(state.archive) ? state.archive : [];
@@ -360,7 +366,7 @@
   function parseArcSidebar(json) {
     const containers = (json && json.sidebar && json.sidebar.containers) || [];
     const main = containers.find((c) => c && Array.isArray(c.spaces) && Array.isArray(c.items));
-    if (!main) throw new Error('Format de StorableSidebar.json non reconnu');
+    if (!main) throw new Error(T('Format de StorableSidebar.json non reconnu'));
 
     const items = new Map();
     for (const it of main.items) if (it && typeof it === 'object' && it.id) items.set(it.id, it);
@@ -389,7 +395,7 @@
       }
       if (data.easel) return [];
       const kids = childrenOf(item.id).flatMap((c) => convert(c, depth + 1));
-      if (data.list) return [{ type: 'folder', name: item.title || 'Dossier', children: kids }];
+      if (data.list) return [{ type: 'folder', name: item.title || T('Dossier'), children: kids }];
       return kids; // splitView, itemContainer, inconnu : on aplatit
     };
 
@@ -414,7 +420,7 @@
       const ids = containerIds(sp);
       const pinned = ids.pinned.flatMap((cid) => childrenOf(cid).flatMap((c) => convert(c, 0)));
       const today = flattenTabs(ids.unpinned.flatMap((cid) => childrenOf(cid).flatMap((c) => convert(c, 0))));
-      return { name: sp.title || `Espace ${idx + 1}`, emoji: arcEmoji(sp), color: arcColor(sp), pinned, today };
+      return { name: sp.title || T`Espace ${idx + 1}`, emoji: arcEmoji(sp), color: arcColor(sp), pinned, today };
     });
 
     const favIds = [];
@@ -492,7 +498,7 @@
         .map((n) => {
           if (n.type === 'folder') {
             const children = mk(n.children);
-            return children.length ? { type: 'folder', id: uid('f_'), name: n.name || 'Dossier', open: false, children } : null;
+            return children.length ? { type: 'folder', id: uid('f_'), name: n.name || T('Dossier'), open: false, children } : null;
           }
           if (!n.url) return null;
           const tab = createTab(n.url, n.title || '', { pinnedUrl: n.url });

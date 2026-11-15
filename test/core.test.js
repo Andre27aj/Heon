@@ -379,3 +379,29 @@ test('apparence : texte clair ou sombre', () => {
   const st = C.migrate({ spaces: [{ id: 's1', name: 'A', color: '#B9A9F0', pinned: [], today: [], look: { tint: 'x', bg: { file: '../x' } } }], tabs: {} });
   assert.deepStrictEqual(st.spaces[0].look, C.sanitizeLook());
 });
+
+test('traduction : français par défaut, anglais avec variables', () => {
+  const I = require('../src/i18n.js');
+  const { T } = I;
+  try {
+    I.setLang('fr');
+    assert.strictEqual(T('Nouvel onglet'), 'Nouvel onglet');
+    assert.strictEqual(T`${3} onglets fermés`, '3 onglets fermés');
+    I.setLang('en-GB');
+    assert.strictEqual(I.lang(), 'en');
+    assert.strictEqual(T('Nouvel onglet'), 'New tab');
+    assert.strictEqual(T`${3} onglets fermés`, '3 tabs closed');
+    // accord français ignoré en anglais ({2} = « s » de « archivés »)
+    assert.strictEqual(T`${2} onglet${'s'} archivé${'s'}`, '2 tabs archived');
+    // texte inconnu : gardé tel quel (y compris les gabarits)
+    assert.strictEqual(T('Local State'), 'Local State');
+    assert.strictEqual(T`calc(${50}% - 4px)`, 'calc(50% - 4px)');
+    // toutes les traductions gardent les variables qu'elles utilisent
+    for (const k of I.keys()) {
+      const en = (I.setLang('en'), T(k));
+      for (const m of en.match(/\{\d+\}/g) || []) assert.ok(k.includes(m), `${k} → ${en}`);
+    }
+  } finally {
+    I.setLang('fr');
+  }
+});

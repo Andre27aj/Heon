@@ -2,6 +2,8 @@
 // Electron ne corrige que les 3 dernières versions majeures stables : au-delà, plus aucun correctif de sécurité.
 // Les versions de correction (x.y.Z) d'une branche maintenue embarquent presque toujours des correctifs Chromium.
 'use strict';
+  // traduction (src/i18n.js) : globale dans l'interface, require ailleurs
+  const T = typeof HeonI18n !== 'undefined' ? HeonI18n.T : require('./i18n.js').T;
 
 const FEED = 'https://releases.electronjs.org/releases.json';
 const SUPPORTED_MAJORS = 3;
@@ -51,12 +53,12 @@ function analyze(releases, current, now = Date.now()) {
 }
 
 function describe(s) {
-  if (!s) return 'État du moteur inconnu (pas de connexion ?).';
+  if (!s) return T('État du moteur inconnu (pas de connexion ?).');
   if (s.level === 'unsupported')
-    return `Electron ${s.current} n’est plus maintenu : plus aucun correctif de sécurité. Branches maintenues : ${s.supportedMajors.join(', ')}. Passe à Electron ${s.target}.`;
+    return T`Electron ${s.current} n’est plus maintenu : plus aucun correctif de sécurité. Branches maintenues : ${s.supportedMajors.join(', ')}. Passe à Electron ${s.target}.`;
   if (s.level === 'patch')
-    return `Electron ${s.latestSameMajor} est sorti (${s.behind} correctif${s.behind > 1 ? 's' : ''} de retard${s.lateDays ? `, depuis ${s.lateDays} j` : ''}). Ces versions contiennent en général des correctifs de sécurité de Chromium.`;
-  return `Electron ${s.current} est à jour (branches maintenues : ${s.supportedMajors.join(', ')}).`;
+    return T`Electron ${s.latestSameMajor} est sorti (${s.behind} correctif${s.behind > 1 ? 's' : ''} de retard${s.lateDays ? T`, depuis ${s.lateDays} j` : ''}). Ces versions contiennent en général des correctifs de sécurité de Chromium.`;
+  return T`Electron ${s.current} est à jour (branches maintenues : ${s.supportedMajors.join(', ')}).`;
 }
 
 module.exports = { FEED, analyze, describe, parse };

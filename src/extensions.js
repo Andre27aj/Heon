@@ -2,6 +2,7 @@
 // Liste, fenêtre de l'extension (le « popup » de la barre d'outils de Chrome), installation depuis le
 // Chrome Web Store (téléchargement du .crx chez Google, vérification de l'en-tête, décompression) et retrait.
 // Électron ne gère qu'une partie de l'API des extensions : certaines ne fonctionneront pas entièrement.
+const { T } = require('./i18n.js');
 const { app, ipcMain, session, net, BrowserWindow, dialog, nativeImage } = require('electron');
 const path = require('path');
 const fs = require('fs');
@@ -85,28 +86,28 @@ function openPopup(id, anchor, parent) {
 
 // ---------- Chrome Web Store ----------
 const PERM_LABELS = {
-  tabs: 'voir tes onglets et les sites visités',
-  history: 'lire et modifier ton historique',
-  cookies: 'lire et modifier les cookies',
-  webRequest: 'observer ton trafic web',
-  webRequestBlocking: 'bloquer ou modifier ton trafic web',
-  declarativeNetRequest: 'bloquer ou modifier des requêtes',
+  tabs: T('voir tes onglets et les sites visités'),
+  history: T('lire et modifier ton historique'),
+  cookies: T('lire et modifier les cookies'),
+  webRequest: T('observer ton trafic web'),
+  webRequestBlocking: T('bloquer ou modifier ton trafic web'),
+  declarativeNetRequest: T('bloquer ou modifier des requêtes'),
   clipboardRead: 'lire ton presse-papiers',
-  downloads: 'gérer tes téléchargements',
-  management: 'gérer tes extensions',
-  nativeMessaging: 'communiquer avec des programmes de ton Mac',
-  debugger: 'contrôler complètement les pages (débogueur)',
-  proxy: 'changer ta connexion (proxy)',
-  privacy: 'changer tes réglages de confidentialité',
-  scripting: 'injecter du code dans les pages',
+  downloads: T('gérer tes téléchargements'),
+  management: T('gérer tes extensions'),
+  nativeMessaging: T('communiquer avec des programmes de ton Mac'),
+  debugger: T('contrôler complètement les pages (débogueur)'),
+  proxy: T('changer ta connexion (proxy)'),
+  privacy: T('changer tes réglages de confidentialité'),
+  scripting: T('injecter du code dans les pages'),
 };
 function describePermissions(m) {
   const out = [];
   const hosts = [...(m.host_permissions || []), ...(m.permissions || []).filter((p) => /[:*/]/.test(p))];
   const cs = (m.content_scripts || []).flatMap((c) => c.matches || []);
   const all = [...hosts, ...cs];
-  if (all.some((h) => /<all_urls>|^\*:\/\/\*\/|^https?:\/\/\*\//.test(h))) out.push('lire et modifier tout ce que tu fais sur tous les sites');
-  else if (all.length) out.push(`lire et modifier tes données sur : ${[...new Set(all.map((h) => h.replace(/^\*?:?\/\/|\/.*$/g, '')))].slice(0, 5).join(', ')}`);
+  if (all.some((h) => /<all_urls>|^\*:\/\/\*\/|^https?:\/\/\*\//.test(h))) out.push(T('lire et modifier tout ce que tu fais sur tous les sites'));
+  else if (all.length) out.push(T`lire et modifier tes données sur : ${[...new Set(all.map((h) => h.replace(/^\*?:?\/\/|\/.*$/g, '')))].slice(0, 5).join(', ')}`);
   for (const p of m.permissions || []) if (PERM_LABELS[p]) out.push(PERM_LABELS[p]);
   return [...new Set(out)];
 }
@@ -116,7 +117,7 @@ function localizedName(m, dir) {
   const raw = m.name || '';
   const key = /^__MSG_(.+)__$/.exec(raw);
   if (!key) return raw;
-  for (const loc of ['fr', 'fr_FR', m.default_locale, 'en', 'en_US'].filter(Boolean)) {
+  for (const loc of ['fr', T('fr_FR'), m.default_locale, 'en', T('en_US')].filter(Boolean)) {
     try {
       const msgs = JSON.parse(fs.readFileSync(path.join(dir, '_locales', loc, 'messages.json'), 'utf8'));
       const hit = Object.entries(msgs).find(([k]) => k.toLowerCase() === key[1].toLowerCase());
@@ -129,20 +130,20 @@ function localizedName(m, dir) {
 }
 
 function crxToZip(buf) {
-  if (buf.length < 16 || buf.toString('latin1', 0, 4) !== 'Cr24') throw new Error('Fichier CRX invalide');
+  if (buf.length < 16 || buf.toString('latin1', 0, 4) !== 'Cr24') throw new Error(T('Fichier CRX invalide'));
   const version = buf.readUInt32LE(4);
   if (version === 3) return buf.subarray(12 + buf.readUInt32LE(8));
   if (version === 2) return buf.subarray(16 + buf.readUInt32LE(8) + buf.readUInt32LE(12));
-  throw new Error('Version CRX inconnue');
+  throw new Error(T('Version CRX inconnue'));
 }
 
 async function installFromStore(input, parent) {
   const m = /([a-p]{32})/.exec(String(input || ''));
-  if (!m) return { error: 'Lien du Chrome Web Store ou identifiant introuvable.' };
+  if (!m) return { error: T('Lien du Chrome Web Store ou identifiant introuvable.') };
   const id = m[1];
   const url = `https://clients2.google.com/service/update2/crx?response=redirect&prodversion=${process.versions.chrome}&acceptformat=crx2,crx3&x=id%3D${id}%26installsource%3Dondemand%26uc`;
   const r = await net.fetch(url);
-  if (!r.ok) return { error: `Téléchargement impossible (${r.status}).` };
+  if (!r.ok) return { error: T`Téléchargement impossible (${r.status}).` };
   const zip = crxToZip(Buffer.from(await r.arrayBuffer()));
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'arco-ext-'));
   const zipFile = path.join(tmp, 'ext.zip');
@@ -156,11 +157,11 @@ async function installFromStore(input, parent) {
     const perms = describePermissions(manifest);
     const ok = await dialog.showMessageBox(parent, {
       type: 'question',
-      buttons: ['Annuler', 'Installer'],
+      buttons: [T('Annuler'), T('Installer')],
       defaultId: 1,
       cancelId: 0,
-      message: `Installer « ${name} » ?`,
-      detail: perms.length ? `Cette extension pourra :\n• ${perms.join('\n• ')}` : 'Cette extension ne demande pas de permission particulière.',
+      message: T`Installer « ${name} » ?`,
+      detail: perms.length ? T`Cette extension pourra :\n• ${perms.join('\n• ')}` : T('Cette extension ne demande pas de permission particulière.'),
     });
     if (ok.response !== 1) return { error: 'cancel' };
     const dest = path.join(extDir(), id);
@@ -196,8 +197,8 @@ function setupIpc() {
     } catch (_) {
       return { error: 'page inconnue' };
     }
-    if (e.sender.getType() !== 'webview' || frame !== e.sender.mainFrame || u.protocol !== 'https:' || u.hostname !== 'chromewebstore.google.com') return { error: 'refusé' };
-    if (!/^[a-p]{32}$/.test(String(id)) || !u.pathname.includes(id)) return { error: 'refusé' };
+    if (e.sender.getType() !== 'webview' || frame !== e.sender.mainFrame || u.protocol !== 'https:' || u.hostname !== 'chromewebstore.google.com') return { error: T('refusé') };
+    if (!/^[a-p]{32}$/.test(String(id)) || !u.pathname.includes(id)) return { error: T('refusé') };
     try {
       const r = await installFromStore(id, parentFor(e.sender));
       if (r && r.path) onInstalled(e.sender, r);

@@ -24,7 +24,7 @@
   $('#caret').append(window.icon('chevron'));
   $('#fav').src = fav(safeUrl);
   $('#host').textContent = host(safeUrl);
-  $('#title').textContent = host(safeUrl) || 'Little Héon';
+  $('#title').textContent = host(safeUrl) || T('Little Héon');
 
   const current = () => {
     try {
@@ -73,3 +73,7 @@
   });
   wv.focus();
 })();
+
+// Textes fixes de little.html, dans la langue de Héon
+for (const el of document.querySelectorAll('[title]')) el.title = T(el.title);
+for (const el of document.querySelectorAll('#open > span:first-child')) el.textContent = T(el.textContent);

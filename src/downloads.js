@@ -1,6 +1,7 @@
 // Héon — téléchargements (process principal)
 // Liste (progression, pause, annulation, ouverture), mise en quarantaine macOS des fichiers reçus
 // (Gatekeeper les vérifie à l'ouverture) et confirmation avant d'ouvrir un programme.
+const { T } = require('./i18n.js');
 const { app, ipcMain, shell, dialog, BrowserWindow } = require('electron');
 const path = require('path');
 const fs = require('fs');
@@ -60,7 +61,7 @@ function quarantine(p, url) {
     execFile('/usr/bin/xattr', ['-w', 'com.apple.quarantine', `${flags};${ts};Héon;${crypto.randomUUID().toUpperCase()}`, p], () => {});
   });
   // provenance (affichée par Finder › Lire les informations)
-  if (url && /^https?:/i.test(url)) execFile('/usr/bin/xattr', ['-w', 'com.apple.metadata:kMDItemWhereFroms', url, p], () => {});
+  if (url && /^https?:/i.test(url)) execFile('/usr/bin/xattr', ['-w', T('com.apple.metadata:kMDItemWhereFroms'), url, p], () => {});
 }
 
 let progressT = 0;
@@ -131,15 +132,15 @@ function attach(ses) {
 }
 
 async function openFile(d) {
-  if (!fs.existsSync(d.path)) return { error: 'Fichier introuvable (déplacé ou supprimé ?)' };
+  if (!fs.existsSync(d.path)) return { error: T('Fichier introuvable (déplacé ou supprimé ?)') };
   if (DANGEROUS.test(d.path)) {
     const r = await dialog.showMessageBox(getWin(), {
       type: 'warning',
-      buttons: ['Annuler', 'Ouvrir quand même'],
+      buttons: [T('Annuler'), T('Ouvrir quand même')],
       defaultId: 0,
       cancelId: 0,
-      message: `« ${d.name} » est un programme ou un script.`,
-      detail: `Il vient de ${hostOf(d.url) || 'Internet'}. N’ouvre-le que si tu as confiance en ce site : un programme peut modifier ton Mac.`,
+      message: T`« ${d.name} » est un programme ou un script.`,
+      detail: T`Il vient de ${hostOf(d.url) || 'Internet'}. N’ouvre-le que si tu as confiance en ce site : un programme peut modifier ton Mac.`,
     });
     if (r.response !== 1) return { cancelled: true };
   }

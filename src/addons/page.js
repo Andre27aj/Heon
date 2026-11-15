@@ -37,6 +37,32 @@ const { ipcRenderer, webFrame } = require('electron');
   }
   if (!cfg) return;
 
+  // Traduction des quelques textes affichés dans les pages (même dictionnaire que src/i18n.js ;
+  // ce script tourne dans le bac à sable et ne peut pas le charger). Langue donnée par Héon.
+  const PAGE_EN = {
+    "Ralentir (S)": "Slower (S)",
+    "1× ↔ dernière vitesse (R)": "1× ↔ last speed (R)",
+    "Accélérer (D)": "Faster (D)",
+    " épisode": " episode",
+    "Héon — mots de passe": "Héon — passwords",
+    "Héon — mot de passe fort": "Héon — strong password",
+    "Utiliser un mot de passe fort": "Use a strong password",
+    "En générer un autre": "Generate another one",
+    "Enregistré automatiquement dans Héon": "Saved automatically in Héon",
+    "Ajouter à Héon": "Add to Héon",
+    "Installation…": "Installing…",
+    "Héon va te montrer ses permissions": "Héon will show you its permissions",
+    "Ajoutée à Héon": "Added to Héon",
+    "Bouton 🧩 en haut de la sidebar": "🧩 button at the top of the sidebar",
+    "Installation impossible": "Installation failed",
+  };
+  let LANG = cfg.lang === 'en' ? 'en' : 'fr';
+  ipcRenderer.on('arco-addons:update', (_e, c) => c && c.lang && (LANG = c.lang === 'en' ? 'en' : 'fr'));
+  function T(a, ...vals) {
+    const s = Array.isArray(a) && a.raw ? a.reduce((k, p, i) => k + p + (i < vals.length ? String(vals[i]) : ''), '') : a;
+    return LANG === 'en' && typeof s === 'string' && PAGE_EN[s] !== undefined ? PAGE_EN[s] : s;
+  }
+
   // ---------- utilitaires ----------
   const cssKeys = {};
   function setCSS(name, on, text) {
@@ -156,9 +182,9 @@ const { ipcRenderer, webFrame } = require('electron');
           mk(
             'div',
             { class: 'pill', part: 'pill' },
-            mk('button', { class: 'dn', title: 'Ralentir (S)', text: '−' }),
-            mk('button', { class: 'val', title: '1× ↔ dernière vitesse (R)' }),
-            mk('button', { class: 'up', title: 'Accélérer (D)', text: '+' }),
+            mk('button', { class: 'dn', title: T('Ralentir (S)'), text: '−' }),
+            mk('button', { class: 'val', title: T('1× ↔ dernière vitesse (R)') }),
+            mk('button', { class: 'up', title: T('Accélérer (D)'), text: '+' }),
             mk('span', { class: 'sep' }),
             mk('span', { class: 'presets' }, PRESETS.map((p) => mk('button', { class: 'p', 'data-r': String(p), text: fmt(p) })))
           )
@@ -191,7 +217,7 @@ const { ipcRenderer, webFrame } = require('electron');
         const r = target.getBoundingClientRect();
         if (r.width < 200 || r.height < 110) return false;
         ui.pill.classList.toggle('small', r.width < 420);
-        ui.hostEl.style.transform = `translate(${Math.max(4, r.left + 10)}px, ${Math.max(4, r.top + 10)}px)`;
+        ui.hostEl.style.transform = T`translate(${Math.max(4, r.left + 10)}px, ${Math.max(4, r.top + 10)}px)`;
         return true;
       }
       function show(ms) {
@@ -309,7 +335,7 @@ const { ipcRenderer, webFrame } = require('electron');
     let chipT = 0;
     const redirect = () => {
       const id = shortsOn && shortsId(location);
-      if (id) return location.replace(`/watch?v=${id}`);
+      if (id) return location.replace(T`/watch?v=${id}`);
       if (!shortsOn) return;
       markChips();
       clearTimeout(chipT);
@@ -324,7 +350,7 @@ const { ipcRenderer, webFrame } = require('electron');
       if (!id) return;
       e.preventDefault();
       e.stopImmediatePropagation();
-      location.assign(`/watch?v=${id}`);
+      location.assign(T`/watch?v=${id}`);
     };
     modules.push({
       apply(c) {
@@ -479,7 +505,7 @@ const { ipcRenderer, webFrame } = require('electron');
       // aide clavier dans la barre
       const bar = document.querySelector('#manga-reading-nav-head .wp-manga-nav');
       if (bar && !bar.querySelector('.arco-va-hint')) {
-        const hint = mk('span', { class: 'arco-va-hint' }, mk('kbd', { text: '⇧ ←' }), ' ', mk('kbd', { text: '⇧ →' }), ' épisode');
+        const hint = mk('span', { class: 'arco-va-hint' }, mk('kbd', { text: '⇧ ←' }), ' ', mk('kbd', { text: '⇧ →' }), T(' épisode'));
         const pag = bar.querySelector(':scope > .select-pagination');
         bar.insertBefore(hint, pag || null);
       }
@@ -631,7 +657,7 @@ const { ipcRenderer, webFrame } = require('electron');
           document.documentElement.appendChild(host);
           const r = field.getBoundingClientRect();
           const below = r.bottom + 6 + box.offsetHeight < innerHeight;
-          host.style.transform = `translate(${Math.max(6, Math.min(r.left, innerWidth - box.offsetWidth - 6))}px, ${below ? r.bottom + 6 : Math.max(6, r.top - box.offsetHeight - 6)}px)`;
+          host.style.transform = T`translate(${Math.max(6, Math.min(r.left, innerWidth - box.offsetWidth - 6))}px, ${below ? r.bottom + 6 : Math.max(6, r.top - box.offsetHeight - 6)}px)`;
           menu = { host, field };
         } };
       }
@@ -642,7 +668,7 @@ const { ipcRenderer, webFrame } = require('electron');
         return b;
       }
       function openMenu(field, list) {
-        const m = menuShell(field, 'Héon — mots de passe');
+        const m = menuShell(field, T('Héon — mots de passe'));
         for (const a of list.slice(0, 6)) m.box.append(menuItem('🔑', a.username || '(sans identifiant)', a.site, '', () => fill(field, a.id)));
         m.show();
       }
@@ -711,11 +737,11 @@ const { ipcRenderer, webFrame } = require('electron');
       function openGenMenu(field) {
         const max = field.maxLength > 0 ? field.maxLength : 0;
         let pw = strongPassword(max);
-        const m = menuShell(field, 'Héon — mot de passe fort');
+        const m = menuShell(field, T('Héon — mot de passe fort'));
         const sub = () => m.box.querySelector('.s.g');
         m.box.append(
-          menuItem('🔐', 'Utiliser un mot de passe fort', pw, 'g', () => useGenerated(field, pw)),
-          menuItem('↻', 'En générer un autre', 'Enregistré automatiquement dans Héon', '', () => {
+          menuItem('🔐', T('Utiliser un mot de passe fort'), pw, 'g', () => useGenerated(field, pw)),
+          menuItem('↻', T('En générer un autre'), T('Enregistré automatiquement dans Héon'), '', () => {
             pw = strongPassword(max);
             sub().textContent = pw;
           })
@@ -797,7 +823,7 @@ const { ipcRenderer, webFrame } = require('electron');
         button[disabled]{cursor:default;filter:saturate(.6);transform:none}
         .i{width:22px;height:22px;border-radius:50%;background:rgba(255,255,255,.25);display:grid;place-items:center;font-size:15px}
         .s{font-weight:500;font-size:12px;opacity:.85;display:block;margin-top:3px}`),
-        mk('button', null, mk('span', { class: 'i', text: '＋' }), mk('span', null, mk('span', { class: 't', text: 'Ajouter à Héon' }), mk('span', { class: 's' })))
+        mk('button', null, mk('span', { class: 'i', text: '＋' }), mk('span', null, mk('span', { class: 't', text: T('Ajouter à Héon') }), mk('span', { class: 's' })))
       );
       const b = root.querySelector('button');
       const t = root.querySelector('.t');
@@ -809,18 +835,18 @@ const { ipcRenderer, webFrame } = require('electron');
         s.style.display = sub ? '' : 'none';
         b.disabled = !!busy;
       };
-      set('＋', 'Ajouter à Héon');
+      set('＋', T('Ajouter à Héon'));
       b.addEventListener('click', async () => {
         const id = idOf();
         if (!id) return;
-        set('…', 'Installation…', 'Héon va te montrer ses permissions', true);
+        set('…', T('Installation…'), T('Héon va te montrer ses permissions'), true);
         const r = await ipcRenderer.invoke('ext:install-from-store-page', id).catch((e) => ({ error: e.message }));
-        if (r && r.path) set('✓', 'Ajoutée à Héon', 'Bouton 🧩 en haut de la sidebar', true);
-        else if (r && r.error === 'cancel') set('＋', 'Ajouter à Héon');
-        else set('!', 'Installation impossible', (r && r.error) || '', false);
+        if (r && r.path) set('✓', T('Ajoutée à Héon'), T('Bouton 🧩 en haut de la sidebar'), true);
+        else if (r && r.error === 'cancel') set('＋', T('Ajouter à Héon'));
+        else set('!', T('Installation impossible'), (r && r.error) || '', false);
       });
       document.documentElement.appendChild(el);
-      return { el, reset: () => set('＋', 'Ajouter à Héon') };
+      return { el, reset: () => set('＋', T('Ajouter à Héon')) };
     }
     let lastId = null;
     const sync = () => {
@@ -1039,6 +1065,69 @@ const { ipcRenderer, webFrame } = require('electron');
       held.clear();
     });
   }
+
+  // =====================================================================
+  // 11. Mode sombre des sites : la page est inversée (couleurs), les images et vidéos remises
+  //     à l'endroit. Un site déjà sombre n'est pas touché. Seulement dans la page principale
+  //     (une iframe suit l'inversion de sa page).
+  // =====================================================================
+  if (isTop)
+    modules.push(
+      (() => {
+        const CSS =
+          'html{filter:invert(1) hue-rotate(180deg) contrast(.92)!important;background:#fff!important}' +
+          'img,video,picture,canvas,embed,object,svg image,[style*="background-image"]{filter:invert(1) hue-rotate(180deg)!important}';
+        let want = false;
+        let native = null; // le site est-il déjà sombre ?
+        const lum = (c) => {
+          const m = /rgba?\(([\d.]+),\s*([\d.]+),\s*([\d.]+)(?:,\s*([\d.]+))?/.exec(c || '');
+          if (!m || (m[4] !== undefined && +m[4] < 0.1)) return null;
+          // clarté perçue (TSL) : un rouge vif reste « clair », un bleu nuit est « sombre »
+          const v = [+m[1], +m[2], +m[3]];
+          return (Math.max(...v) + Math.min(...v)) / 2 / 255;
+        };
+        const nativelyDark = () => {
+          for (const el of [document.body, document.documentElement]) {
+            if (!el) continue;
+            const l = lum(getComputedStyle(el).backgroundColor);
+            if (l != null) return l < 0.3;
+          }
+          return false;
+        };
+        const sync = () => setCSS('dark', want && native !== true, CSS);
+        return {
+          apply(c) {
+            want = !!c.dark;
+            sync(); // dès le début du chargement : pas d'éclair blanc
+            if (want && native === null)
+              onReady(() => {
+                native = nativelyDark();
+                sync();
+              });
+          },
+        };
+      })()
+    );
+
+  // =====================================================================
+  // 12. Lecteur de la barre latérale : on garde les commandes que le site déclare pour son lecteur
+  //     (Media Session : lecture, pause, morceau suivant…) pour pouvoir les déclencher depuis
+  //     Héon, comme les touches multimédia du clavier. Rien d'autre n'est exposé.
+  // =====================================================================
+  webFrame.executeJavaScript(
+    `(() => { try {
+      const MS = window.MediaSession && MediaSession.prototype;
+      if (!MS || MS.__heon) return;
+      const orig = MS.setActionHandler;
+      const map = {};
+      Object.defineProperty(window, '__heonMS', { value: map });
+      Object.defineProperty(MS, '__heon', { value: true });
+      MS.setActionHandler = function (action, handler) {
+        map[action] = typeof handler === 'function' ? handler : null;
+        return orig.call(this, action, handler);
+      };
+    } catch (_) {} })()`
+  );
 
   // ---------- démarrage + mises à jour à chaud ----------
   const applyAll = () => modules.forEach((m) => m.apply(cfg));

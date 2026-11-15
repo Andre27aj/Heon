@@ -5,6 +5,7 @@
 // - « github » (version publique) : Héon lit la dernière version publiée sur GitHub, télécharge le .zip,
 //   vérifie sa signature Ed25519 (clé privée gardée hors de GitHub, sur le Mac du développeur) puis la
 //   signature de code de l'app, et propose de redémarrer.
+const { T } = require('./i18n.js');
 const { app, ipcMain, net } = require('electron');
 const path = require('path');
 const fs = require('fs');
@@ -72,13 +73,13 @@ async function checkLocal(own) {
 
 // ---------- canal GitHub ----------
 async function fetchBuffer(url) {
-  const r = await net.fetch(url, { headers: { 'User-Agent': 'Heon-Updater', Accept: 'application/octet-stream' } });
+  const r = await net.fetch(url, { headers: { 'User-Agent': T('Heon-Updater'), Accept: 'application/octet-stream' } });
   if (!r.ok) throw new Error(`${r.status} ${url}`);
   return Buffer.from(await r.arrayBuffer());
 }
 async function checkGithub(own) {
   if (!/^[\w.-]+\/[\w.-]+$/.test(own.repo || '')) return null;
-  const r = await net.fetch(`https://api.github.com/repos/${own.repo}/releases/latest`, { headers: { 'User-Agent': 'Heon-Updater', Accept: 'application/vnd.github+json' } });
+  const r = await net.fetch(`https://api.github.com/repos/${own.repo}/releases/latest`, { headers: { 'User-Agent': T('Heon-Updater'), Accept: 'application/vnd.github+json' } });
   if (!r.ok) return null;
   const rel = await r.json();
   const version = String(rel.tag_name || '').replace(/^v/, '');

@@ -1,6 +1,7 @@
 // Héon — import des favoris et de l'historique d'autres navigateurs (process principal)
 // Chrome / Brave / Edge / Vivaldi : fichier « Bookmarks » (JSON) + base « History » (SQLite).
 // Safari : Bookmarks.plist + History.db (protégés par macOS : « Accès complet au disque »).
+const { T } = require('./i18n.js');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -10,8 +11,8 @@ const HOME = os.homedir();
 const AS = path.join(HOME, 'Library', 'Application Support');
 const CHROMIUM = {
   chrome: { name: 'Chrome', dir: path.join(AS, 'Google', 'Chrome') },
-  brave: { name: 'Brave', dir: path.join(AS, 'BraveSoftware', 'Brave-Browser') },
-  edge: { name: 'Edge', dir: path.join(AS, 'Microsoft Edge') },
+  brave: { name: 'Brave', dir: path.join(AS, 'BraveSoftware', T('Brave-Browser')) },
+  edge: { name: 'Edge', dir: path.join(AS, T('Microsoft Edge')) },
   vivaldi: { name: 'Vivaldi', dir: path.join(AS, 'Vivaldi') },
 };
 const SAFARI_DIR = path.join(HOME, 'Library', 'Safari');
@@ -21,7 +22,7 @@ const HISTORY_LIMIT = 5000;
 function chromiumProfile(dir) {
   // profil utilisé en dernier, sinon « Default »
   try {
-    const ls = JSON.parse(fs.readFileSync(path.join(dir, 'Local State'), 'utf8'));
+    const ls = JSON.parse(fs.readFileSync(path.join(dir, T('Local State')), 'utf8'));
     const last = ls.profile && ls.profile.last_used;
     if (last && fs.existsSync(path.join(dir, last, 'Bookmarks'))) return path.join(dir, last);
   } catch (_) {
@@ -60,21 +61,21 @@ function querySqlite(file, sql) {
 function chromiumBookmarks(profile) {
   const json = JSON.parse(fs.readFileSync(path.join(profile, 'Bookmarks'), 'utf8'));
   const conv = (n) =>
-    n.type === 'folder' ? { type: 'folder', name: n.name || 'Dossier', children: (n.children || []).map(conv).filter(Boolean) } : n.type === 'url' && /^https?:/i.test(n.url || '') ? { type: 'tab', title: n.name || '', url: n.url } : null;
+    n.type === 'folder' ? { type: 'folder', name: n.name || T('Dossier'), children: (n.children || []).map(conv).filter(Boolean) } : n.type === 'url' && /^https?:/i.test(n.url || '') ? { type: 'tab', title: n.name || '', url: n.url } : null;
   const roots = json.roots || {};
   const bar = roots.bookmark_bar ? (roots.bookmark_bar.children || []).map(conv).filter(Boolean) : [];
   const other = roots.other ? (roots.other.children || []).map(conv).filter(Boolean) : [];
   const mobile = roots.synced ? (roots.synced.children || []).map(conv).filter(Boolean) : [];
   const tree = [...bar];
-  if (other.length) tree.push({ type: 'folder', name: 'Autres favoris', children: other });
-  if (mobile.length) tree.push({ type: 'folder', name: 'Favoris mobiles', children: mobile });
+  if (other.length) tree.push({ type: 'folder', name: T('Autres favoris'), children: other });
+  if (mobile.length) tree.push({ type: 'folder', name: T('Favoris mobiles'), children: mobile });
   return tree;
 }
 
 function chromiumHistory(profile) {
   const file = path.join(profile, 'History');
   if (!fs.existsSync(file)) return [];
-  const rows = querySqlite(file, `SELECT url, title, visit_count AS visits, last_visit_time AS t FROM urls WHERE hidden = 0 ORDER BY last_visit_time DESC LIMIT ${HISTORY_LIMIT}`);
+  const rows = querySqlite(file, T`SELECT url, title, visit_count AS visits, last_visit_time AS t FROM urls WHERE hidden = 0 ORDER BY last_visit_time DESC LIMIT ${HISTORY_LIMIT}`);
   // temps WebKit : microsecondes depuis 1601
   return rows.filter((r) => /^https?:/i.test(r.url)).map((r) => ({ url: r.url, title: r.title || '', visits: Number(r.visits) || 1, last: Math.round(Number(r.t) / 1000 - 11644473600000) }));
 }
@@ -148,15 +149,15 @@ function safariBookmarks() {
     if (!n || typeof n !== 'object') return null;
     if (n.WebBookmarkType === 'WebBookmarkTypeLeaf' && /^https?:/i.test(n.URLString || '')) return { type: 'tab', title: (n.URIDictionary && n.URIDictionary.title) || '', url: n.URLString };
     if (n.WebBookmarkType === 'WebBookmarkTypeList') {
-      if (n.Title === 'com.apple.ReadingList') return { type: 'folder', name: 'Liste de lecture', children: (n.Children || []).map(conv).filter(Boolean) };
-      const name = n.Title === 'BookmarksBar' ? 'Barre des favoris' : n.Title === 'BookmarksMenu' ? 'Menu des favoris' : n.Title || 'Dossier';
+      if (n.Title === T('com.apple.ReadingList')) return { type: 'folder', name: T('Liste de lecture'), children: (n.Children || []).map(conv).filter(Boolean) };
+      const name = n.Title === 'BookmarksBar' ? T('Barre des favoris') : n.Title === 'BookmarksMenu' ? T('Menu des favoris') : n.Title || T('Dossier');
       return { type: 'folder', name, children: (n.Children || []).map(conv).filter(Boolean) };
     }
     return null;
   };
   const top = (root.Children || []).map(conv).filter((n) => n && (n.type === 'tab' || n.children.length));
   // la barre des favoris à plat en tête, comme dans Safari
-  const bar = top.find((n) => n.type === 'folder' && n.name === 'Barre des favoris');
+  const bar = top.find((n) => n.type === 'folder' && n.name === T('Barre des favoris'));
   return bar ? [...bar.children, ...top.filter((n) => n !== bar)] : top;
 }
 
@@ -165,7 +166,7 @@ function safariHistory() {
   if (!fs.existsSync(file)) return [];
   const rows = querySqlite(
     file,
-    `SELECT i.url AS url, v.title AS title, i.visit_count AS visits, MAX(v.visit_time) AS t
+    T`SELECT i.url AS url, v.title AS title, i.visit_count AS visits, MAX(v.visit_time) AS t
      FROM history_items i JOIN history_visits v ON v.history_item = i.id
      GROUP BY i.id ORDER BY t DESC LIMIT ${HISTORY_LIMIT}`
   );
@@ -181,7 +182,7 @@ function importFrom(key) {
     }
     const b = CHROMIUM[key];
     const profile = b && chromiumProfile(b.dir);
-    if (!profile) return { error: 'Navigateur introuvable.' };
+    if (!profile) return { error: T('Navigateur introuvable.') };
     let history = [];
     try {
       history = chromiumHistory(profile);

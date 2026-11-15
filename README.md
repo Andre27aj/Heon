@@ -19,6 +19,9 @@ npm run dist          # → dist/mac-arm64/Héon.app (ta copie, signée avec ton
 
 - **Sidebar verticale** teintée par la couleur de l'espace, redimensionnable, masquable (⌘S) avec apparition au bord gauche
 - **Espaces** : nom, emoji, couleur ; swipe horizontal sur la sidebar ou ⌥⌘←/→, ⌃1…9
+- **Langue** : français ou anglais (Réglages › Langue ; « Automatique » suit la langue du Mac). Les textes passent par `T('…')` / `` T`…` `` et le dictionnaire `src/i18n.js` (français → anglais) ; `src/addons/page.js` a son mini-dictionnaire (il tourne dans le bac à sable des pages)
+- **Raccourcis personnalisables** (Réglages › Raccourcis clavier) : enregistrés dans `userData/shortcuts.json` ; un raccourci déjà pris est retiré de l'autre commande
+- **Zoom mémorisé par site** (sauf en navigation privée) ; **lecteur dans la barre latérale** pour la musique / vidéo d'un autre onglet (commandes Media Session du site, ou les éléments vidéo/audio)
 - **Apparence de l'espace** (double-clic sur l'espace, ou ⌘T › « Apparence ») : couleur, dégradé fixe ou animé, intensité de la teinte, **fond d'écran** image, GIF ou vidéo (flou, assombrissement), texte clair / sombre / auto. Les fonds sont copiés dans `userData/backgrounds` ; une vidéo de fond ne tourne que quand la fenêtre est visible, et jamais avec « Réduire les animations »
 - **Favoris** (grille en haut, partagés entre espaces), **onglets épinglés** avec **dossiers**, **onglets du jour**
 - Onglet épinglé qui a dérivé de son URL → bouton ↺ pour y revenir ; ⌘W le met en veille au lieu de le fermer
@@ -85,6 +88,9 @@ Code : `src/addons/main.js` (process principal : config, bloqueur, sessions) et 
 | ⌘P | Imprimer |
 | ⇧ clic | Ouvrir le lien dans Peek |
 | ⇧⌘C (ou le petit lien au bout de l'adresse) | Copier le lien de la page |
+| ⌥⌘D | Mode sombre pour ce site (⌘T › « Mode sombre pour tous les sites » pour tout le web) |
+| ⇧⌘2 | Capture d'écran : glisser pour une zone, ou page visible / page entière ; copiée, « Enregistrer » la met dans Téléchargements |
+| ⇧⌘⌫ | Effacer les données de navigation (historique, cookies et données des sites, cache) sur une période |
 | ⌘ clic (ou clic molette) | Ouvrir le lien dans un nouvel onglet en arrière-plan, même sur les sites qui gèrent leurs liens en JavaScript. Ses vidéos et sons attendent qu'on aille sur l'onglet |
 | ⇧⌘ clic | Ouvrir le lien dans un nouvel onglet et y aller |
 | ⌘N | Nouvelle fenêtre |

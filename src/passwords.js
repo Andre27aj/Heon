@@ -2,6 +2,7 @@
 // Chiffrés avec safeStorage (clé gardée dans le trousseau macOS), stockés dans passwords.json.
 // Les pages (src/addons/page.js, monde isolé) ne reçoivent un mot de passe que pour l'origine
 // réelle de la frame qui le demande (vérifiée ici, côté navigateur) et après un clic de l'utilisateur.
+const { T } = require('./i18n.js');
 const { app, ipcMain, safeStorage, systemPreferences, dialog, clipboard, shell } = require('electron');
 const path = require('path');
 const fs = require('fs');
@@ -160,7 +161,7 @@ function setupIpc() {
     if (!fromArco(e)) return null;
     const x = db.entries.find((m) => m.id === id);
     if (!x) return null;
-    if (!(await unlock(copy ? 'copier un mot de passe' : 'afficher un mot de passe'))) return { denied: true };
+    if (!(await unlock(copy ? T('copier un mot de passe') : T('afficher un mot de passe')))) return { denied: true };
     const password = await dec(x.password, x);
     if (password == null) return null;
     if (copy) {
@@ -187,7 +188,7 @@ function setupIpc() {
     if (!fromArco(e)) return null;
     const apple = source === 'apple';
     const r = await dialog.showOpenDialog(getWin(), {
-      title: apple ? 'Fichier exporté depuis l’app Mots de passe' : 'Fichier CSV exporté (Mots de passe d’Apple, Chrome, Firefox, Bitwarden, 1Password…)',
+      title: apple ? T('Fichier exporté depuis l’app Mots de passe') : T('Fichier CSV exporté (Mots de passe d’Apple, Chrome, Firefox, Bitwarden, 1Password…)'),
       defaultPath: app.getPath('downloads'),
       properties: ['openFile'],
       filters: [{ name: 'CSV', extensions: ['csv'] }],
@@ -206,11 +207,11 @@ function setupIpc() {
   // que Mots de passe, Safari, Chrome, Firefox et Bitwarden savent tous importer.
   ipcMain.handle('pw:export-csv', async (e) => {
     if (!fromArco(e)) return null;
-    if (!db.entries.length) return { error: 'Aucun mot de passe à exporter.' };
-    if (!(await unlock('exporter tes mots de passe'))) return { error: 'cancel' };
+    if (!db.entries.length) return { error: T('Aucun mot de passe à exporter.') };
+    if (!(await unlock(T('exporter tes mots de passe')))) return { error: 'cancel' };
     const r = await dialog.showSaveDialog(getWin(), {
-      title: 'Exporter les mots de passe',
-      defaultPath: path.join(app.getPath('downloads'), 'Mots de passe Héon.csv'),
+      title: T('Exporter les mots de passe'),
+      defaultPath: path.join(app.getPath('downloads'), T('Mots de passe Héon.csv')),
       filters: [{ name: 'CSV', extensions: ['csv'] }],
     });
     if (r.canceled || !r.filePath) return { error: 'cancel' };
@@ -313,7 +314,7 @@ async function unlock(reason) {
     return false; // annulé ou échec
   }
   // Pas de Touch ID : simple confirmation
-  const r = await dialog.showMessageBox(getWin(), { type: 'warning', buttons: ['Continuer', 'Annuler'], defaultId: 1, cancelId: 1, message: `Héon veut ${reason}.` });
+  const r = await dialog.showMessageBox(getWin(), { type: 'warning', buttons: [T('Continuer'), T('Annuler')], defaultId: 1, cancelId: 1, message: T`Héon veut ${reason}.` });
   return r.response === 0;
 }
 
@@ -355,13 +356,13 @@ function parseCsv(text) {
 // Firefox (url,username,password,…), Bitwarden (login_uri,login_username,login_password), 1Password (Title,Url,Username,Password)
 function csvToEntries(text) {
   const rows = parseCsv(text);
-  if (rows.length < 2) throw new Error('Fichier vide.');
+  if (rows.length < 2) throw new Error(T('Fichier vide.'));
   const head = rows[0].map((h) => h.trim().toLowerCase());
   const col = (...names) => head.findIndex((h) => names.includes(h));
   const cUrl = col('url', 'login_uri', 'website', 'web site', 'login url');
   const cUser = col('username', 'login_username', 'login', 'email', 'user name');
   const cPass = col('password', 'login_password');
-  if (cUrl < 0 || cPass < 0) throw new Error('Colonnes « url » et « password » introuvables.');
+  if (cUrl < 0 || cPass < 0) throw new Error(T('Colonnes « url » et « password » introuvables.'));
   const out = [];
   for (const r of rows.slice(1)) {
     const raw = (r[cUrl] || '').trim();
@@ -374,7 +375,7 @@ function csvToEntries(text) {
 }
 
 async function importCsv(text) {
-  if (!(await available())) return { error: 'Chiffrement indisponible sur ce Mac.' };
+  if (!(await available())) return { error: T('Chiffrement indisponible sur ce Mac.') };
   let added = 0;
   let updated = 0;
   for (const { origin, username, password } of csvToEntries(text)) {

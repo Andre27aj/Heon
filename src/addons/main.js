@@ -23,7 +23,7 @@ const DEFAULTS = {
 const ENGINE_MAX_AGE = 3 * 24 * 3600 * 1000;
 
 let dataDir = null;
-let store = { enabled: { ...DEFAULTS }, speeds: {}, adblockAllow: [], boosts: {} };
+let store = { enabled: { ...DEFAULTS }, speeds: {}, adblockAllow: [], boosts: {}, dark: { all: false, sites: {} } };
 let blocker = null;
 let loading = null;
 const attached = new WeakSet();
@@ -40,6 +40,7 @@ function load() {
       speeds: s.speeds && typeof s.speeds === 'object' ? s.speeds : {},
       adblockAllow: Array.isArray(s.adblockAllow) ? s.adblockAllow : [],
       boosts: s.boosts && typeof s.boosts === 'object' ? s.boosts : {},
+      dark: { all: !!(s.dark && s.dark.all), sites: s.dark && s.dark.sites && typeof s.dark.sites === 'object' ? s.dark.sites : {} },
     };
   } catch (_) {
     /* premier lancement */
@@ -97,7 +98,18 @@ function boostFor(host) {
 const mediaHeld = new Set(); // ids des webContents dont les médias attendent l'affichage
 function pageConfig(topHost) {
   const h = (topHost || '').replace(/^www\./, '');
-  return { ...store.enabled, speed: store.speeds[h] || 1, boost: boostFor(h) };
+  return { ...store.enabled, speed: store.speeds[h] || 1, boost: boostFor(h), dark: darkFor(h), lang: require('../i18n.js').lang() };
+}
+// Mode sombre des sites : réglage du site (ou de son domaine parent), sinon le réglage global
+function darkSiteRule(host) {
+  const h = (host || '').replace(/^www\./, '').toLowerCase();
+  let best = null;
+  for (const [k, v] of Object.entries(store.dark.sites)) if ((h === k || h.endsWith('.' + k)) && (!best || k.length > best.k.length)) best = { k, v: !!v };
+  return best;
+}
+function darkFor(host) {
+  const r = darkSiteRule(host);
+  return r ? r.v : !!store.dark.all;
 }
 
 function broadcast() {
@@ -258,6 +270,31 @@ function setupIpc() {
     setAllowed(host, allow);
     return snapshot();
   });
+  ipcMain.handle('arco-addons:dark-get', (e, host) => {
+    if (!fromArco(e)) return null;
+    const r = darkSiteRule(host);
+    return { all: !!store.dark.all, site: r ? r.v : null, on: darkFor(host) };
+  });
+  // value : true / false (règle pour ce site) ou null (suivre le réglage global)
+  ipcMain.handle('arco-addons:dark-set', (e, host, value) => {
+    if (!fromArco(e)) return null;
+    const h = String(host || '').replace(/^www\./, '').toLowerCase();
+    if (!h || h.length > 253) return null;
+    if (value === null || value === !!store.dark.all) delete store.dark.sites[h];
+    else store.dark.sites[h] = !!value;
+    save();
+    broadcast();
+    return darkFor(h);
+  });
+  ipcMain.handle('arco-addons:dark-all', (e, on) => {
+    if (!fromArco(e)) return null;
+    store.dark.all = !!on;
+    // les exceptions qui disaient la même chose que le réglage global ne servent plus
+    for (const [k, v] of Object.entries(store.dark.sites)) if (!!v === store.dark.all) delete store.dark.sites[k];
+    save();
+    broadcast();
+    return store.dark.all;
+  });
   ipcMain.handle('arco-addons:boost-get', (e, host) => {
     if (!fromArco(e)) return null;
     const h = String(host || '').replace(/^www\./, '').toLowerCase();
@@ -352,4 +389,4 @@ function init(opts) {
   return store.enabled.adblock ? loadBlocker() : Promise.resolve(null);
 }
 
-module.exports = { init, attachSession, isAllowed: (h) => isAllowed(String(h || '').replace(/^www\./, '')), setAllowed, snapshot, hostOf, flags: () => store.enabled };
+module.exports = { init, refresh: () => broadcast(), attachSession, isAllowed: (h) => isAllowed(String(h || '').replace(/^www\./, '')), setAllowed, snapshot, hostOf, flags: () => store.enabled };
