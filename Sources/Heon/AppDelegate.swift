@@ -44,6 +44,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WebHost, NSMenuDelegat
         }
         Downloads.shared.onStart = { [weak self] it in
             self?.focused?.model.toast = T("Téléchargement : {0}", it.name)
+            self?.focused?.model.downloadPulse += 1
             self?.clearToastLater()
         }
         buildMenu()
@@ -62,6 +63,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WebHost, NSMenuDelegat
         // les 4 onglets utilisés le plus récemment se préparent en silence : le premier clic les affiche aussitôt
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [self] in
             let sid = main.model.spaceId
+            engine.warmFrequentSites(spaceId: sid)
             let ids = (store.state.spaceTabIds(sid) + store.state.favorites).filter { store.tab($0) != nil }
                 .sorted { (store.tab($0)?.lastActive ?? 0) > (store.tab($1)?.lastActive ?? 0) }.prefix(4)
             for (i, id) in ids.enumerated() { DispatchQueue.main.asyncAfter(deadline: .now() + Double(i) * 0.4) { self.engine.warm(id, force: true, closeAfter: 120) } }
@@ -811,6 +813,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WebHost, NSMenuDelegat
                     a("reader", "doc.plaintext", T("Mode lecture"), "⌥⌘R") { self.toggleReader() },
                     a("translate", "character.bubble", T("Traduire la page"), "⌥⌘T") { self.translate() },
                     a("boost", "paintbrush", T("Booster {0} (CSS / JS perso)", URLs.hostOf(t.url))) { self.editBoost(URLs.hostOf(t.url)) },
+                a("chrome-ua", "globe", store.addons.wantsChrome(URLs.hostOf(t.url)) ? T("Ne plus se présenter comme Chrome sur {0}", URLs.hostOf(t.url)) : T("Se présenter comme Chrome sur {0} (site « Chrome seulement »)", URLs.hostOf(t.url))) {
+                    self.toggleChromeUA(URLs.hostOf(t.url))
+                },
                     a("peek", "rectangle.on.rectangle", T("Ouvrir dans Peek")) { self.openPeek(url: t.url, from: id) },
                 ]
             }
@@ -832,6 +837,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WebHost, NSMenuDelegat
         return list
     }
 
+    func toggleChromeUA(_ host: String) {
+        guard !host.isEmpty else { return }
+        var l = store.addons.chromeUA
+        let on = !store.addons.wantsChrome(host)
+        if on { l.append(host) } else { l.removeAll { URLs.hostMatches(host, $0) } }
+        store.addons.chromeUA = l
+        store.addons.save()
+        main.model.show(on ? T("{0} : Héon se présente comme Chrome", host) : T("{0} : Héon se présente comme Safari", host), seconds: 2.4)
+        main.reload()
+    }
     func toggleFav(_ id: String) {
         guard let loc = store.state.locate(id) else { return }
         withAnimation(.spring(duration: 0.3)) {

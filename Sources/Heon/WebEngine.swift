@@ -177,6 +177,26 @@ final class WebEngine: NSObject {
         }
     }
 
+    /// Au lancement : connexions (DNS + TLS) ouvertes vers les 6 sites les plus visités, par une page invisible
+    /// qui ne contient que des <link rel=preconnect> (même profil que l'espace : le réseau est partagé).
+    private var preconnector: WKWebView?
+    func warmFrequentSites(spaceId: String) {
+        var byOrigin: [String: Int] = [:]
+        for e in Store.shared.history where e.url.hasPrefix("https://") {
+            guard let u = URL(string: e.url), let h = u.host else { continue }
+            byOrigin["https://" + h, default: 0] += max(1, e.visits)
+        }
+        let top = byOrigin.filter { $0.value >= 3 }.sorted { $0.value > $1.value }.prefix(6).map(\.key)
+        guard !top.isEmpty, !(Store.shared.space(spaceId)?.isPrivate ?? false) else { return }
+        let c = WKWebViewConfiguration()
+        c.websiteDataStore = dataStore(spaceId: spaceId)
+        let v = WKWebView(frame: .zero, configuration: c)
+        let links = top.map { "<link rel=preconnect href='\($0)'>" }.joined()
+        v.loadHTMLString("<!doctype html><head>\(links)</head>", baseURL: URL(string: "https://heon.invalid/"))
+        preconnector = v
+        DispatchQueue.main.asyncAfter(deadline: .now() + 20) { [weak self] in self?.preconnector = nil }
+    }
+
     /// Une fenêtre ouverte par la page (window.open, target=_blank) : WebKit fournit la configuration.
     func makePopup(configuration: WKWebViewConfiguration, id: String) -> HeonWebView {
         let v = HeonWebView(frame: .zero, configuration: configuration)
@@ -304,19 +324,30 @@ final class WebEngine: NSObject {
     }
 
     // ---------- pages internes ----------
-    func showErrorPage(_ v: HeonWebView, title: String, message: String, actions: [(String, String)], url: URL?) {
-        let buttons = actions.map { "<a class='b' href='\($0.1)'>\($0.0)</a>" }.joined()
+    /// Page d'erreur / de sécurité dans l'onglet (comme l'écran de la version Electron).
+    /// `danger` : site signalé (rouge) ; le premier bouton est l'action principale.
+    func showErrorPage(_ v: HeonWebView, title: String, message: String, actions: [(String, String)], url: URL?, icon: String = "🌙", danger: Bool = false) {
+        let esc = { (t: String) in t.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;").replacingOccurrences(of: "'", with: "&#39;") }
+        let buttons = actions.enumerated().map { i, a in "<a class='b\(i == 0 ? " p" : "")' href='\(esc(a.1))'>\(esc(a.0))</a>" }.joined()
         let html = """
-        <!doctype html><meta charset=utf-8><meta name=color-scheme content='light dark'><title>\(title)</title>
-        <style>body{font:15px -apple-system,system-ui;display:grid;place-items:center;min-height:90vh;margin:0;color:#333;background:#f6f5f8}
+        <!doctype html><meta charset=utf-8><meta name=color-scheme content='light dark'><title>\(esc(title))</title>
+        <style>
+        body{font:14px -apple-system,system-ui;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;text-align:center;min-height:92vh;margin:0;padding:30px;box-sizing:border-box;color:#333;background:#fafafa}
         @media(prefers-color-scheme:dark){body{background:#1d1c21;color:#ddd}}
-        .c{max-width:460px;padding:24px}h1{font-size:22px;margin:0 0 10px}p{line-height:1.5;opacity:.8}
-        .b{display:inline-block;margin:14px 10px 0 0;padding:9px 16px;border-radius:9px;background:#8b7cf6;color:#fff;text-decoration:none;font-weight:600}
-        .b+.b{background:transparent;color:inherit;box-shadow:inset 0 0 0 1px rgba(127,127,127,.4)}</style>
-        <div class=c><div style='font-size:40px'>🌙</div><h1>\(title)</h1><p>\(message)</p>\(buttons)</div>
+        body.d{background:#b3261e;color:#fff}
+        .i{font-size:40px}h1{font-size:15px;font-weight:600;margin:0}p{font-size:12.5px;line-height:1.5;opacity:.6;max-width:460px;margin:0}
+        .r{display:flex;gap:10px;margin-top:10px}
+        .b{padding:7px 14px;border-radius:8px;font-weight:600;font-size:13px;text-decoration:none;color:inherit;box-shadow:inset 0 0 0 1px rgba(127,127,127,.45)}
+        .b.p{background:#2b2733;color:#fff;box-shadow:none}
+        @media(prefers-color-scheme:dark){.b.p{background:#f2f0f6;color:#1d1c21}}
+        body.d p{opacity:.85}body.d .b{box-shadow:inset 0 0 0 1px rgba(255,255,255,.55)}body.d .b.p{background:#fff;color:#b3261e}
+        </style>
+        <body class='\(danger ? "d" : "")'><div class=i>\(icon)</div><h1>\(esc(title))</h1><p>\(esc(message))</p><div class=r>\(buttons)</div></body>
         """
         v.loadHTMLString(html, baseURL: url)
     }
+    /// Sites signalés que l'utilisateur a choisi d'ouvrir quand même (jusqu'à la fermeture de Héon).
+    var dangerAllowed = Set<String>()
 }
 
 // MARK: - Navigation
@@ -335,6 +366,9 @@ extension WebEngine: WKNavigationDelegate {
                 httpAllowed.insert(tu.host ?? ""); v.load(URLRequest(url: tu))
             } else if url.host == "back" { if v.canGoBack { v.goBack() } else { host?.closeTabFromPage(v.tabId) } }
             else if url.host == "reload", let t = q.first(where: { $0.name == "u" })?.value, let tu = URL(string: t) { v.load(URLRequest(url: tu)) }
+            else if url.host == "proceed", let t = q.first(where: { $0.name == "u" })?.value, let tu = URL(string: t), let h = tu.host {
+                dangerAllowed.insert(h); v.load(URLRequest(url: tu))
+            }
             return
         }
         if scheme == "heon" { decisionHandler(.cancel, preferences); AppDelegate.shared.handleHeonURL(url); return }
@@ -363,6 +397,12 @@ extension WebEngine: WKNavigationDelegate {
             }
         }
         if mainFrame, scheme.hasPrefix("http") {
+            // site « Chrome seulement » choisi par l'utilisateur : Héon s'y présente comme Chrome
+            let want = url.host.map { Store.shared.addons.wantsChrome($0) } ?? false ? Self.chromeAgent : ""
+            if (v.customUserAgent ?? "") != want {
+                v.customUserAgent = want.isEmpty ? nil : want
+                decisionHandler(.cancel, preferences); v.load(action.request); return
+            }
             // liens nettoyés (utm_*, fbclid…)
             if Store.shared.addons.on("cleanLinks"), let clean = URLs.cleaned(url) {
                 decisionHandler(.cancel, preferences); v.load(URLRequest(url: clean)); return
@@ -378,16 +418,20 @@ extension WebEngine: WKNavigationDelegate {
                 }
             }
             // anti-hameçonnage / malware (listes locales, en plus de la protection de WebKit)
-            if let h = url.host, Store.shared.addons.on("phishing"), Security.shared.isBad(host: h) {
+            if let h = url.host, Store.shared.addons.on("phishing"), !dangerAllowed.contains(h), Security.shared.isBad(host: h) {
                 decisionHandler(.cancel, preferences)
-                showErrorPage(v, title: T("Site dangereux bloqué"),
-                              message: T("{0} figure sur une liste de sites d’hameçonnage ou de logiciels malveillants. Héon l’a bloqué pour te protéger.", h),
-                              actions: [(T("Revenir en lieu sûr"), "heon-internal://back")], url: nil)
+                let u = url.absoluteString.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""
+                showErrorPage(v, title: T("{0} est signalé comme un site dangereux", h),
+                              message: T("Il peut essayer de voler tes mots de passe ou tes données bancaires, ou d’installer un programme malveillant. Héon a bloqué la page."),
+                              actions: [(T("Revenir en sécurité"), "heon-internal://back"), (T("Continuer quand même (déconseillé)"), "heon-internal://proceed?u=" + u)],
+                              url: nil, icon: "⛔️", danger: true)
                 return
             }
         }
         decisionHandler(.allow, preferences)
     }
+
+    static let chromeAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/148.0.0.0 Safari/537.36"
 
     static func isLocal(_ h: String) -> Bool {
         h == "localhost" || h.hasSuffix(".local") || h.hasSuffix(".localhost") || h == "127.0.0.1" || h == "[::1]"
@@ -450,17 +494,18 @@ extension WebEngine: WKNavigationDelegate {
             var c = URLComponents(url: f, resolvingAgainstBaseURL: false)!
             c.scheme = "http"
             let http = c.url!.absoluteString
-            showErrorPage(v, title: T("Ce site ne propose pas de connexion sécurisée"),
-                          message: T("{0} ne répond pas en HTTPS. En http, ce que tu envoies (mots de passe, formulaires) peut être lu sur le réseau.", h),
-                          actions: [(T("Revenir"), "heon-internal://back"), (T("Continuer en http"), "heon-internal://http?u=" + (http.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""))],
-                          url: nil)
+            showErrorPage(v, title: T("{0} ne propose pas de connexion sécurisée", h),
+                          message: T("Héon a essayé la version chiffrée (HTTPS) sans succès. En HTTP, ce que tu envoies ou lis sur ce site peut être vu ou modifié sur le réseau."),
+                          actions: [(T("Retour"), "heon-internal://back"), (T("Continuer en HTTP (non chiffré)"), "heon-internal://http?u=" + (http.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""))],
+                          url: nil, icon: "🔓")
             return
         }
         if e.code == NSURLErrorNotConnectedToInternet || e.code == NSURLErrorCannotFindHost || e.code == NSURLErrorTimedOut || e.code == NSURLErrorDNSLookupFailed {
             let u = failing?.absoluteString ?? ""
             showErrorPage(v, title: e.code == NSURLErrorNotConnectedToInternet ? T("Pas de connexion Internet") : T("Site introuvable"),
                           message: e.localizedDescription,
-                          actions: [(T("Réessayer"), "heon-internal://reload?u=" + (u.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""))], url: nil)
+                          actions: [(T("Réessayer"), "heon-internal://reload?u=" + (u.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""))], url: nil,
+                          icon: e.code == NSURLErrorNotConnectedToInternet ? "📡" : "🌐")
         }
     }
 

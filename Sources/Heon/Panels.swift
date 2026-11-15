@@ -353,24 +353,59 @@ struct PasswordsView: View {
         let p = NSOpenPanel()
         p.allowedContentTypes = [.commaSeparatedText]
         p.directoryURL = Paths.downloads
+        p.message = T("Depuis l’app Mots de passe : Fichier › Exporter tous les mots de passe…, puis choisis le fichier ici.")
         guard p.runModal() == .OK, let u = p.url, let text = try? String(contentsOf: u, encoding: .utf8) else { return }
         let r = Passwords.shared.importCSV(text)
         tick += 1
-        let a = NSAlert()
-        a.messageText = T("{0} ajoutés, {1} mis à jour", r.added, r.updated)
-        a.informativeText = T("Ce fichier contient tes mots de passe en clair. Le mettre à la corbeille ?")
-        a.addButton(withTitle: T("Mettre à la corbeille")); a.addButton(withTitle: T("Garder"))
-        if a.runModal() == .alertFirstButtonReturn { try? FileManager.default.trashItem(at: u, resultingItemURL: nil) }
+        PlainFile.offerTrash(u, lead: T("{0} ajoutés, {1} mis à jour depuis « {2} ».", r.added, r.updated, u.lastPathComponent), steps: [])
     }
     func exportCSV() {
         Passwords.shared.unlock(T("exporter les mots de passe")) { ok in
             guard ok else { return }
             let s = NSSavePanel()
             s.nameFieldStringValue = "Heon-mots-de-passe.csv"
+            s.directoryURL = Paths.downloads
             s.allowedContentTypes = [.commaSeparatedText]
             guard s.runModal() == .OK, let u = s.url else { return }
-            try? Passwords.shared.exportCSV().write(to: u, atomically: true, encoding: .utf8)
+            let csv = Passwords.shared.exportCSV()
+            do { try csv.write(to: u, atomically: true, encoding: .utf8) } catch {
+                let a = NSAlert(); a.messageText = T("Export impossible"); a.informativeText = error.localizedDescription; a.runModal(); return
+            }
             try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: u.path)
+            let n = max(0, csv.split(separator: "\n").count - 1)
+            PlainFile.offerTrash(u, lead: T("{0} mots de passe exportés dans « {1} ».", n, u.lastPathComponent), steps: [
+                T("1. Ouvre l’app Mots de passe (bouton ci-dessous)."),
+                T("2. Dans la barre des menus : Fichier › Importer des mots de passe…, puis choisis ce fichier. Ils arrivent sur ton iPhone via iCloud."),
+                T("3. Une fois l’import terminé, mets le fichier à la corbeille."),
+            ])
+        }
+    }
+}
+
+/// Fichier CSV de mots de passe en clair : on propose de le supprimer (comme la version Electron).
+enum PlainFile {
+    static let applePasswords = URL(fileURLWithPath: "/System/Applications/Passwords.app")
+    static func offerTrash(_ u: URL, lead: String, steps: [String]) {
+        let a = NSAlert()
+        a.messageText = T("Fichier en clair")
+        a.informativeText = ([lead] + steps + ["", T("Ce fichier CSV contient tes mots de passe sans chiffrement : n’importe quelle app ou personne qui y a accès peut les lire. Supprime-le dès que tu n’en as plus besoin.")]).joined(separator: "\n")
+        a.addButton(withTitle: T("Mettre à la corbeille"))
+        a.addButton(withTitle: T("Garder le fichier"))
+        a.addButton(withTitle: T("Afficher dans le Finder"))
+        let canOpen = FileManager.default.fileExists(atPath: applePasswords.path)
+        if canOpen { a.addButton(withTitle: T("Ouvrir Mots de passe")) }
+        switch a.runModal() {
+        case .alertFirstButtonReturn:
+            let ok = (try? FileManager.default.trashItem(at: u, resultingItemURL: nil)) != nil
+            AppDelegate.shared.focused?.model.show(ok ? T("Fichier mis à la corbeille — pense à la vider") : T("Impossible de supprimer le fichier"), seconds: 4.5)
+        case .alertThirdButtonReturn:
+            NSWorkspace.shared.activateFileViewerSelecting([u])
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { offerTrash(u, lead: lead, steps: steps) }
+        case NSApplication.ModalResponse(rawValue: NSApplication.ModalResponse.alertThirdButtonReturn.rawValue + 1):
+            NSWorkspace.shared.open(applePasswords)
+            // revient après l'import pour proposer la corbeille
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { offerTrash(u, lead: lead, steps: steps) }
+        default: break
         }
     }
 }

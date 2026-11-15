@@ -1039,7 +1039,14 @@ const webFrame = {
       }
       if (o === lastOrigin || o === location.origin) return; // même site : la connexion est déjà ouverte
       lastOrigin = o;
-      ipcRenderer.send('net:preconnect-link', href);
+      // WebKit : pas d'API de pré-connexion côté app, mais <link rel=preconnect> ouvre DNS + TLS vers ce site
+      try {
+        const l = document.createElement('link');
+        l.rel = 'preconnect';
+        l.href = o;
+        (document.head || document.documentElement).appendChild(l);
+        setTimeout(() => l.remove(), 15000);
+      } catch (_) {}
     };
     document.addEventListener(
       'mouseover',

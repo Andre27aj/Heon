@@ -45,6 +45,7 @@ final class WindowModel {
     var draggingTab: String?         // onglet en cours de glisser (zone « split view » sur la page)
     var fullscreen = false
     var trafficLights = true
+    var downloadPulse = 0            // +1 à chaque téléchargement : le bouton Téléchargements « pulse »
     var splitPicker = false          // barre de commande ouverte pour choisir l'onglet du split view         // pastilles de la fenêtre affichées (place réservée en haut de la sidebar)
 
     init(spaceId: String) { self.spaceId = spaceId }

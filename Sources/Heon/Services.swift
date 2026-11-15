@@ -64,11 +64,32 @@ enum Importers {
         alert(T("Import de {0} terminé", name), T("{0} favoris, {1} pages d’historique.", tabs, h.count))
     }
 
+    /// macOS protège les données de Safari : aide pas à pas pour l'accès complet au disque, puis « Réessayer ».
+    static func fullDiskAccessHelp(_ name: String, retry: @escaping () -> Void) {
+        let a = NSAlert()
+        a.messageText = T("Héon n’a pas accès à {0}", name)
+        a.informativeText = [
+            T("macOS protège les données de {0}. Pour les importer :", name),
+            T("1. Ouvre Réglages Système › Confidentialité et sécurité › Accès complet au disque."),
+            T("2. Active Héon (ou ajoute-le avec « + » depuis le dossier Applications)."),
+            T("3. Reviens ici et clique sur « Réessayer » (si macOS le demande, quitte et relance Héon)."),
+        ].joined(separator: "\n")
+        a.addButton(withTitle: T("Ouvrir Réglages Système"))
+        a.addButton(withTitle: T("Réessayer"))
+        a.addButton(withTitle: T("Annuler"))
+        switch a.runModal() {
+        case .alertFirstButtonReturn:
+            NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")!)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { fullDiskAccessHelp(name, retry: retry) }
+        case .alertSecondButtonReturn: retry()
+        default: break
+        }
+    }
+
     static func importSafari() {
         let lib = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Safari")
         guard let d = try? Data(contentsOf: lib.appendingPathComponent("Bookmarks.plist")) else {
-            alert(T("Accès refusé à Safari"), T("Autorise Héon dans Réglages Système › Confidentialité et sécurité › Accès complet au disque, puis recommence."))
-            NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")!)
+            fullDiskAccessHelp("Safari") { importSafari() }
             return
         }
         let spaceId = AppDelegate.shared.main.model.spaceId

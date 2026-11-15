@@ -206,6 +206,12 @@ struct AddonsConfig: Equatable {
         JSONFile.writeAny(j, "addons.json")
     }
     func on(_ k: String) -> Bool { enabled[k] ?? false }
+    /// Sites où Héon se présente comme Chrome (sites « Chrome seulement » qui refusent Safari).
+    var chromeUA: [String] {
+        get { raw["chromeUA"] as? [String] ?? [] }
+        set { raw["chromeUA"] = newValue }
+    }
+    func wantsChrome(_ host: String) -> Bool { chromeUA.contains { URLs.hostMatches(host, $0) } }
 
     static func == (a: AddonsConfig, b: AddonsConfig) -> Bool {
         a.enabled == b.enabled && a.speeds == b.speeds && a.adblockAllow == b.adblockAllow && a.darkAll == b.darkAll && a.darkSites == b.darkSites

@@ -1096,7 +1096,7 @@ struct SidebarFooter: View {
             PlayerCard(theme: theme)
             HStack(spacing: 4) {
                 ToolButton(icon: "archivebox", help: T("Archive et historique (⌘Y)"), theme: theme) { AppDelegate.shared.openLibrary() }
-                ToolButton(icon: "arrow.down.circle", help: T("Téléchargements (⌥⌘L)"), theme: theme) { AppDelegate.shared.openDownloads() }
+                DownloadsButton(theme: theme)
                     .overlay(alignment: .topTrailing) {
                         if Downloads.shared.items.contains(where: { $0.state == "progressing" }) {
                             Circle().fill(theme.text).frame(width: 6, height: 6).scaleEffect(pulse ? 1.4 : 1)
@@ -1210,5 +1210,21 @@ struct SwipeCatcher: NSViewRepresentable {
             }
         }
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+}
+
+/// Bouton Téléchargements : il « pulse » quand un téléchargement démarre (comme la version Electron).
+struct DownloadsButton: View {
+    @Environment(WindowModel.self) var model
+    let theme: SpaceTheme
+    @State private var big = false
+    var body: some View {
+        ToolButton(icon: "arrow.down.circle", help: T("Téléchargements (⌥⌘L)"), theme: theme) { AppDelegate.shared.openDownloads() }
+            .scaleEffect(big ? 1.3 : 1)
+            .onChange(of: model.downloadPulse) {
+                guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+                withAnimation(.spring(duration: 0.22)) { big = true }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { withAnimation(.spring(duration: 0.35)) { big = false } }
+            }
     }
 }
