@@ -264,8 +264,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WebHost, NSMenuDelegat
         Sounds.play(.tick)
     }
     @objc func toggleSidebar() {
+        let c = main
         store.mutate { $0.settings.sidebarVisible.toggle() }
-        main.model.sidebarPeek = false
+        c.model.sidebarPeek = false
+        for w in windows { w.refresh(animated: true) }
         Tips.shown("sidebar")
     }
     @objc func print() {
@@ -430,30 +432,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WebHost, NSMenuDelegat
             }
         }
     }
-    /// « Effacer » : archive les onglets du jour de l'espace, avec annulation (clic sur le message).
+    /// « Effacer » : archive les onglets du jour de l'espace, avec « Annuler ».
     func clearToday(_ spaceId: String) {
-        guard let sp = store.space(spaceId) else { return }
+        guard let sp = store.space(spaceId), !sp.today.isEmpty else { return }
         let ids = sp.today
         let before = store.state
-        for id in ids { if main.activeTab == id { main.select(nil) }; engine.forget(id) }
-        for id in ids { store.archive(id) }
         let c = main
-        let msg = T("{0} onglets archivés — clique pour annuler", ids.count)
-        c.model.toast = msg
-        undoToday = { Store.shared.mutate { $0 = before } }
-        watchUndo(c, msg)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
-            if c.model.toast == msg { self?.undoToday = nil; c.model.toast = nil }
+        if let a = c.activeTab, ids.contains(a) { c.select(nil) }
+        withAnimation(.easeOut(duration: 0.25)) {
+            for id in ids { engine.forget(id); store.archive(id) }
+        }
+        c.model.show(T("{0} onglets archivés", ids.count), action: T("Annuler"), seconds: 6) {
+            withAnimation(.spring(duration: 0.3)) { Store.shared.mutate { $0 = before } }
         }
         Sounds.play(.whoosh)
     }
-    private func watchUndo(_ c: BrowserWindowController, _ msg: String) {
-        withObservationTracking { _ = c.model.toast } onChange: { [weak self] in
-            DispatchQueue.main.async {
-                // le message a été fermé d'un clic avant la fin du délai : on annule
-                if c.model.toast == nil, let u = self?.undoToday { u(); self?.undoToday = nil }
+    /// Déplace des onglets vers un autre espace (même zone : épinglés ou onglets du jour).
+    func moveTabs(_ ids: [String], to spaceId: String) {
+        let c = main
+        withAnimation(.spring(duration: 0.3)) {
+            store.mutate { s in
+                for id in ids {
+                    guard let loc = s.locate(id), loc.zone != .fav else { continue }
+                    s.moveTab(id, to: Target(zone: loc.zone == .today ? .today : .pinned, spaceId: spaceId, index: loc.zone == .today ? 0 : nil))
+                }
             }
         }
+        if let a = c.activeTab, ids.contains(a) { c.model.activeBySpace[spaceId] = a; c.model.activeBySpace[c.model.spaceId] = nil }
+        c.model.selection = []
+        if let sp = store.space(spaceId) { c.model.show(T("Déplacé vers {0}", sp.name), seconds: 1.8) }
     }
     func clearToastLater(_ s: Double = 2.2) {
         let c = focused

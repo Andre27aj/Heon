@@ -477,3 +477,46 @@ struct LittleBar: View {
         .background(.bar)
     }
 }
+
+// MARK: - Pré-rendu : la page choisie dans ⌘T se prépare pendant la frappe (comme avant)
+// Seulement pour un site déjà visité plusieurs fois ; médias en attente ; abandonnée après 30 s.
+final class Prerender {
+    static let shared = Prerender()
+    private var view: HeonWebView?
+    private var url = ""
+    private var spaceId = ""
+    private var expiry: DispatchWorkItem?
+
+    func start(_ url: String, spaceId: String) {
+        guard url.hasPrefix("http") else { return }
+        if view != nil, URLs.sameish(url, self.url), spaceId == self.spaceId { return }
+        cancel()
+        guard let u = URL(string: url) else { return }
+        let cfg = WebEngine.shared.makeConfiguration(spaceId: spaceId, hold: true)
+        let v = HeonWebView(frame: NSRect(x: 0, y: 0, width: 1200, height: 800), configuration: cfg)
+        v.setAllMediaPlaybackSuspended(true)
+        v.load(URLRequest(url: u))
+        view = v; self.url = url; self.spaceId = spaceId
+        let w = DispatchWorkItem { [weak self] in self?.cancel() }
+        expiry = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + 30, execute: w)
+    }
+    /// La page préparée, si elle correspond : elle devient l'onglet.
+    func take(_ url: String, spaceId: String) -> HeonWebView? {
+        guard let v = view, spaceId == self.spaceId, URLs.sameish(url, self.url) else { return nil }
+        view = nil; expiry?.cancel()
+        return v
+    }
+    func cancel() {
+        expiry?.cancel()
+        view?.stopLoading()
+        view = nil
+        url = ""
+    }
+    /// Vaut-il la peine de préparer cette adresse ? (site visité au moins 3 fois)
+    static func worth(_ url: String) -> Bool {
+        let host = URLs.hostOf(url)
+        guard !host.isEmpty else { return false }
+        return Store.shared.history.lazy.filter { URLs.hostOf($0.url) == host }.reduce(0) { $0 + $1.visits } >= 3
+    }
+}

@@ -157,6 +157,7 @@ struct AnchorView: NSViewRepresentable {
 
 @available(macOS 15.4, *)
 struct ExtensionsButton: View {
+    var theme: SpaceTheme? = nil
     var body: some View {
         Menu {
             ForEach(Extensions.shared.items) { e in
@@ -168,11 +169,12 @@ struct ExtensionsButton: View {
             Divider()
             Button(T("Gérer les extensions…")) { Panels.show(.extensions) }
         } label: {
-            Image(systemName: "puzzlepiece.extension").font(.system(size: 13, weight: .medium))
+            Image(systemName: "puzzlepiece.extension").font(.system(size: 13, weight: .medium)).foregroundStyle(theme?.dim ?? .secondary)
         }
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
-        .frame(width: 26, height: 26)
+        .frame(width: 28, height: 28)
+        .focusable(false)
         .background(AnchorView())
         .help(T("Extensions"))
     }

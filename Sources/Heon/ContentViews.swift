@@ -5,90 +5,6 @@ import SwiftUI
 import WebKit
 import HeonCore
 
-// MARK: - Barre d'adresse
-struct TopBar: View {
-    @Environment(WindowModel.self) var model
-    @Environment(Store.self) var store
-    @Environment(\.controller) var ctl
-    @State private var controlCenter = false
-    @State private var copied = false
-
-    var body: some View {
-        let id = model.activeId
-        let tab = store.tab(id)
-        let rt = id.map { WebEngine.shared.runtime($0) }
-        let url = URL(string: tab?.url ?? "")
-        HStack(spacing: 6) {
-            if !store.state.settings.sidebarVisible {
-                Spacer().frame(width: 64)
-                ToolButton(icon: "chevron.left", enabled: rt?.canBack ?? false) { ctl?.activeWebView?.goBack() }
-                ToolButton(icon: "chevron.right", enabled: rt?.canForward ?? false) { ctl?.activeWebView?.goForward() }
-            }
-            if tab != nil {
-                Button { controlCenter.toggle() } label: {
-                    Image(systemName: rt?.secure == false || url?.scheme == "http" ? "exclamationmark.triangle.fill" : "slider.horizontal.3")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(url?.scheme == "http" ? .orange : .secondary)
-                        .frame(width: 24, height: 22)
-                        .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(controlCenter ? 0.1 : 0.05)))
-                }
-                .buttonStyle(.plain)
-                .help(T("Centre de contrôle du site"))
-                .popover(isPresented: $controlCenter, arrowEdge: .bottom) { ControlCenter(tabId: id!) }
-
-                // adresse : domaine en clair, chemin estompé ; clic = modifier (⌘L)
-                HStack(spacing: 0) {
-                    Text(displayHost(url)).font(.system(size: 12.5, weight: .medium)).lineLimit(1).layoutPriority(2)
-                    Text(displayPath(url)).font(.system(size: 12.5)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail).layoutPriority(1)
-                    Spacer(minLength: 0)
-                }
-                .contentShape(Rectangle())
-                .onTapGesture { AppDelegate.shared.editURL() }
-                .help(tab?.url ?? "")
-
-                if let u = tab?.url, u.hasPrefix("http") {
-                    Button {
-                        AppDelegate.shared.copyURL()
-                        copied = true
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { copied = false }
-                    } label: {
-                        Image(systemName: copied ? "checkmark" : "link").font(.system(size: 11, weight: .semibold))
-                            .frame(width: 24, height: 22).contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain).foregroundStyle(.secondary).help(T("Copier le lien (⇧⌘C)"))
-                }
-                if let lvl = url.map({ store.zoomLevel(for: $0.absoluteString) }), lvl != 0 {
-                    Button { AppDelegate.shared.zoom(0) } label: { Text("\(Int(round(pow(1.2, lvl) * 100))) %").font(.system(size: 10.5, weight: .medium)) }
-                        .buttonStyle(.plain).foregroundStyle(.secondary).help(T("Remettre à 100 % (⌘0)"))
-                }
-                if Reader.canRead(tab?.url) {
-                    ToolButton(icon: "doc.plaintext", help: T("Mode lecture (⌥⌘R)"), size: 11) { AppDelegate.shared.toggleReader() }
-                }
-                if AI.shared.available {
-                    ToolButton(icon: "sparkles", help: T("Demander à la page (IA)"), size: 11) { AppDelegate.shared.askPage(nil) }
-                }
-            } else {
-                Spacer()
-            }
-        }
-        .padding(.horizontal, 8)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(.bar)
-    }
-
-    func displayHost(_ u: URL?) -> String {
-        guard let u else { return "" }
-        if u.scheme == "about" || u.absoluteString == "about:blank" { return T("Nouvel onglet") }
-        if u.scheme == "file" { return u.lastPathComponent }
-        return (u.host ?? u.absoluteString).replacingOccurrences(of: "^www\\.", with: "", options: .regularExpression)
-    }
-    func displayPath(_ u: URL?) -> String {
-        guard let u, u.scheme?.hasPrefix("http") == true else { return "" }
-        let p = u.path == "/" ? "" : u.path
-        return p + (u.query.map { "?" + $0 } ?? "")
-    }
-}
-
 // MARK: - Centre de contrôle du site (idée d'Arc : tout ce qui concerne le site au même endroit)
 struct ControlCenter: View {
     @Environment(Store.self) var store
@@ -114,6 +30,7 @@ struct ControlCenter: View {
                 CCButton(icon: "camera.viewfinder", title: T("Capture")) { AppDelegate.shared.screenshot() }
                 CCButton(icon: "square.and.arrow.up", title: T("Partager")) { AppDelegate.shared.share() }
                 CCButton(icon: "doc.plaintext", title: T("Lecture")) { AppDelegate.shared.toggleReader() }
+                if AI.shared.available { CCButton(icon: "sparkles", title: T("Résumer")) { AppDelegate.shared.askPage(nil) } }
             }
             Divider()
             Toggle(isOn: Binding(get: { !Blocker.shared.isAllowed(host) }, set: { _ in Blocker.shared.toggleSite(host); refresh += 1 })) {
@@ -196,12 +113,14 @@ struct EmptyState: View {
     @Environment(Store.self) var store
     var body: some View {
         ZStack {
-            SpaceBackdrop().opacity(0.5)
+            Color.clear
             VStack(spacing: 10) {
                 Text(store.space(model.spaceId)?.emoji.nilIfEmpty ?? "✦").font(.system(size: 40))
                 Text(store.space(model.spaceId)?.name ?? "Héon").font(.system(size: 20, weight: .semibold))
                 Text(T("⌘T pour ouvrir un onglet ou chercher")).foregroundStyle(.secondary)
             }
+            .foregroundStyle(SpaceTheme.of(store.space(model.spaceId)).text)
+            .environment(\.colorScheme, SpaceTheme.of(store.space(model.spaceId)).dark ? .dark : .light)
         }
     }
 }
@@ -240,9 +159,9 @@ struct PlayerCard: View {
                 .contentShape(Rectangle())
                 .onTapGesture { ctl?.select(id) }
                 Spacer(minLength: 4)
-                ToolButton(icon: "backward.fill", size: 10) { Player.run(id, "previoustrack") }
-                ToolButton(icon: rt.playing ? "pause.fill" : "play.fill", size: 12) { Player.run(id, rt.playing ? "pause" : "play") }
-                ToolButton(icon: "forward.fill", size: 10) { Player.run(id, "nexttrack") }
+                ToolButton(icon: "backward.fill", size: 10, theme: theme) { Player.run(id, "previoustrack") }
+                ToolButton(icon: rt.playing ? "pause.fill" : "play.fill", size: 12, theme: theme) { Player.run(id, rt.playing ? "pause" : "play") }
+                ToolButton(icon: "forward.fill", size: 10, theme: theme) { Player.run(id, "nexttrack") }
             }
             .padding(6)
             .background(RoundedRectangle(cornerRadius: 9).fill(theme.hover))
@@ -356,7 +275,7 @@ struct FindBar: View {
     }
 }
 
-// MARK: - Surcouche : barre de commande, sélecteur d'onglets, messages
+// MARK: - Surcouche : barre de commande, sélecteur d'onglets, messages, zone « split view »
 struct OverlayLayer: View {
     @Environment(WindowModel.self) var model
     @Environment(Store.self) var store
@@ -364,41 +283,93 @@ struct OverlayLayer: View {
 
     var body: some View {
         GeometryReader { geo in
-            let sidebarW: CGFloat = store.state.settings.sidebarVisible ? CGFloat(store.state.settings.sidebarWidth) : 0
+            let sidebarW: CGFloat = store.state.settings.sidebarVisible && !model.fullscreen ? CGFloat(store.state.settings.sidebarWidth) : 0
             // centre de la zone des pages (sans la sidebar)
             let contentCenter = sidebarW + (geo.size.width - sidebarW) / 2
+            let isCommand: Bool = { if case .command = model.overlay { return true }; return false }()
             ZStack(alignment: .topLeading) {
-                if case .command(let edit) = model.overlay {
-                    Color.black.opacity(0.12).ignoresSafeArea().onTapGesture { model.overlay = .none }
+                if isCommand, case .command(let edit) = model.overlay {
+                    Color.black.opacity(0.16).ignoresSafeArea().onTapGesture { model.overlay = .none }
+                        .transition(.opacity)
                     CommandBar(editURL: edit)
                         .frame(width: min(680, geo.size.width - sidebarW - 40))
-                        .position(x: contentCenter, y: min(260, geo.size.height * 0.3))
+                        .position(x: contentCenter, y: min(240, geo.size.height * 0.28))
+                        .transition(.asymmetric(insertion: .scale(scale: 0.96).combined(with: .opacity), removal: .opacity))
                 }
                 if model.overlay == .switcher {
                     SwitcherView()
                         .frame(maxWidth: geo.size.width - sidebarW - 40)
                         .position(x: contentCenter, y: geo.size.height / 2)
+                        .transition(.scale(scale: 0.97).combined(with: .opacity))
+                }
+                if model.draggingTab != nil, model.activeId != nil, model.draggingTab != model.activeId {
+                    SplitDropZone(id: model.draggingTab ?? "")
+                        .frame(width: (geo.size.width - sidebarW) / 2 - 12, height: geo.size.height - 16)
+                        .position(x: geo.size.width - ((geo.size.width - sidebarW) / 2 - 12) / 2 - 8, y: geo.size.height / 2)
+                        .transition(.opacity)
                 }
                 if model.findVisible {
-                    FindBar().position(x: geo.size.width - 200, y: 72)
+                    FindBar().position(x: geo.size.width - 200, y: 40)
+                        .transition(.move(edge: .top).combined(with: .opacity))
                 }
-                if let t = model.toast {
-                    Text(t).font(.system(size: 12.5, weight: .medium))
-                        .padding(.horizontal, 14).padding(.vertical, 9)
-                        .background(Capsule().fill(.regularMaterial).shadow(radius: 8, y: 2))
-                        .position(x: contentCenter, y: geo.size.height - 50)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
-                        .onTapGesture { model.toast = nil }
+                if let t = model.toastItem {
+                    HStack(spacing: 12) {
+                        Text(t.text).font(.system(size: 12.5, weight: .medium))
+                        if let a = t.action {
+                            Button(a) {
+                                let h = model.toastHandler
+                                withAnimation(.easeOut(duration: 0.2)) { model.toastItem = nil }
+                                h?()
+                            }
+                            .buttonStyle(.plain).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(Color.accentColor)
+                        }
+                    }
+                    .padding(.horizontal, 16).padding(.vertical, 10)
+                    .background(Capsule().fill(.regularMaterial).shadow(color: .black.opacity(0.2), radius: 12, y: 4))
+                    .position(x: contentCenter, y: geo.size.height - 50)
+                    .transition(.asymmetric(insertion: .offset(y: 14).combined(with: .scale(scale: 0.96)).combined(with: .opacity), removal: .opacity))
+                    .id(t.id)
+                    .onTapGesture { if t.action == nil { withAnimation { model.toastItem = nil } } }
                 }
                 if let o = model.pendingOffer {
                     PasswordOffer(offer: o).position(x: geo.size.width - 190, y: 110)
+                        .transition(.move(edge: .trailing).combined(with: .opacity))
                 }
                 if model.aiPanel != nil || model.aiBusy {
                     AIPanel().frame(width: 380).position(x: geo.size.width - 210, y: geo.size.height / 2)
+                        .transition(.move(edge: .trailing).combined(with: .opacity))
                 }
             }
-            .animation(.spring(duration: 0.25), value: model.toast)
+            .animation(.spring(duration: 0.34, bounce: 0.25), value: model.toastItem)
+            .animation(.easeOut(duration: 0.18), value: model.overlay)
+            .animation(.easeOut(duration: 0.18), value: model.draggingTab)
+            .animation(.easeOut(duration: 0.2), value: model.findVisible)
         }
+    }
+}
+
+/// Glisser un onglet sur la moitié droite de la page : split view.
+struct SplitDropZone: View {
+    @Environment(WindowModel.self) var model
+    let id: String
+    @State private var hot = false
+    var body: some View {
+        RoundedRectangle(cornerRadius: 12)
+            .fill(Color.accentColor.opacity(hot ? 0.22 : 0.1))
+            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.accentColor.opacity(0.7), style: StrokeStyle(lineWidth: 2, dash: [8, 6])))
+            .overlay(Label(T("Ouvrir en split view"), systemImage: "rectangle.split.2x1").font(.system(size: 14, weight: .semibold))
+                .padding(.horizontal, 14).padding(.vertical, 8).background(Capsule().fill(.regularMaterial)))
+            .onDrop(of: [.text], isTargeted: $hot) { providers in
+                let a = model.activeId
+                model.draggingTab = nil
+                guard let p = providers.first else { return false }
+                _ = p.loadObject(ofClass: NSString.self) { s, _ in
+                    guard let s = s as? String, s.hasPrefix("heon-tab:") else { return }
+                    let b = String(s.dropFirst(9))
+                    DispatchQueue.main.async { if let a, a != b { AppDelegate.shared.split(a, b) } }
+                }
+                return true
+            }
     }
 }
 

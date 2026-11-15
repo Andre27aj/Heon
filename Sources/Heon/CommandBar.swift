@@ -10,6 +10,7 @@ struct CmdItem: Identifiable {
     var title: String
     var subtitle: String = ""
     var badge: String = ""
+    var url: String? = nil
     var run: () -> Void
 }
 
@@ -54,13 +55,21 @@ struct CommandBar: View {
                         .padding(6)
                     }
                     .frame(maxHeight: 400)
-                    .onChange(of: selected) { proxy.scrollTo(selected) }
+                    .onChange(of: selected) { proxy.scrollTo(selected); speculate(items) }
+                    .onChange(of: query) { speculate(items) }
                 }
             }
         }
         .background(RoundedRectangle(cornerRadius: 14).fill(.regularMaterial))
         .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Color.primary.opacity(0.1)))
         .shadow(color: .black.opacity(0.25), radius: 30, y: 12)
+    }
+
+    /// Pré-rendu de l'adresse sélectionnée (site souvent visité) : Entrée l'affiche aussitôt.
+    func speculate(_ items: [CmdItem]) {
+        guard !editURL, items.indices.contains(selected), let u = items[selected].url, Prerender.worth(u), let sid = ctl?.model.spaceId else { return }
+        let q = query
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { if q == query { Prerender.shared.start(u, spaceId: sid) } }
     }
 
     func run(_ items: [CmdItem], _ mods: NSEvent.ModifierFlags) {
@@ -85,7 +94,7 @@ struct CommandBar: View {
                 let engine = Engines.get(store.settings.searchEngine).name
                 out.append(CmdItem(id: "go", icon: r.search ? .symbol("magnifyingglass") : .url(r.url),
                                    title: r.search ? T("Rechercher « {0} »", q) : (completion?.display ?? q),
-                                   subtitle: r.search ? engine : T("Aller au site"), run: { ctl?.open(completion?.url ?? r.url, newTab: !edit) }))
+                                   subtitle: r.search ? engine : T("Aller au site"), url: r.search ? nil : (completion?.url ?? r.url), run: { ctl?.open(completion?.url ?? r.url, newTab: !edit) }))
             }
             if AI.shared.available {
                 out.append(CmdItem(id: "ai", icon: .symbol("sparkles"), title: T("Demander à l’IA : {0}", q), subtitle: AI.shared.label, run: { AppDelegate.shared.askAI(q) }))
@@ -112,7 +121,7 @@ struct CommandBar: View {
                 guard seen.insert(Search.dedupKey(url: h.url, title: h.title, rules: store.rules)).inserted else { continue }
                 n += 1
                 out.append(CmdItem(id: "h-" + h.url, icon: .url(h.favicon.isEmpty ? URLs.faviconFor(h.url) : h.favicon), title: h.title.nilIfEmpty ?? h.url,
-                                   subtitle: URLs.hostOf(h.url), badge: T("Historique"), run: { ctl?.open(h.url, newTab: !edit) }))
+                                   subtitle: URLs.hostOf(h.url), badge: T("Historique"), url: h.url, run: { ctl?.open(h.url, newTab: !edit) }))
             }
             // 4. archive
             for a in store.state.archive where Search.score(q, a.title + " " + a.url) > 0 {

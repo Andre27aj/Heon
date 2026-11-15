@@ -1,28 +1,41 @@
-// Héon — la sidebar : favoris, espace, onglets épinglés et dossiers, onglets du jour, lecteur, espaces.
+// Héon — la sidebar (disposition de la version Electron) : boutons, adresse, favoris, espace (épinglés,
+// dossiers, onglets du jour), lecteur, barre du bas (archive, téléchargements, espaces).
 import AppKit
 import SwiftUI
 import AVKit
 import WebKit
 import HeonCore
 
-// MARK: - Thème de l'espace
+// MARK: - Couleurs (mêmes valeurs que l'ancienne feuille de style)
 struct SpaceTheme {
-    var color: Color
-    var tint: Double
     var dark: Bool
-    var text: Color { dark ? .white : Color(white: 0.1) }
-    var dim: Color { text.opacity(0.55) }
-    var hover: Color { text.opacity(0.07) }
-    var active: Color { dark ? Color.white.opacity(0.16) : Color.white.opacity(0.72) }
+    var text: Color { dark ? Color.white.opacity(0.93) : Color(red: 20 / 255, green: 16 / 255, blue: 30 / 255).opacity(0.88) }
+    var dim: Color { dark ? Color.white.opacity(0.55) : Color(red: 20 / 255, green: 16 / 255, blue: 30 / 255).opacity(0.5) }
+    var hover: Color { dark ? Color.white.opacity(0.1) : Color.white.opacity(0.36) }
+    var active: Color { dark ? Color.white.opacity(0.19) : Color.white.opacity(0.9) }
+    var line: Color { dark ? Color.white.opacity(0.13) : Color(red: 20 / 255, green: 16 / 255, blue: 30 / 255).opacity(0.1) }
+    var focus: Color { dark ? Color.white.opacity(0.7) : Color(red: 20 / 255, green: 16 / 255, blue: 30 / 255).opacity(0.55) }
 
     static func of(_ sp: Space?) -> SpaceTheme {
         let sysDark = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        guard let sp else { return SpaceTheme(color: .purple, tint: 0.7, dark: sysDark) }
-        return SpaceTheme(color: Color(nsColor: NSColor(hex: sp.color)), tint: sp.look.tint, dark: sp.look.isDark(color: sp.color, systemDark: sysDark))
+        guard let sp else { return SpaceTheme(dark: sysDark) }
+        return SpaceTheme(dark: sp.look.isDark(color: sp.color, systemDark: sysDark))
     }
 }
 
-/// Fond de la fenêtre : couleur, dégradé (animé ou non), image / GIF / vidéo, flou, assombrissement.
+// MARK: - Fond de la fenêtre : translucide (comme la sidebar du Finder) teinté par l'espace
+struct VisualEffect: NSViewRepresentable {
+    var material: NSVisualEffectView.Material = .sidebar
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let v = NSVisualEffectView()
+        v.material = material
+        v.blendingMode = .behindWindow
+        v.state = .active
+        return v
+    }
+    func updateNSView(_ v: NSVisualEffectView, context: Context) { v.material = material }
+}
+
 struct SpaceBackdrop: View {
     @Environment(WindowModel.self) var model
     @Environment(Store.self) var store
@@ -31,24 +44,40 @@ struct SpaceBackdrop: View {
     var body: some View {
         let sp = store.space(model.spaceId)
         let look = sp?.look ?? Look()
-        let base = Color(nsColor: NSColor(hex: sp?.color ?? "#B9A9F0"))
+        let a = Color(nsColor: NSColor(hex: sp?.color ?? "#B9A9F0"))
+        let b = Color(nsColor: NSColor(hex: look.grad.isEmpty ? (sp?.color ?? "#B9A9F0") : look.grad))
+        let theme = SpaceTheme.of(sp)
         ZStack {
-            Rectangle().fill(.background)
-            if look.grad.isEmpty {
-                base.opacity(look.tint)
-            } else {
-                let g = Color(nsColor: NSColor(hex: look.grad))
-                LinearGradient(colors: [base, g], startPoint: phase ? .topLeading : .bottomLeading, endPoint: phase ? .bottomTrailing : .topTrailing)
-                    .opacity(look.tint)
-                    .onAppear {
-                        guard look.anim, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
-                        withAnimation(.easeInOut(duration: 9).repeatForever(autoreverses: true)) { phase.toggle() }
-                    }
-            }
             if let bg = look.bg {
-                BackgroundMedia(bg: bg).blur(radius: bg.blur).overlay(Color.black.opacity(bg.dim))
+                Color.black
+                // l'image couvre la fenêtre, mais son centre est celui de la zone des pages (sans la sidebar)
+                GeometryReader { geo in
+                    let sw: CGFloat = store.state.settings.sidebarVisible && !model.fullscreen ? CGFloat(store.state.settings.sidebarWidth) : 0
+                    let cx = sw + (geo.size.width - sw) / 2
+                    BackgroundMedia(bg: bg)
+                        .frame(width: 2 * cx + 4 * bg.blur, height: geo.size.height + 4 * bg.blur)
+                        .offset(x: -2 * bg.blur, y: -2 * bg.blur)
+                        .blur(radius: bg.blur)
+                }
+                .clipped()
+                Color.black.opacity(bg.dim)
+                LinearGradient(colors: [a, b], startPoint: .topLeading, endPoint: .bottomTrailing).opacity(look.tint * 0.35)
+            } else {
+                VisualEffect().environment(\.colorScheme, theme.dark ? .dark : .light)
+                if look.anim {
+                    LinearGradient(colors: [a, b, a], startPoint: phase ? .topLeading : .bottomLeading, endPoint: phase ? .bottomTrailing : .topTrailing)
+                        .opacity(look.tint)
+                        .onAppear {
+                            guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+                            withAnimation(.easeInOut(duration: 11).repeatForever(autoreverses: true)) { phase.toggle() }
+                        }
+                } else {
+                    LinearGradient(colors: [a, b], startPoint: .topLeading, endPoint: .bottomTrailing).opacity(look.tint)
+                }
             }
         }
+        .animation(.easeInOut(duration: 0.35), value: sp?.color)
+        .animation(.easeInOut(duration: 0.35), value: look)
         .ignoresSafeArea()
     }
 }
@@ -80,11 +109,11 @@ final class MediaBackdropView: NSView {
         let url = Paths.backgrounds.appendingPathComponent(bg.file)
         playerLayer?.removeFromSuperlayer(); playerLayer = nil; player = nil; looper = nil
         imageLayer.contents = nil
+        subviews.forEach { $0.removeFromSuperview() }
         if bg.kind == "video" {
-            let item = AVPlayerItem(url: url)
             let p = AVQueuePlayer()
             p.isMuted = true
-            looper = AVPlayerLooper(player: p, templateItem: item)
+            looper = AVPlayerLooper(player: p, templateItem: AVPlayerItem(url: url))
             let pl = AVPlayerLayer(player: p)
             pl.videoGravity = .resizeAspectFill
             pl.frame = bounds
@@ -97,12 +126,12 @@ final class MediaBackdropView: NSView {
             iv.imageScaling = .scaleAxesIndependently
             iv.image = NSImage(contentsOf: url)
             iv.autoresizingMask = [.width, .height]
-            subviews.forEach { $0.removeFromSuperview() }
             addSubview(iv)
         } else {
-            subviews.forEach { $0.removeFromSuperview() }
             imageLayer.contents = NSImage(contentsOf: url)
         }
+        let f = CABasicAnimation(keyPath: "opacity"); f.fromValue = 0; f.toValue = 1; f.duration = 0.5
+        layer?.add(f, forKey: "in")
     }
     /// Une vidéo de fond ne tourne que si la fenêtre est visible, et jamais avec « Réduire les animations ».
     private func syncPlayback() {
@@ -115,12 +144,32 @@ final class MediaBackdropView: NSView {
 
 // MARK: - Glisser-déposer
 enum DragPayload {
-    static func tab(_ id: String) -> NSItemProvider { NSItemProvider(object: "heon-tab:\(id)" as NSString) }
+    static func tab(_ id: String) -> NSItemProvider {
+        AppDelegate.shared.focused?.model.draggingTab = id
+        DragWatch.start()
+        let p = NSItemProvider(object: "heon-tab:\(id)" as NSString)
+        return p
+    }
     static func folder(_ id: String) -> NSItemProvider { NSItemProvider(object: "heon-folder:\(id)" as NSString) }
     static func read(_ info: DropInfo, _ done: @escaping (String) -> Void) {
+        AppDelegate.shared.focused?.model.draggingTab = nil
         guard let p = info.itemProviders(for: [.text]).first else { return }
         _ = p.loadObject(ofClass: NSString.self) { s, _ in
             if let s = s as? String { DispatchQueue.main.async { done(s) } }
+        }
+    }
+}
+
+/// Fin d'un glisser (même lâché hors de Héon) : la zone « split view » disparaît.
+enum DragWatch {
+    static var timer: Timer?
+    static func start() {
+        timer?.invalidate()
+        timer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { t in
+            if NSEvent.pressedMouseButtons == 0 {
+                t.invalidate()
+                for c in AppDelegate.shared.windows { c.model.draggingTab = nil }
+            }
         }
     }
 }
@@ -133,35 +182,37 @@ struct RowDrop: DropDelegate {
     let height: CGFloat
     func dropUpdated(info: DropInfo) -> DropProposal? {
         let y = info.location.y
-        if intoFolder != nil && y > height * 0.28 && y < height * 0.72 { indicator = 0 } else { indicator = y < height / 2 ? -1 : 1 }
+        let v = intoFolder != nil && y > height * 0.28 && y < height * 0.72 ? 0 : (y < height / 2 ? -1 : 1)
+        if v != indicator { withAnimation(.easeOut(duration: 0.12)) { indicator = v } }
         return DropProposal(operation: .move)
     }
-    func dropExited(info: DropInfo) { indicator = 99 }
+    func dropExited(info: DropInfo) { withAnimation(.easeOut(duration: 0.12)) { indicator = 99 } }
     func performDrop(info: DropInfo) -> Bool {
         let where_ = indicator
         indicator = 99
         DragPayload.read(info) { s in
             let store = Store.shared
-            if where_ == 0, let f = intoFolder {
-                let sid = store.state.folderSpace(f)
-                if s.hasPrefix("heon-tab:") { store.mutate { $0.moveTab(String(s.dropFirst(9)), to: Target(zone: .pinned, spaceId: sid, folderId: f)) } }
-                if s.hasPrefix("heon-folder:") { store.mutate { _ = $0.moveFolder(String(s.dropFirst(12)), to: Target(zone: .pinned, spaceId: sid, folderId: f)) } }
-                return
-            }
-            let idx = target.index + (where_ == 1 ? 1 : 0)
-            if s.hasPrefix("heon-tab:") {
-                store.mutate { $0.moveTab(String(s.dropFirst(9)), to: Target(zone: target.zone, spaceId: target.spaceId, folderId: target.folderId, index: idx)) }
-            } else if s.hasPrefix("heon-folder:"), target.zone == .pinned {
-                store.mutate { _ = $0.moveFolder(String(s.dropFirst(12)), to: Target(zone: .pinned, spaceId: target.spaceId, folderId: target.folderId, index: idx)) }
-            } else if let u = URLs.toUrl(s), !u.search {
-                let t = Tab(url: u.url, title: u.url)
-                store.mutate { st in
-                    st.tabs[t.id] = t
-                    st.spaces[st.spaceIndex(target.spaceId) ?? 0].today.insert(t.id, at: 0)
-                    st.moveTab(t.id, to: Target(zone: target.zone, spaceId: target.spaceId, folderId: target.folderId, index: idx))
+            withAnimation(.spring(duration: 0.3)) {
+                if where_ == 0, let f = intoFolder {
+                    let sid = store.state.folderSpace(f)
+                    if s.hasPrefix("heon-tab:") { store.mutate { $0.moveTab(String(s.dropFirst(9)), to: Target(zone: .pinned, spaceId: sid, folderId: f)) } }
+                    if s.hasPrefix("heon-folder:") { store.mutate { _ = $0.moveFolder(String(s.dropFirst(12)), to: Target(zone: .pinned, spaceId: sid, folderId: f)) } }
+                    return
+                }
+                let idx = target.index + (where_ == 1 ? 1 : 0)
+                if s.hasPrefix("heon-tab:") {
+                    store.mutate { $0.moveTab(String(s.dropFirst(9)), to: Target(zone: target.zone, spaceId: target.spaceId, folderId: target.folderId, index: idx)) }
+                } else if s.hasPrefix("heon-folder:"), target.zone == .pinned {
+                    store.mutate { _ = $0.moveFolder(String(s.dropFirst(12)), to: Target(zone: .pinned, spaceId: target.spaceId, folderId: target.folderId, index: idx)) }
+                } else if let u = URLs.toUrl(s), !u.search {
+                    let t = Tab(url: u.url, title: u.url)
+                    store.mutate { st in
+                        st.tabs[t.id] = t
+                        st.spaces[st.spaceIndex(target.spaceId) ?? 0].today.insert(t.id, at: 0)
+                        st.moveTab(t.id, to: Target(zone: target.zone, spaceId: target.spaceId, folderId: target.folderId, index: idx))
+                    }
                 }
             }
-            AppDelegate.shared.focused?.model.toast = nil
         }
         return true
     }
@@ -172,13 +223,21 @@ struct ZoneDrop: DropDelegate {
     let zone: Zone
     let spaceId: String?
     @Binding var hot: Bool
-    func dropEntered(info: DropInfo) { hot = true }
-    func dropExited(info: DropInfo) { hot = false }
+    func dropEntered(info: DropInfo) { withAnimation(.easeOut(duration: 0.12)) { hot = true } }
+    func dropExited(info: DropInfo) { withAnimation(.easeOut(duration: 0.12)) { hot = false } }
     func performDrop(info: DropInfo) -> Bool {
         hot = false
         DragPayload.read(info) { s in
-            if s.hasPrefix("heon-tab:") { Store.shared.mutate { $0.moveTab(String(s.dropFirst(9)), to: Target(zone: zone, spaceId: spaceId)) } }
-            if s.hasPrefix("heon-folder:"), zone == .pinned, let sid = spaceId { Store.shared.mutate { _ = $0.moveFolder(String(s.dropFirst(12)), to: Target(zone: .pinned, spaceId: sid)) } }
+            withAnimation(.spring(duration: 0.3)) {
+                if s.hasPrefix("heon-tab:") {
+                    let id = String(s.dropFirst(9))
+                    Store.shared.mutate { $0.moveTab(id, to: Target(zone: zone, spaceId: spaceId, index: zone == .today ? 0 : nil)) }
+                    if let sid = spaceId, zone == .today, sid != AppDelegate.shared.focused?.model.spaceId, let sp = Store.shared.space(sid) {
+                        AppDelegate.shared.focused?.model.show(T("Déplacé vers {0}", sp.name), seconds: 1.8)
+                    }
+                }
+                if s.hasPrefix("heon-folder:"), zone == .pinned, let sid = spaceId { Store.shared.mutate { _ = $0.moveFolder(String(s.dropFirst(12)), to: Target(zone: .pinned, spaceId: sid)) } }
+            }
         }
         return true
     }
@@ -195,19 +254,28 @@ struct SidebarView: View {
         let sp = store.space(model.spaceId)
         let theme = SpaceTheme.of(sp)
         VStack(spacing: 0) {
-            SidebarToolbar(theme: theme)
-                .padding(.top, 6)
+            SidebarTop(theme: theme)
+            URLBar(theme: theme).padding(.top, 2).padding(.bottom, 10)
+            FavoritesGrid(theme: theme)
             ScrollView(.vertical, showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 2) {
-                    FavoritesGrid(theme: theme)
-                    if let sp { SpaceContent(space: sp, theme: theme) }
+                ZStack(alignment: .top) {
+                    if let sp {
+                        SpaceContent(space: sp, theme: theme)
+                            .id(sp.id)
+                            .transition(.asymmetric(
+                                insertion: .offset(x: model.spaceDirection > 0 ? 26 : -26).combined(with: .opacity),
+                                removal: .opacity))
+                    }
                 }
-                .padding(.horizontal, 8)
-                .padding(.bottom, 12)
                 .offset(x: model.spaceSlide)
+                .padding(.bottom, 12)
             }
+            .contextMenu { BackgroundMenu() }
             SidebarFooter(theme: theme)
         }
+        .padding(.horizontal, 8)
+        .padding(.bottom, 8)
+        .font(.system(size: 13))
         .foregroundStyle(theme.text)
         .environment(\.colorScheme, theme.dark ? .dark : .light)
         .background(SwipeCatcher { dx, ended in
@@ -218,32 +286,34 @@ struct SidebarView: View {
                 swipe = 0
             } else {
                 swipe += dx
-                model.spaceSlide = max(-60, min(60, swipe * 0.5))
+                model.spaceSlide = max(-40, min(40, swipe * 0.4))
             }
         })
     }
 }
 
-struct SidebarToolbar: View {
+/// Rangée du haut : pastilles de la fenêtre, sidebar, extensions, précédent / suivant / recharger.
+/// Elle sert aussi à déplacer la fenêtre (double-clic : agrandir).
+struct SidebarTop: View {
     @Environment(WindowModel.self) var model
     @Environment(Store.self) var store
     @Environment(\.controller) var ctl
     let theme: SpaceTheme
     var body: some View {
         let rt = ctl?.activeTab.map { WebEngine.shared.runtime($0) }
-        HStack(spacing: 2) {
-            Spacer().frame(width: 72) // pastilles de la fenêtre
-            ToolButton(icon: "sidebar.left", help: T("Masquer la sidebar (⌘S)")) { AppDelegate.shared.toggleSidebar() }
+        HStack(spacing: 1) {
+            Spacer().frame(width: model.fullscreen ? 0 : 62)
+            ToolButton(icon: "sidebar.left", help: T("Masquer la sidebar (⌘S)"), theme: theme) { AppDelegate.shared.toggleSidebar() }
+            ExtensionsMenuButton(theme: theme)
             Spacer()
-            ToolButton(icon: "chevron.left", help: T("Précédent (⌘[)"), enabled: rt?.canBack ?? false) { ctl?.activeWebView?.goBack() }
-            ToolButton(icon: "chevron.right", help: T("Suivant (⌘])"), enabled: rt?.canForward ?? false) { ctl?.activeWebView?.goForward() }
-            ToolButton(icon: (rt?.loading ?? false) ? "xmark" : "arrow.clockwise", help: T("Recharger (⌘R)")) {
+            ToolButton(icon: "arrow.left", help: T("Précédent (⌘[)"), enabled: rt?.canBack ?? false, theme: theme) { ctl?.activeWebView?.goBack() }
+            ToolButton(icon: "arrow.right", help: T("Suivant (⌘])"), enabled: rt?.canForward ?? false, theme: theme) { ctl?.activeWebView?.goForward() }
+            ToolButton(icon: (rt?.loading ?? false) ? "xmark" : "arrow.clockwise", help: T("Recharger (⌘R)"), theme: theme) {
                 if rt?.loading == true { ctl?.activeWebView?.stopLoading() } else { ctl?.reload() }
             }
-            if #available(macOS 15.4, *), !Extensions.shared.items.isEmpty { ExtensionsButton() }
         }
-        .frame(height: 30)
-        .padding(.horizontal, 8)
+        .frame(height: BrowserWindowController.topHeight)
+        .background(WindowDragArea())
     }
 }
 
@@ -252,14 +322,16 @@ struct ToolButton: View {
     var help: String = ""
     var enabled = true
     var size: CGFloat = 13
+    var theme: SpaceTheme? = nil
     let action: () -> Void
     @State private var hover = false
     var body: some View {
         Button(action: action) {
             Image(systemName: icon).font(.system(size: size, weight: .medium))
-                .frame(width: 26, height: 26)
-                .background(RoundedRectangle(cornerRadius: 6).fill(hover && enabled ? Color.primary.opacity(0.08) : .clear))
-                .opacity(enabled ? 0.85 : 0.3)
+                .frame(width: 28, height: 28)
+                .foregroundStyle(hover && enabled ? (theme?.text ?? .primary) : (theme?.dim ?? .secondary))
+                .background(RoundedRectangle(cornerRadius: 7).fill(hover && enabled ? (theme?.hover ?? Color.primary.opacity(0.08)) : .clear))
+                .opacity(enabled ? 1 : 0.35)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -267,30 +339,118 @@ struct ToolButton: View {
         .focusEffectDisabled()
         .disabled(!enabled)
         .help(help)
-        .onHover { hover = $0 }
+        .onHover { h in withAnimation(.easeOut(duration: 0.12)) { hover = h } }
+    }
+}
+
+struct ExtensionsMenuButton: View {
+    let theme: SpaceTheme
+    var body: some View {
+        if #available(macOS 15.4, *) { ExtensionsButton(theme: theme) }
+        else { ToolButton(icon: "puzzlepiece.extension", help: T("Extensions"), theme: theme) { Panels.show(.extensions) } }
+    }
+}
+
+// MARK: Barre d'adresse (dans la sidebar, comme avant)
+struct URLBar: View {
+    @Environment(WindowModel.self) var model
+    @Environment(Store.self) var store
+    @Environment(\.controller) var ctl
+    let theme: SpaceTheme
+    @State private var hover = false
+    @State private var copied = false
+    @State private var controlCenter = false
+
+    var body: some View {
+        let tab = store.tab(model.activeId)
+        let url = URL(string: tab?.url ?? "")
+        let rt = model.activeId.map { WebEngine.shared.runtime($0) }
+        HStack(spacing: 7) {
+            if let tab {
+                Button { controlCenter.toggle() } label: {
+                    Image(systemName: url?.scheme == "http" ? "exclamationmark.triangle.fill" : (rt?.secure == false ? "lock.open" : "slider.horizontal.3"))
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(url?.scheme == "http" ? Color.orange : theme.dim)
+                        .frame(width: 16, height: 22)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).focusable(false).focusEffectDisabled()
+                .help(T("Centre de contrôle du site"))
+                .popover(isPresented: $controlCenter, arrowEdge: .trailing) { ControlCenter(tabId: model.activeId ?? "") }
+                HStack(spacing: 0) {
+                    Text(host(url, tab.url)).fontWeight(.medium).foregroundStyle(theme.text).lineLimit(1).layoutPriority(2)
+                    Text(path(url)).foregroundStyle(theme.dim).lineLimit(1).truncationMode(.tail).layoutPriority(1)
+                    Spacer(minLength: 0)
+                }
+                if let u = url, store.zoomLevel(for: u.absoluteString) != 0 {
+                    Text("\(Int(round(pow(1.2, store.zoomLevel(for: u.absoluteString)) * 100))) %").font(.system(size: 10.5, weight: .medium)).foregroundStyle(theme.dim)
+                        .onTapGesture { AppDelegate.shared.zoom(0) }.help(T("Remettre à 100 % (⌘0)"))
+                }
+                if tab.url.hasPrefix("http") {
+                    Button {
+                        AppDelegate.shared.copyURL()
+                        withAnimation(.easeOut(duration: 0.15)) { copied = true }
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { withAnimation { copied = false } }
+                        Tips.shown("copy")
+                    } label: {
+                        Image(systemName: copied ? "checkmark" : "link").font(.system(size: 11, weight: .semibold))
+                            .frame(width: 24, height: 24).contentShape(Rectangle())
+                            .foregroundStyle(copied || hover ? theme.text : theme.dim)
+                            .opacity(hover || copied ? 1 : 0.55)
+                    }
+                    .buttonStyle(.plain).focusable(false).focusEffectDisabled()
+                    .padding(.trailing, -5)
+                    .help(T("Copier le lien (⇧⌘C)"))
+                }
+            } else {
+                Image(systemName: "magnifyingglass").font(.system(size: 11, weight: .semibold))
+                Text(T("Rechercher ou saisir une URL"))
+                Spacer()
+            }
+        }
+        .padding(.horizontal, 10)
+        .frame(height: 34)
+        .foregroundStyle(theme.dim)
+        .background(RoundedRectangle(cornerRadius: 9).fill(hover ? theme.active : theme.hover))
+        .contentShape(RoundedRectangle(cornerRadius: 9))
+        .onHover { h in withAnimation(.easeOut(duration: 0.15)) { hover = h } }
+        .onTapGesture { tab == nil ? AppDelegate.shared.newTab() : AppDelegate.shared.editURL() }
+        .help(T("Ouvrir une adresse (⌘L)"))
+    }
+
+    func host(_ u: URL?, _ raw: String) -> String {
+        guard let u, let h = u.host else { return raw == "about:blank" ? T("Nouvel onglet") : raw }
+        return h.hasPrefix("www.") ? String(h.dropFirst(4)) : h
+    }
+    func path(_ u: URL?) -> String {
+        guard let u, u.scheme?.hasPrefix("http") == true else { return "" }
+        let p = u.path == "/" ? "" : (u.path.removingPercentEncoding ?? u.path)
+        return p + (u.query.map { "?" + $0 } ?? "")
     }
 }
 
 // MARK: Favoris
 struct FavoritesGrid: View {
     @Environment(Store.self) var store
-    @Environment(\.controller) var ctl
     @Environment(WindowModel.self) var model
     let theme: SpaceTheme
     @State private var hot = false
     var body: some View {
         let favs = store.state.favorites
-        if !favs.isEmpty || hot {
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: min(4, max(favs.count, 3))), spacing: 6) {
-                ForEach(Array(favs.enumerated()), id: \.element) { i, id in
-                    FavoriteTile(id: id, index: i, theme: theme)
-                }
+        if !favs.isEmpty {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 7), count: 4), spacing: 7) {
+                ForEach(Array(favs.enumerated()), id: \.element) { i, id in FavoriteTile(id: id, index: i, theme: theme) }
             }
-            .padding(.vertical, 6)
+            .padding(.bottom, 10)
             .background(RoundedRectangle(cornerRadius: 10).fill(hot ? theme.hover : .clear))
             .onDrop(of: [.text], delegate: ZoneDrop(zone: .fav, spaceId: nil, hot: $hot))
-        } else {
-            Color.clear.frame(height: 6).onDrop(of: [.text], delegate: ZoneDrop(zone: .fav, spaceId: nil, hot: $hot))
+        } else if model.draggingTab != nil {
+            RoundedRectangle(cornerRadius: 10).strokeBorder(theme.line, style: StrokeStyle(lineWidth: 1.5, dash: [5, 4]))
+                .frame(height: 44)
+                .overlay(Text(T("Déposer ici pour ajouter aux favoris")).font(.system(size: 11)).foregroundStyle(theme.dim))
+                .background(RoundedRectangle(cornerRadius: 10).fill(hot ? theme.hover : .clear))
+                .padding(.bottom, 10)
+                .onDrop(of: [.text], delegate: ZoneDrop(zone: .fav, spaceId: nil, hot: $hot))
         }
     }
 }
@@ -309,21 +469,28 @@ struct FavoriteTile: View {
         let active = model.activeId == id
         let rt = WebEngine.shared.runtime(id)
         ZStack {
-            RoundedRectangle(cornerRadius: 10).fill(active ? theme.active : theme.hover.opacity(hover ? 2 : 1))
-            FaviconView(tabId: id, size: 20).opacity(WebEngine.shared.existing(id) == nil ? 0.75 : 1)
-            if rt.playing { Image(systemName: rt.muted ? "speaker.slash.fill" : "speaker.wave.2.fill").font(.system(size: 8)).offset(x: 14, y: -10) }
+            RoundedRectangle(cornerRadius: 10).fill(active || hover ? theme.active : theme.hover)
+                .shadow(color: .black.opacity(active ? 0.14 : 0), radius: 1.5, y: 1)
+            FaviconView(tabId: id, size: 20).opacity(WebEngine.shared.existing(id) == nil && !active ? 0.82 : 1)
+            if rt.loading { ProgressView().controlSize(.small).scaleEffect(0.8) }
+            if rt.playing || rt.muted {
+                Image(systemName: rt.muted ? "speaker.slash.fill" : "speaker.wave.2.fill").font(.system(size: 8)).foregroundStyle(theme.dim)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing).padding(4)
+            }
         }
         .frame(height: 44)
         .overlay(alignment: indicator == -1 ? .leading : .trailing) {
-            if indicator == -1 || indicator == 1 { Capsule().fill(Color.accentColor).frame(width: 2) }
+            if indicator == -1 || indicator == 1 { Capsule().fill(theme.text).frame(width: 2).offset(x: indicator == -1 ? -4 : 4) }
         }
         .contentShape(Rectangle())
         .onTapGesture { ctl?.select(id) }
         .onHover { h in
-            hover = h
-            // aperçu de l'app épinglée au survol
-            if h { DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { if hover, !active { if WebEngine.shared.existing(id) == nil { WebEngine.shared.view(for: id, hold: true) }; preview = true } } }
-            else { preview = false }
+            withAnimation(.easeOut(duration: 0.12)) { hover = h }
+            // aperçu de l'app épinglée au survol (idée d'Arc)
+            if h {
+                if WebEngine.shared.existing(id) == nil { DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { if hover { WebEngine.shared.view(for: id, hold: true) } } }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.1) { if hover, !active { preview = true } }
+            } else { preview = false }
         }
         .popover(isPresented: $preview, arrowEdge: .trailing) { TabPreview(id: id) }
         .help(store.tab(id)?.title ?? "")
@@ -361,18 +528,15 @@ struct PreviewWeb: View {
             if let img { Image(nsImage: img).resizable().aspectRatio(contentMode: .fill) } else { ProgressView().controlSize(.small) }
         }
         .task {
-            for _ in 0..<12 {
-                try? await Task.sleep(nanoseconds: 400_000_000)
-                guard let v = WebEngine.shared.existing(id), !v.isLoading else { continue }
-                if v.window == nil, let ctl = AppDelegate.shared.focused {
-                    // rendu hors écran le temps de la capture
-                    v.frame = ctl.webHost.bounds
-                    ctl.webHost.addSubview(v, positioned: .below, relativeTo: nil)
-                    try? await Task.sleep(nanoseconds: 300_000_000)
-                    let c = WKSnapshotConfigurationBox.make(width: 640)
-                    img = try? await v.takeSnapshot(configuration: c)
-                    if ctl.activeTab != id && !(Store.shared.state.split.map { $0.a == id || $0.b == id } ?? false) { v.removeFromSuperview() }
-                    if let img { WebEngine.shared.runtime(id).thumbnail = img }
+            for _ in 0..<15 {
+                try? await Task.sleep(nanoseconds: 300_000_000)
+                guard let v = WebEngine.shared.existing(id), !v.isLoading, v.window == nil else { continue }
+                let c = WKSnapshotConfiguration()
+                c.snapshotWidth = 640
+                // une page hors fenêtre ne se dessine pas : rendu en PDF de la partie visible
+                if let d = try? await v.pdf(configuration: WKPDFConfiguration()), let rep = NSPDFImageRep(data: d) {
+                    let size = NSSize(width: 640, height: 420)
+                    img = NSImage(size: size, flipped: false) { r in rep.draw(in: NSRect(x: 0, y: r.height - rep.bounds.height * 640 / max(1, rep.bounds.width), width: 640, height: rep.bounds.height * 640 / max(1, rep.bounds.width))); return true }
                 }
                 break
             }
@@ -389,67 +553,74 @@ struct SpaceContent: View {
     let theme: SpaceTheme
     @State private var hotPinned = false
     @State private var hotToday = false
-    @State private var editing = false
+    @State private var hover = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 1) {
-            // en-tête de l'espace
-            HStack(spacing: 6) {
-                if !space.emoji.isEmpty { Text(space.emoji) }
-                Text(space.name).font(.system(size: 12, weight: .semibold)).lineLimit(1)
+            HStack(spacing: 7) {
+                if !space.emoji.isEmpty { Text(space.emoji).font(.system(size: 14)) }
+                Text(space.name).font(.system(size: 12.5, weight: .semibold)).lineLimit(1)
                 if space.isPrivate { Image(systemName: "eye.slash").font(.system(size: 10)).foregroundStyle(theme.dim) }
                 if space.isolated { Image(systemName: "person.crop.circle").font(.system(size: 10)).foregroundStyle(theme.dim).help(T("Profil séparé")) }
                 Spacer()
             }
-            .padding(.horizontal, 8)
-            .padding(.top, 10).padding(.bottom, 4)
+            .opacity(0.85)
+            .padding(.horizontal, 10)
+            .frame(height: 30)
             .contentShape(Rectangle())
             .onTapGesture(count: 2) { AppDelegate.shared.editSpace(space.id) }
             .contextMenu { SpaceMenu(spaceId: space.id) }
 
-            // épinglés
             NodeList(nodes: space.pinned, spaceId: space.id, folderId: nil, depth: 0, theme: theme)
-            Color.clear.frame(height: space.pinned.isEmpty ? 18 : 6)
-                .background(RoundedRectangle(cornerRadius: 6).fill(hotPinned ? theme.hover : .clear))
-                .overlay { if space.pinned.isEmpty { Text(T("Glisse un onglet ici pour l’épingler")).font(.system(size: 10)).foregroundStyle(theme.dim).opacity(hotPinned ? 1 : 0.6) } }
-                .onDrop(of: [.text], delegate: ZoneDrop(zone: .pinned, spaceId: space.id, hot: $hotPinned))
+            Group {
+                if space.pinned.isEmpty {
+                    Text(T("Glisse un onglet ici pour l’épingler")).font(.system(size: 11.5)).foregroundStyle(theme.dim)
+                        .frame(maxWidth: .infinity).padding(.vertical, 9)
+                        .background(RoundedRectangle(cornerRadius: 8).strokeBorder(theme.line, style: StrokeStyle(lineWidth: 1.5, dash: [5, 4])))
+                        .padding(.vertical, 2)
+                } else { Color.clear.frame(height: 6) }
+            }
+            .background(RoundedRectangle(cornerRadius: 8).fill(hotPinned ? theme.hover : .clear))
+            .onDrop(of: [.text], delegate: ZoneDrop(zone: .pinned, spaceId: space.id, hot: $hotPinned))
 
-            // séparateur « Aujourd'hui »
-            HStack {
-                Rectangle().fill(theme.text.opacity(0.12)).frame(height: 1)
+            // séparateur « Aujourd'hui » (Effacer : archive les onglets du jour, avec annulation)
+            HStack(spacing: 8) {
+                Rectangle().fill(theme.line).frame(height: 1)
                 if !space.today.isEmpty {
                     Button(T("Effacer")) { AppDelegate.shared.clearToday(space.id) }
-                        .buttonStyle(.plain).font(.system(size: 10, weight: .medium)).foregroundStyle(theme.dim)
+                        .buttonStyle(.plain).font(.system(size: 11)).foregroundStyle(theme.dim)
+                        .padding(.horizontal, 6).padding(.vertical, 2)
+                        .opacity(hover ? 1 : 0)
                         .help(T("Archiver les onglets du jour"))
                 }
             }
-            .padding(.horizontal, 8).padding(.vertical, 6)
+            .padding(.horizontal, 10).frame(height: 24).padding(.vertical, 2)
 
             NewTabRow(theme: theme)
             TodayList(space: space, theme: theme)
-            Color.clear.frame(height: 40)
+            Color.clear.frame(height: 60)
                 .contentShape(Rectangle())
-                .background(RoundedRectangle(cornerRadius: 6).fill(hotToday ? theme.hover : .clear))
+                .background(RoundedRectangle(cornerRadius: 8).fill(hotToday ? theme.hover : .clear))
                 .onDrop(of: [.text], delegate: ZoneDrop(zone: .today, spaceId: space.id, hot: $hotToday))
         }
+        .onHover { h in withAnimation(.easeOut(duration: 0.15)) { hover = h } }
     }
 }
 
 struct NewTabRow: View {
-    @Environment(\.controller) var ctl
     let theme: SpaceTheme
     @State private var hover = false
     var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "plus").font(.system(size: 12, weight: .medium)).frame(width: 18)
-            Text(T("Nouvel onglet")).font(.system(size: 12.5))
+        HStack(spacing: 9) {
+            Image(systemName: "plus").font(.system(size: 12, weight: .medium)).frame(width: 16)
+            Text(T("Nouvel onglet"))
             Spacer()
         }
-        .foregroundStyle(theme.dim)
-        .padding(.horizontal, 8).frame(height: 30)
-        .background(RoundedRectangle(cornerRadius: 7).fill(hover ? theme.hover : .clear))
+        .foregroundStyle(hover ? theme.text : theme.dim)
+        .padding(.leading, 10).padding(.trailing, 5).frame(height: 34)
+        .background(RoundedRectangle(cornerRadius: 8).fill(hover ? theme.hover : .clear))
         .contentShape(Rectangle())
-        .onHover { hover = $0 }
+        .onHover { h in withAnimation(.easeOut(duration: 0.1)) { hover = h } }
         .onTapGesture { AppDelegate.shared.newTab(); Tips.used("newTab") }
     }
 }
@@ -467,6 +638,7 @@ struct TodayList: View {
                 GroupHeader(name: g, spaceId: space.id, theme: theme)
             }
             TabRow(id: id, zone: .today, spaceId: space.id, folderId: nil, index: i, depth: (g?.isEmpty ?? true) ? 0 : 1, theme: theme)
+                .transition(.opacity.combined(with: .move(edge: .top)))
         }
     }
 }
@@ -488,7 +660,7 @@ struct GroupHeader: View {
             }
         }
         .foregroundStyle(theme.dim)
-        .padding(.horizontal, 8).padding(.top, 8).padding(.bottom, 2)
+        .padding(.horizontal, 10).padding(.top, 8).padding(.bottom, 2)
         .onHover { hover = $0 }
         .contextMenu {
             Button(T("Renommer le groupe…")) {
@@ -543,30 +715,39 @@ struct FolderRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 1) {
-            HStack(spacing: 7) {
-                Image(systemName: "chevron.right").font(.system(size: 8, weight: .bold)).rotationEffect(.degrees(folder.open ? 90 : 0)).opacity(0.5).frame(width: 8)
-                Image(systemName: icon).font(.system(size: 12)).frame(width: 16)
+            HStack(spacing: 9) {
+                Image(systemName: "chevron.right").font(.system(size: 9, weight: .bold)).foregroundStyle(theme.dim)
+                    .rotationEffect(.degrees(folder.open ? 90 : 0)).frame(width: 10).padding(.leading, -4)
+                Image(systemName: icon).font(.system(size: 12)).foregroundStyle(theme.dim).frame(width: 16)
                 if renaming {
-                    TextField("", text: $name).textFieldStyle(.plain).font(.system(size: 12.5))
+                    TextField("", text: $name).textFieldStyle(.plain)
+                        .padding(.horizontal, 7).frame(height: 24)
+                        .background(RoundedRectangle(cornerRadius: 6).fill(Color.white.opacity(0.95))).foregroundStyle(.black)
                         .onSubmit { commitRename() }.onExitCommand { renaming = false }
                 } else {
-                    Text(folder.name).font(.system(size: 12.5)).lineLimit(1)
+                    Text(folder.name).lineLimit(1)
                 }
                 if let live = folder.live, live.error != nil { Image(systemName: "exclamationmark.triangle").font(.system(size: 9)).help(live.error ?? "") }
                 Spacer()
                 if folder.live != nil && hover {
                     Button { LiveFolders.shared.refresh(folder.id, force: true) } label: { Image(systemName: "arrow.clockwise").font(.system(size: 9)) }.buttonStyle(.plain)
                 }
+                if !folder.open { Text("\(tabIds(in: folder.children).count)").font(.system(size: 11)).foregroundStyle(theme.dim).padding(.trailing, 6) }
             }
-            .padding(.leading, 8 + CGFloat(depth) * 12).padding(.trailing, 8)
-            .frame(height: 30)
-            .background(RoundedRectangle(cornerRadius: 7).fill(hover || indicator == 0 ? theme.hover : .clear))
-            .overlay(alignment: indicator == -1 ? .top : .bottom) { if indicator == -1 || indicator == 1 { Capsule().fill(Color.accentColor).frame(height: 2) } }
+            .padding(.leading, 10 + CGFloat(depth) * 12).padding(.trailing, 5)
+            .frame(height: 34)
+            .background(RoundedRectangle(cornerRadius: 8).fill(hover ? theme.hover : .clear))
+            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(theme.focus, lineWidth: indicator == 0 ? 1.5 : 0))
+            .overlay(alignment: indicator == -1 ? .top : .bottom) { if indicator == -1 || indicator == 1 { Capsule().fill(theme.text).frame(height: 2).padding(.horizontal, 4) } }
             .contentShape(Rectangle())
-            .onHover { hover = $0 }
-            .onTapGesture { store.mutate { s in mutateFolder(&s.spaces[s.spaceIndex(spaceId)!].pinned, id: folder.id) { $0.open.toggle() } } }
+            .onHover { h in withAnimation(.easeOut(duration: 0.1)) { hover = h } }
+            .onTapGesture {
+                withAnimation(.easeOut(duration: 0.22)) {
+                    store.mutate { s in if let i = s.spaceIndex(spaceId) { mutateFolder(&s.spaces[i].pinned, id: folder.id) { $0.open.toggle() } } }
+                }
+            }
             .onDrag { DragPayload.folder(folder.id) }
-            .onDrop(of: [.text], delegate: RowDrop(target: (.pinned, spaceId, parentId, index), intoFolder: folder.id, indicator: $indicator, height: 30))
+            .onDrop(of: [.text], delegate: RowDrop(target: (.pinned, spaceId, parentId, index), intoFolder: folder.id, indicator: $indicator, height: 34))
             .contextMenu {
                 Button(T("Renommer")) { name = folder.name; renaming = true }
                 Button(T("Nouveau sous-dossier")) {
@@ -582,7 +763,10 @@ struct FolderRow: View {
                 Button(T("Supprimer le dossier et ses onglets"), role: .destructive) { AppDelegate.shared.deleteFolder(folder.id, keepTabs: false) }
             }
             if folder.open {
-                NodeList(nodes: folder.children, spaceId: spaceId, folderId: folder.id, depth: depth + 1, theme: theme)
+                VStack(alignment: .leading, spacing: 1) {
+                    NodeList(nodes: folder.children, spaceId: spaceId, folderId: folder.id, depth: depth + 1, theme: theme)
+                }
+                .transition(.opacity.combined(with: .offset(y: -4)))
             }
         }
     }
@@ -613,67 +797,133 @@ struct TabRow: View {
     var body: some View {
         let tab = store.tab(id)
         let rt = WebEngine.shared.runtime(id)
-        let active = model.activeId == id || (store.state.split.map { ($0.a == id || $0.b == id) && (model.activeId == $0.a || model.activeId == $0.b) } ?? false)
+        let split = store.state.split
+        let inSplit = split.map { ($0.a == id || $0.b == id) && (model.activeId == $0.a || model.activeId == $0.b) } ?? false
+        let active = model.activeId == id || inSplit
+        let selected = model.selection.contains(id)
         let asleep = WebEngine.shared.existing(id) == nil
         let drifted = zone == .pinned && tab?.pinnedUrl != nil && !URLs.sameish(tab?.pinnedUrl ?? "", tab?.url ?? "")
-        HStack(spacing: 8) {
+        HStack(spacing: 9) {
             ZStack {
-                FaviconView(tabId: id, size: 16).opacity(asleep && !active ? 0.6 : 1)
-                if rt.loading { ProgressView().controlSize(.mini).scaleEffect(0.7).offset(x: 7, y: 7) }
+                if rt.loading && !asleep { Spinner(color: theme.text, track: theme.line) } else { FaviconView(tabId: id, size: 16) }
             }
-            .frame(width: 18)
+            .frame(width: 16, height: 16)
             if renaming {
-                TextField("", text: $name).textFieldStyle(.plain).font(.system(size: 12.5))
+                TextField("", text: $name).textFieldStyle(.plain)
+                    .padding(.horizontal, 7).frame(height: 24)
+                    .background(RoundedRectangle(cornerRadius: 6).fill(Color.white.opacity(0.95))).foregroundStyle(.black)
                     .onSubmit { commit() }.onExitCommand { renaming = false }
             } else {
-                Text(store.label(id)).font(.system(size: 12.5, weight: active ? .medium : .regular)).lineLimit(1)
-                    .opacity(asleep && !active && zone == .pinned ? 0.75 : 1)
+                Text(store.label(id)).lineLimit(1)
+                    .opacity(asleep && !hover && !active ? 0.78 : 1)
             }
             Spacer(minLength: 2)
             if rt.playing || rt.muted {
                 Button { WebEngine.shared.setMuted(id, !rt.muted) } label: {
-                    Image(systemName: rt.muted ? "speaker.slash.fill" : "speaker.wave.2.fill").font(.system(size: 10))
+                    Image(systemName: rt.muted ? "speaker.slash.fill" : "speaker.wave.2.fill").font(.system(size: 10)).foregroundStyle(theme.dim)
                 }.buttonStyle(.plain).help(rt.muted ? T("Remettre le son") : T("Couper le son"))
             }
             if rt.camera || rt.microphone { Image(systemName: rt.camera ? "video.fill" : "mic.fill").font(.system(size: 10)).foregroundStyle(.red) }
-            if drifted && hover {
-                Button { if let p = tab?.pinnedUrl, let u = URL(string: p) { WebEngine.shared.view(for: id)?.load(URLRequest(url: u)); ctl?.select(id) } } label: {
-                    Image(systemName: "arrow.uturn.backward").font(.system(size: 10, weight: .semibold))
-                }.buttonStyle(.plain).help(T("Revenir à l’adresse épinglée"))
+            if drifted && (hover || active) {
+                RowAction(icon: "arrow.uturn.backward", help: T("Revenir à l’adresse épinglée"), theme: theme) {
+                    if let p = tab?.pinnedUrl, let u = URL(string: p) { WebEngine.shared.view(for: id)?.load(URLRequest(url: u)); ctl?.select(id) }
+                }
             }
             if hover {
-                Button { ctl?.close(id); Tips.used("closeTab") } label: {
-                    Image(systemName: zone == .today ? "xmark" : "minus").font(.system(size: 9, weight: .bold)).frame(width: 18, height: 18)
-                        .background(Circle().fill(theme.hover))
-                }.buttonStyle(.plain).help(zone == .today ? T("Fermer (⌘W)") : T("Mettre en veille"))
+                RowAction(icon: zone == .today ? "xmark" : "minus", help: zone == .today ? T("Fermer (⌘W)") : T("Mettre en veille"), theme: theme) {
+                    withAnimation(.easeOut(duration: 0.18)) { ctl?.close(id) }
+                    Tips.used("closeTab")
+                }
             }
         }
-        .padding(.leading, 8 + CGFloat(depth) * 12).padding(.trailing, 6)
-        .frame(height: 32)
+        .padding(.leading, 10 + CGFloat(depth) * 12).padding(.trailing, 5)
+        .frame(height: 34)
         .background(
-            RoundedRectangle(cornerRadius: 8).fill(active ? theme.active : hover ? theme.hover : .clear)
-                .shadow(color: .black.opacity(active && !theme.dark ? 0.06 : 0), radius: 1, y: 1)
+            RoundedRectangle(cornerRadius: 8).fill(active || selected ? theme.active : hover ? theme.hover : .clear)
+                .shadow(color: .black.opacity(active ? 0.12 : 0), radius: 1, y: 1)
         )
-        .overlay(alignment: indicator == -1 ? .top : .bottom) { if indicator == -1 || indicator == 1 { Capsule().fill(Color.accentColor).frame(height: 2).padding(.horizontal, 6) } }
+        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(theme.focus, lineWidth: selected && !active ? 1.5 : 0))
+        .overlay(alignment: indicator == -1 ? .top : .bottom) {
+            if indicator == -1 || indicator == 1 { Capsule().fill(theme.text).frame(height: 2).padding(.horizontal, 4).offset(y: indicator == -1 ? -1 : 1) }
+        }
         .contentShape(Rectangle())
         .onHover { h in
-            hover = h
+            withAnimation(.easeOut(duration: 0.1)) { hover = h }
             // onglet en veille réveillé au survol (son coupé jusqu'à l'affichage)
-            if h && asleep { DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { if hover, WebEngine.shared.existing(id) == nil { WebEngine.shared.view(for: id, hold: true) } } }
+            if h && asleep { DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { if hover, WebEngine.shared.existing(id) == nil { WebEngine.shared.view(for: id, hold: true) } } }
         }
-        .onTapGesture { ctl?.select(id) }
-        .simultaneousGesture(TapGesture(count: 2).onEnded { if zone == .pinned || zone == .today { name = store.label(id); renaming = true } })
+        .onTapGesture(count: 2) { if zone != .fav { name = store.label(id); renaming = true } }
+        .simultaneousGesture(TapGesture().onEnded { click() })
         .help((tab?.title ?? "") + "\n" + (tab?.url ?? ""))
         .onDrag { DragPayload.tab(id) }
-        .onDrop(of: [.text], delegate: RowDrop(target: (zone, spaceId, folderId, index), indicator: $indicator, height: 32))
-        .contextMenu { TabMenu(id: id, rename: { name = store.label(id); renaming = true }) }
+        .onDrop(of: [.text], delegate: RowDrop(target: (zone, spaceId, folderId, index), indicator: $indicator, height: 34))
+        .contextMenu {
+            if model.selection.count > 1 && model.selection.contains(id) { MultiTabMenu(ids: Array(model.selection)) }
+            else { TabMenu(id: id, rename: { name = store.label(id); renaming = true }) }
+        }
+    }
+
+    /// Clic : ouvre ; ⌘ clic : ajoute / retire de la sélection ; ⇧ clic : sélection d'une plage.
+    func click() {
+        let mods = NSEvent.modifierFlags
+        if mods.contains(.command) {
+            if model.selection.isEmpty, let a = model.activeId { model.selection.insert(a) }
+            if model.selection.contains(id) { model.selection.remove(id) } else { model.selection.insert(id) }
+            model.anchor = id
+            return
+        }
+        if mods.contains(.shift) {
+            let order = store.state.visibleOrder()
+            let from = model.anchor ?? model.activeId ?? id
+            if let a = order.firstIndex(of: from), let b = order.firstIndex(of: id) {
+                model.selection = Set(order[min(a, b)...max(a, b)])
+            }
+            return
+        }
+        model.anchor = id
+        ctl?.select(id)
     }
 
     func commit() {
         renaming = false
         let n = name.trimmingCharacters(in: .whitespaces)
-        store.update(id) { $0.customTitle = n.isEmpty ? nil : n }
-        store.mutate { _ in }
+        store.mutate { s in s.tabs[id]?.customTitle = n.isEmpty ? nil : n }
+    }
+}
+
+struct RowAction: View {
+    let icon: String
+    let help: String
+    let theme: SpaceTheme
+    let action: () -> Void
+    @State private var hover = false
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: icon).font(.system(size: 10, weight: .bold))
+                .frame(width: 22, height: 22)
+                .foregroundStyle(hover ? theme.text : theme.dim)
+                .background(RoundedRectangle(cornerRadius: 6).fill(hover ? theme.hover : .clear))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).focusable(false).focusEffectDisabled()
+        .help(help)
+        .onHover { hover = $0 }
+    }
+}
+
+/// Petit indicateur de chargement (comme avant).
+struct Spinner: View {
+    let color: Color
+    let track: Color
+    @State private var spin = false
+    var body: some View {
+        ZStack {
+            Circle().stroke(track, lineWidth: 2)
+            Circle().trim(from: 0, to: 0.25).stroke(color, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                .rotationEffect(.degrees(spin ? 360 : 0))
+        }
+        .frame(width: 14, height: 14)
+        .onAppear { withAnimation(.linear(duration: 0.7).repeatForever(autoreverses: false)) { spin = true } }
     }
 }
 
@@ -691,11 +941,11 @@ struct FaviconView: View {
             } else {
                 let host = URLs.hostOf(store.tab(tabId)?.url ?? "")
                 RoundedRectangle(cornerRadius: 4).fill(Color.primary.opacity(0.12))
-                    .overlay(Text(host.first.map { String($0).uppercased() } ?? "•").font(.system(size: size * 0.6, weight: .semibold)))
+                    .overlay(Text(host.first.map { String($0).uppercased() } ?? "•").font(.system(size: size * 0.6, weight: .bold)).foregroundStyle(.secondary))
             }
         }
         .frame(width: size, height: size)
-        .clipShape(RoundedRectangle(cornerRadius: 3))
+        .clipShape(RoundedRectangle(cornerRadius: size > 18 ? 5 : 3))
         .task(id: url) {
             guard rt.favicon == nil else { return }
             let u = url.isEmpty ? URLs.faviconFor(store.tab(tabId)?.url ?? "") : url
@@ -714,34 +964,94 @@ struct TabMenu: View {
     var rename: (() -> Void)? = nil
     var body: some View {
         let loc = store.state.locate(id)
-        let url = store.tab(id)?.url ?? ""
-        Button(loc?.zone == .today ? T("Épingler") : T("Désépingler")) { store.togglePin(id) }
-        if loc?.zone != .fav { Button(T("Ajouter aux favoris")) { store.mutate { $0.moveTab(id, to: Target(zone: .fav)) } } }
-        if let rename { Button(T("Renommer…")) { rename() } }
-        if store.tab(id)?.customTitle != nil { Button(T("Remettre le titre de la page")) { store.update(id) { $0.customTitle = nil } } }
-        Button(T("Dupliquer")) { ctl?.open(url, background: true, after: id) }
-        Button(T("Copier le lien")) { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(url, forType: .string) }
-        Button(T("Ouvrir en split view")) { AppDelegate.shared.split(with: id) }
-        Menu(T("Déplacer vers l’espace")) {
-            ForEach(store.state.spaces.filter { !$0.isPrivate }) { sp in
-                Button((sp.emoji.isEmpty ? "" : sp.emoji + " ") + sp.name) { store.mutate { $0.moveTab(id, to: Target(zone: .today, spaceId: sp.id, index: 0)) } }
+        let t = store.tab(id)
+        let url = t?.url ?? ""
+        let others = store.state.spaces.filter { !$0.isPrivate && $0.id != (loc?.spaceId ?? store.state.activeSpaceId) }
+        Button(T("Ouvrir en split view")) { AppDelegate.shared.split(with: id) }.disabled(ctl?.activeTab == nil || ctl?.activeTab == id)
+        Divider()
+        Button(loc?.zone == .today ? T("Épingler") : T("Désépingler")) { withAnimation(.spring(duration: 0.3)) { store.togglePin(id) } }
+        Button(loc?.zone == .fav ? T("Retirer des favoris") : T("Ajouter aux favoris")) {
+            withAnimation(.spring(duration: 0.3)) {
+                if loc?.zone == .fav { store.mutate { $0.moveTab(id, to: Target(zone: .pinned, spaceId: store.state.activeSpaceId)) } }
+                else { store.mutate { $0.moveTab(id, to: Target(zone: .fav)) } }
+            }
+        }
+        if let p = t?.pinnedUrl, !URLs.sameish(p, url) {
+            Button(T("Garder cette page comme URL épinglée")) { store.update(id) { $0.pinnedUrl = url }; store.mutate { _ in } }
+        }
+        if !others.isEmpty && loc?.zone != .fav {
+            Menu(T("Déplacer vers")) {
+                ForEach(others) { sp in
+                    Button((sp.emoji.isEmpty ? "" : sp.emoji + "  ") + sp.name) { AppDelegate.shared.moveTabs([id], to: sp.id) }
+                }
             }
         }
         if loc?.zone == .today {
             Menu(T("Groupe")) {
                 let groups = Set(store.state.tabs.values.compactMap(\.group)).sorted()
                 ForEach(groups, id: \.self) { g in Button(g) { store.mutate { $0.tabs[id]?.group = g } } }
-                Button(T("Nouveau groupe…")) { if let n = AppDelegate.prompt(T("Nom du groupe"), value: "") , !n.isEmpty { store.mutate { $0.tabs[id]?.group = n } } }
+                Button(T("Nouveau groupe…")) { if let n = AppDelegate.prompt(T("Nom du groupe"), value: ""), !n.isEmpty { store.mutate { $0.tabs[id]?.group = n } } }
                 if store.tab(id)?.group != nil { Button(T("Retirer du groupe")) { store.mutate { $0.tabs[id]?.group = nil } } }
             }
         }
         Divider()
+        if let rename { Button(T("Renommer…")) { rename() } }
+        if t?.customTitle != nil { Button(T("Remettre le titre de la page")) { store.mutate { $0.tabs[id]?.customTitle = nil } } }
+        Button(T("Dupliquer")) { ctl?.open(url, background: true, after: id) }
+        Button(T("Copier le lien")) { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(url, forType: .string) }
         let rt = WebEngine.shared.runtime(id)
-        if rt.playing || rt.muted { Button(rt.muted ? T("Remettre le son") : T("Couper le son")) { WebEngine.shared.setMuted(id, !rt.muted) } }
-        if WebEngine.shared.existing(id) != nil { Button(T("Mettre en veille")) { WebEngine.shared.destroy(id); ctl?.refresh() } }
+        if WebEngine.shared.existing(id) != nil {
+            Button(rt.muted ? T("Réactiver le son") : T("Couper le son")) { WebEngine.shared.setMuted(id, !rt.muted) }
+            Button(T("Mettre en veille")) { WebEngine.shared.destroy(id); if ctl?.activeTab == id { ctl?.select(nil) } }
+        }
+        Divider()
+        if loc?.zone == .today { Button(T("Archiver")) { if ctl?.activeTab == id { ctl?.select(nil) }; WebEngine.shared.forget(id); store.archive(id) } }
         Button(loc?.zone == .today ? T("Fermer") : T("Supprimer"), role: .destructive) {
             if loc?.zone == .today { ctl?.close(id) } else { if ctl?.activeTab == id { ctl?.select(nil) }; WebEngine.shared.forget(id); store.close(id) }
         }
+    }
+}
+
+/// Menu de plusieurs onglets sélectionnés (⌘ clic / ⇧ clic).
+struct MultiTabMenu: View {
+    @Environment(Store.self) var store
+    @Environment(\.controller) var ctl
+    let ids: [String]
+    var body: some View {
+        let n = ids.count
+        let locs = ids.compactMap { store.state.locate($0) }
+        let others = store.state.spaces.filter { !$0.isPrivate && $0.id != store.state.activeSpaceId }
+        if n == 2 { Button(T("Ouvrir côte à côte (split view)")) { AppDelegate.shared.split(ids[0], ids[1]); ctl?.model.selection = [] }; Divider() }
+        if locs.contains(where: { $0.zone == .today }) {
+            Button(T("Épingler les {0} onglets", n)) { store.mutate { s in for id in ids where s.locate(id)?.zone == .today { s.moveTab(id, to: Target(zone: .pinned, spaceId: s.spaceOf(id))) } }; ctl?.model.selection = [] }
+        }
+        if locs.contains(where: { $0.zone == .pinned }) {
+            Button(T("Désépingler les {0} onglets", n)) { store.mutate { s in for id in ids where s.locate(id)?.zone == .pinned { s.moveTab(id, to: Target(zone: .today, spaceId: s.spaceOf(id), index: 0)) } }; ctl?.model.selection = [] }
+        }
+        Button(T("Nouveau dossier avec ces onglets")) {
+            let sid = ctl?.model.spaceId ?? store.state.activeSpaceId
+            store.mutate { s in
+                let f = Folder(name: T("Nouveau dossier"))
+                guard let si = s.spaceIndex(sid) else { return }
+                s.spaces[si].pinned.insert(.folder(f), at: 0)
+                for id in ids { s.moveTab(id, to: Target(zone: .pinned, spaceId: sid, folderId: f.id)) }
+            }
+            ctl?.model.selection = []
+        }
+        Button(T("Ajouter aux favoris")) { store.mutate { s in for id in ids { s.moveTab(id, to: Target(zone: .fav)) } }; ctl?.model.selection = [] }
+        if !others.isEmpty {
+            Menu(T("Déplacer vers")) {
+                ForEach(others) { sp in Button((sp.emoji.isEmpty ? "" : sp.emoji + "  ") + sp.name) { AppDelegate.shared.moveTabs(ids, to: sp.id) } }
+            }
+        }
+        Divider()
+        Button(T("Copier les {0} liens", n)) {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(ids.compactMap { store.tab($0)?.url }.joined(separator: "\n"), forType: .string)
+            ctl?.model.show(T("{0} liens copiés", n), seconds: 1.5)
+        }
+        Divider()
+        Button(T("Fermer les {0} onglets", n), role: .destructive) { ctl?.closeMany(ids) }
     }
 }
 
@@ -762,43 +1072,58 @@ struct SpaceMenu: View {
     }
 }
 
+/// Clic droit sur le fond de la sidebar.
+struct BackgroundMenu: View {
+    @Environment(WindowModel.self) var model
+    var body: some View {
+        Button(T("Nouvel onglet")) { AppDelegate.shared.newTab() }
+        Button(T("Nouveau dossier")) { AppDelegate.shared.newFolder() }
+        Divider()
+        Button(T("Modifier l’espace…")) { AppDelegate.shared.editSpace(model.spaceId) }
+    }
+}
+
 // MARK: Pied de la sidebar
 struct SidebarFooter: View {
     @Environment(Store.self) var store
     @Environment(WindowModel.self) var model
-    @Environment(\.controller) var ctl
     let theme: SpaceTheme
+    @State private var pulse = false
     var body: some View {
         VStack(spacing: 6) {
             if let ev = model.nextMeeting { MeetingCard(event: ev, theme: theme) }
             PlayerCard(theme: theme)
             HStack(spacing: 4) {
-                ToolButton(icon: "arrow.down.circle", help: T("Téléchargements (⌥⌘L)")) { AppDelegate.shared.openDownloads() }
+                ToolButton(icon: "archivebox", help: T("Archive et historique (⌘Y)"), theme: theme) { AppDelegate.shared.openLibrary() }
+                ToolButton(icon: "arrow.down.circle", help: T("Téléchargements (⌥⌘L)"), theme: theme) { AppDelegate.shared.openDownloads() }
                     .overlay(alignment: .topTrailing) {
-                        if Downloads.shared.items.contains(where: { $0.state == "progressing" }) { Circle().fill(Color.accentColor).frame(width: 6, height: 6) }
+                        if Downloads.shared.items.contains(where: { $0.state == "progressing" }) {
+                            Circle().fill(theme.text).frame(width: 6, height: 6).scaleEffect(pulse ? 1.4 : 1)
+                                .onAppear { withAnimation(.easeInOut(duration: 0.8).repeatForever()) { pulse = true } }
+                        }
                     }
-                Spacer()
-                SpaceDots(theme: theme)
-                Spacer()
+                SpaceDots(theme: theme).frame(maxWidth: .infinity)
                 if !model.lockedPrivate {
-                    ToolButton(icon: "plus", help: T("Nouvel espace (⌃⌘N)")) { AppDelegate.shared.newSpace() }
+                    ToolButton(icon: "plus", help: T("Nouvel espace (⌃⌘N)"), theme: theme) { AppDelegate.shared.newSpace() }
                 }
             }
+            .padding(.top, 6)
         }
-        .padding(.horizontal, 8).padding(.bottom, 8)
     }
 }
 
 struct SpaceDots: View {
     @Environment(Store.self) var store
     @Environment(WindowModel.self) var model
-    @Environment(\.controller) var ctl
     let theme: SpaceTheme
     var body: some View {
-        HStack(spacing: 2) {
-            ForEach(store.state.spaces.filter { !$0.isPrivate || $0.id == model.spaceId }) { sp in
-                SpaceDot(space: sp, active: sp.id == model.spaceId, theme: theme)
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 2) {
+                ForEach(store.state.spaces.filter { !$0.isPrivate || $0.id == model.spaceId }) { sp in
+                    SpaceDot(space: sp, active: sp.id == model.spaceId, theme: theme)
+                }
             }
+            .frame(maxWidth: .infinity)
         }
     }
 }
@@ -809,17 +1134,21 @@ struct SpaceDot: View {
     let active: Bool
     let theme: SpaceTheme
     @State private var hot = false
+    @State private var hover = false
     var body: some View {
         Group {
             if space.emoji.isEmpty {
-                Circle().fill(active ? theme.text : theme.text.opacity(0.3)).frame(width: 7, height: 7)
+                Circle().fill(active ? theme.text : theme.dim).frame(width: 7, height: 7)
             } else {
-                Text(space.emoji).font(.system(size: 13)).opacity(active ? 1 : 0.55)
+                Text(space.emoji).font(.system(size: 14))
             }
         }
-        .frame(width: 22, height: 24)
-        .background(RoundedRectangle(cornerRadius: 6).fill(hot ? theme.hover : .clear))
+        .frame(minWidth: 26, minHeight: 26)
+        .padding(.horizontal, 3)
+        .background(RoundedRectangle(cornerRadius: 7).fill(active ? theme.active : hover ? theme.hover : .clear))
+        .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(theme.focus, lineWidth: hot ? 2 : 0))
         .contentShape(Rectangle())
+        .onHover { h in withAnimation(.easeOut(duration: 0.12)) { hover = h } }
         .onTapGesture { ctl?.switchSpace(space.id) }
         .help(space.name)
         .onDrop(of: [.text], delegate: ZoneDrop(zone: .today, spaceId: space.id, hot: $hot))
@@ -831,8 +1160,7 @@ struct MeetingCard: View {
     let event: CalendarEvent
     let theme: SpaceTheme
     var body: some View {
-        let now = Date()
-        let live = event.start <= now
+        let live = event.start <= Date()
         HStack(spacing: 8) {
             Image(systemName: "calendar").font(.system(size: 12))
             VStack(alignment: .leading, spacing: 1) {
@@ -848,6 +1176,7 @@ struct MeetingCard: View {
         }
         .padding(8)
         .background(RoundedRectangle(cornerRadius: 9).fill(theme.hover))
+        .transition(.move(edge: .bottom).combined(with: .opacity))
     }
 }
 
@@ -879,13 +1208,5 @@ struct SwipeCatcher: NSViewRepresentable {
             }
         }
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
-    }
-}
-
-enum WKSnapshotConfigurationBox {
-    static func make(width: CGFloat) -> WKSnapshotConfiguration {
-        let c = WKSnapshotConfiguration()
-        c.snapshotWidth = NSNumber(value: Double(width))
-        return c
     }
 }
