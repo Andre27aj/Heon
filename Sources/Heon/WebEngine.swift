@@ -223,7 +223,9 @@ final class WebEngine: NSObject {
         v.underPageBackgroundColor = .clear
         let lvl = Store.shared.zoomLevel(for: Store.shared.tab(id)?.url ?? "")
         v.pageZoom = pow(1.2, lvl)
+        let isNew = views[id] == nil
         views[id] = v
+        if isNew { ExtEvents.opened(id) }
         let r = runtime(id)
         r.crashed = false
         observers[id] = [
@@ -244,6 +246,7 @@ final class WebEngine: NSObject {
     /// Détruit la vue (mise en veille, fermeture). L'onglet reste dans l'état.
     func destroy(_ id: String) {
         guard let v = views.removeValue(forKey: id) else { return }
+        ExtEvents.closed(id)
         observers[id] = nil
         v.stopLoading()
         v.navigationDelegate = nil

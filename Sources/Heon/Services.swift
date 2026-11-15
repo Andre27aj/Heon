@@ -404,13 +404,19 @@ final class SyncService {
         return d
     }
 
+    @ObservationIgnored private var observing = false
     func start() {
-        Store.shared.onChange.append { [weak self] _ in
-            guard let self, self.enabled, !self.merging else { return }
-            self.pushLater.call { self.pushNow() }
+        // une seule fois : start() est rappelé à l'activation (sinon chaque changement partait en double)
+        if !observing {
+            observing = true
+            Store.shared.onChange.append { [weak self] _ in
+                guard let self, self.enabled, !self.merging else { return }
+                self.pushLater.call { self.pushNow() }
+            }
         }
         guard enabled else { return }
         syncNow()
+        timer?.invalidate()
         timer = Timer.scheduledTimer(withTimeInterval: 90, repeats: true) { [weak self] _ in self?.pull() }
     }
 
@@ -440,7 +446,6 @@ final class SyncService {
             return
         }
         start()
-        syncNow()
     }
     func disable() {
         Keychain.set("Heon Sync", nil)
@@ -452,9 +457,17 @@ final class SyncService {
 
     private var myFile: URL { folder.appendingPathComponent("etat-\(device).heon") }
     private func remoteFiles() -> [URL] {
-        ((try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? [])
-            .filter { $0.lastPathComponent.hasPrefix("etat-") && $0.pathExtension == "heon" && $0 != myFile }
+        let all = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+        // fichier pas encore sur ce Mac (iCloud n'a laissé que « .etat-….heon.icloud ») : on demande le téléchargement
+        for u in all where u.lastPathComponent.hasPrefix(".etat-") && u.lastPathComponent.hasSuffix(".heon.icloud") {
+            let real = folder.appendingPathComponent(String(u.lastPathComponent.dropFirst().dropLast(".icloud".count)))
+            if real != myFile { try? FileManager.default.startDownloadingUbiquitousItem(at: real) }
+        }
+        return all.filter { $0.lastPathComponent.hasPrefix("etat-") && $0.pathExtension == "heon" && $0 != myFile }
     }
+    /// Dernière version déjà fusionnée de chaque autre Mac (un changement plus ancien que notre envoi n'est plus perdu).
+    private func seen(_ f: URL) -> Double { UserDefaults.standard.double(forKey: "syncSeen." + f.lastPathComponent) }
+    private func markSeen(_ f: URL, _ t: Double) { UserDefaults.standard.set(t, forKey: "syncSeen." + f.lastPathComponent) }
     private func decrypt(_ u: URL) throws -> BrowserState {
         guard let key else { throw CocoaError(.fileReadNoPermission) }
         let box = try AES.GCM.SealedBox(combined: try Data(contentsOf: u))
@@ -479,11 +492,10 @@ final class SyncService {
         let base = JSONFile.read(BrowserState.self, "sync-base.json")
         var changed = false
         for f in remoteFiles() {
-            // demande à iCloud de télécharger le fichier s'il n'est pas encore sur ce Mac
-            try? FileManager.default.startDownloadingUbiquitousItem(at: f)
-            guard let remote = try? decrypt(f), remote.modifiedAt > (base?.modifiedAt ?? 0) || base == nil else { continue }
+            guard let remote = try? decrypt(f), Double(remote.modifiedAt) > seen(f) else { continue }
             let m = SyncMerge.merge(local: merged, remote: remote, base: base)
             if m != merged { merged = m; changed = true }
+            markSeen(f, Double(remote.modifiedAt))
         }
         guard changed else { return }
         merging = true

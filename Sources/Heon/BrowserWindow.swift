@@ -178,6 +178,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
                 "\(model.sidebarPeek)", "\(model.fullscreen)", "\(s.spaces.count)", "\(s.settings.glow)", s.space(model.spaceId)?.color ?? ""].joined(separator: "#")
     }
 
+    private var lastActivated: String?
     var sidebarWidth: CGFloat { CGFloat(store.state.settings.sidebarWidth) }
     var sidebarVisible: Bool { store.state.settings.sidebarVisible && !model.fullscreen }
 
@@ -313,6 +314,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
             engine.release(id)
             AutoPip.enter(v)
         }
+        if model.activeId != lastActivated { ExtEvents.activated(model.activeId, previous: lastActivated); lastActivated = model.activeId }
         if let a = model.activeId { store.touch { s in s.tabs[a]?.lastActive = nowMs() } }
         emptyHost.isHidden = !ids.isEmpty
         crashHost.isHidden = !(ids.first.map { engine.runtime($0).crashed } ?? false)
@@ -463,7 +465,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     func windowDidMove(_ notification: Notification) { saveFrame() }
     func windowWillEnterFullScreen(_ notification: Notification) { model.fullscreen = true }
     func windowDidExitFullScreen(_ notification: Notification) { model.fullscreen = false; layout() }
-    func windowDidBecomeKey(_ notification: Notification) { AppDelegate.shared.focused = self }
+    func windowDidBecomeKey(_ notification: Notification) { AppDelegate.shared.focused = self; ExtEvents.focused(self) }
     func windowWillClose(_ notification: Notification) {
         thumbTimer?.invalidate()
         if let m = mouseMonitor { NSEvent.removeMonitor(m) }

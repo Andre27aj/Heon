@@ -74,7 +74,7 @@ final class Extensions: NSObject, WKWebExtensionControllerDelegate {
     /// Clic sur l'icône d'une extension : son action (fenêtre surgissante ou événement).
     func performAction(_ id: String) {
         guard let ctx = contexts[id] else { return }
-        ctx.performAction(for: nil)
+        ctx.performAction(for: AppDelegate.shared.focused?.model.activeId.map { ExtTab.of($0) })
     }
 
     // ---------- Chrome Web Store ----------
@@ -121,13 +121,20 @@ final class Extensions: NSObject, WKWebExtensionControllerDelegate {
     }
 
     // ---------- délégué : fenêtres et onglets vus par les extensions ----------
-    func webExtensionController(_ controller: WKWebExtensionController, openWindowsFor extensionContext: WKWebExtensionContext) -> [any WKWebExtensionWindow] { [] }
-    func webExtensionController(_ controller: WKWebExtensionController, focusedWindowFor extensionContext: WKWebExtensionContext) -> (any WKWebExtensionWindow)? { nil }
+    func webExtensionController(_ controller: WKWebExtensionController, openWindowsFor extensionContext: WKWebExtensionContext) -> [any WKWebExtensionWindow] {
+        AppDelegate.shared.windows.map { ExtWindow.of($0) }
+    }
+    func webExtensionController(_ controller: WKWebExtensionController, focusedWindowFor extensionContext: WKWebExtensionContext) -> (any WKWebExtensionWindow)? {
+        AppDelegate.shared.focused.map { ExtWindow.of($0) }
+    }
 
     func webExtensionController(_ controller: WKWebExtensionController, openNewTabUsing configuration: WKWebExtension.TabConfiguration,
                                 for extensionContext: WKWebExtensionContext, completionHandler: @escaping ((any WKWebExtensionTab)?, (any Error)?) -> Void) {
-        if let u = configuration.url { AppDelegate.shared.main.open(u.absoluteString, background: !configuration.shouldBeActive) }
-        completionHandler(nil, nil)
+        guard let u = configuration.url else { return completionHandler(nil, nil) }
+        let c = AppDelegate.shared.main
+        let id = Store.shared.createTab(url: u.absoluteString, spaceId: c.model.spaceId, after: c.activeTab)
+        if configuration.shouldBeActive { c.select(id) } else { WebEngine.shared.view(for: id, hold: true) }
+        completionHandler(ExtTab.of(id), nil)
     }
 
     func webExtensionController(_ controller: WKWebExtensionController, presentActionPopup action: WKWebExtension.Action,
@@ -221,5 +228,88 @@ struct ExtensionsView: View {
         } else {
             Text(T("Les extensions demandent macOS 15.4 ou plus récent.")).padding(30)
         }
+    }
+}
+
+// MARK: - Onglets et fenêtres vus par les extensions (chrome.tabs / chrome.windows)
+// Sans eux, une extension ne voit aucun onglet : tabs.query vide, popup sans onglet actif.
+
+@available(macOS 15.4, *)
+final class ExtTab: NSObject, WKWebExtensionTab {
+    let id: String
+    init(_ id: String) { self.id = id }
+    private var ctl: BrowserWindowController? { AppDelegate.shared.controller(forTab: id) }
+    func window(for context: WKWebExtensionContext) -> (any WKWebExtensionWindow)? { ctl.map { ExtWindow.of($0) } }
+    func webView(for context: WKWebExtensionContext) -> WKWebView? { WebEngine.shared.existing(id) }
+    func title(for context: WKWebExtensionContext) -> String? { Store.shared.label(id) }
+    func url(for context: WKWebExtensionContext) -> URL? { WebEngine.shared.existing(id)?.url ?? Store.shared.tab(id).flatMap { URL(string: $0.url) } }
+    func isSelected(for context: WKWebExtensionContext) -> Bool { ctl?.model.activeId == id }
+    func isPinned(for context: WKWebExtensionContext) -> Bool { Store.shared.state.isPinnedLike(id) }
+    func isLoadingComplete(for context: WKWebExtensionContext) -> Bool { !(WebEngine.shared.existing(id)?.isLoading ?? false) }
+    func activate(for context: WKWebExtensionContext, completionHandler: @escaping ((any Error)?) -> Void) {
+        (ctl ?? AppDelegate.shared.main).select(id); completionHandler(nil)
+    }
+    func close(for context: WKWebExtensionContext, completionHandler: @escaping ((any Error)?) -> Void) {
+        (ctl ?? AppDelegate.shared.main).close(id); completionHandler(nil)
+    }
+    func reload(fromOrigin: Bool, for context: WKWebExtensionContext, completionHandler: @escaping ((any Error)?) -> Void) {
+        if fromOrigin { WebEngine.shared.existing(id)?.reloadFromOrigin() } else { WebEngine.shared.existing(id)?.reload() }
+        completionHandler(nil)
+    }
+    func loadURL(_ url: URL, for context: WKWebExtensionContext, completionHandler: @escaping ((any Error)?) -> Void) {
+        WebEngine.shared.existing(id)?.load(URLRequest(url: url)); completionHandler(nil)
+    }
+
+    private static var cache: [String: ExtTab] = [:]
+    static func of(_ id: String) -> ExtTab {
+        if let t = cache[id] { return t }
+        let t = ExtTab(id); cache[id] = t; return t
+    }
+    static func forget(_ id: String) { cache[id] = nil }
+}
+
+@available(macOS 15.4, *)
+final class ExtWindow: NSObject, WKWebExtensionWindow {
+    weak var ctl: BrowserWindowController?
+    init(_ c: BrowserWindowController) { ctl = c }
+    func tabs(for context: WKWebExtensionContext) -> [any WKWebExtensionTab] {
+        guard let c = ctl else { return [] }
+        // onglets ouverts (page chargée) de l'espace affiché, plus les favoris
+        let ids = (Store.shared.state.favorites + Store.shared.state.spaceTabIds(c.model.spaceId)).filter { WebEngine.shared.existing($0) != nil }
+        return ids.map { ExtTab.of($0) }
+    }
+    func activeTab(for context: WKWebExtensionContext) -> (any WKWebExtensionTab)? { ctl?.model.activeId.map { ExtTab.of($0) } }
+    func windowType(for context: WKWebExtensionContext) -> WKWebExtension.WindowType { .normal }
+    func windowState(for context: WKWebExtensionContext) -> WKWebExtension.WindowState {
+        guard let w = ctl?.window else { return .normal }
+        return w.styleMask.contains(.fullScreen) ? .fullscreen : w.isMiniaturized ? .minimized : w.isZoomed ? .maximized : .normal
+    }
+    func isPrivate(for context: WKWebExtensionContext) -> Bool { ctl?.model.lockedPrivate ?? false }
+    func frame(for context: WKWebExtensionContext) -> CGRect { ctl?.window?.frame ?? .null }
+    func focus(for context: WKWebExtensionContext, completionHandler: @escaping ((any Error)?) -> Void) {
+        ctl?.window?.makeKeyAndOrderFront(nil); completionHandler(nil)
+    }
+
+    private static var cache: [ObjectIdentifier: ExtWindow] = [:]
+    static func of(_ c: BrowserWindowController) -> ExtWindow {
+        if let w = cache[ObjectIdentifier(c)] { return w }
+        let w = ExtWindow(c); cache[ObjectIdentifier(c)] = w; return w
+    }
+}
+
+/// Héon prévient les extensions : onglet ouvert, fermé, affiché ; fenêtre au premier plan.
+enum ExtEvents {
+    static func opened(_ id: String) {
+        if #available(macOS 15.4, *) { Extensions.shared.controller.didOpenTab(ExtTab.of(id)) }
+    }
+    static func closed(_ id: String) {
+        if #available(macOS 15.4, *) { Extensions.shared.controller.didCloseTab(ExtTab.of(id), windowIsClosing: false); ExtTab.forget(id) }
+    }
+    static func activated(_ id: String?, previous: String?) {
+        guard let id else { return }
+        if #available(macOS 15.4, *) { Extensions.shared.controller.didActivateTab(ExtTab.of(id), previousActiveTab: previous.map { ExtTab.of($0) }) }
+    }
+    static func focused(_ c: BrowserWindowController) {
+        if #available(macOS 15.4, *) { Extensions.shared.controller.didFocusWindow(ExtWindow.of(c)) }
     }
 }

@@ -605,6 +605,7 @@ const webFrame = {
       let accounts = null;
       let menu = null;
       let lastSent = '';
+      let filledAt = 0;
       const USER_KEY = 'arco:pw-user';
       const query = () => accounts || (accounts = ipcRenderer.invoke('pw:query').catch(() => []));
       const visible = (el) => !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length);
@@ -676,6 +677,7 @@ const webFrame = {
         if (!r) return;
         const pw = isPw(field) ? field : pwFieldFor(field);
         const user = isPw(field) ? userFieldFor(field) : field;
+        filledAt = Date.now(); // le focus posé par le remplissage ne rouvre pas le menu
         if (user && r.username) setValue(user, r.username);
         if (pw) setValue(pw, r.password);
         closeMenu();
@@ -806,6 +808,7 @@ const webFrame = {
       }
 
       const onFocus = async (e) => {
+        if (Date.now() - filledAt < 1500) return;
         const el = e.composedPath()[0];
         if (!(el instanceof HTMLInputElement) || el.readOnly || el.disabled) return;
         if (isNewPw(el)) {
