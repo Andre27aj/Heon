@@ -265,8 +265,20 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
 
     // ---------- sidebar masquée : elle apparaît quand la souris touche le bord gauche ----------
     private func installMouseMonitor() {
-        mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged]) { [weak self] e in
-            guard let self, let w = self.window, e.window === w, !self.sidebarVisible, !self.model.fullscreen else { return e }
+        mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged, .leftMouseDown]) { [weak self] e in
+            guard let self, let w = self.window, e.window === w else { return e }
+            if e.type == .leftMouseDown {
+                // split view : la moitié cliquée devient l'onglet actif (⌘W, ⌘R, ⌘L… agissent sur elle)
+                if self.shown.count == 2, let hit = w.contentView?.hitTest(e.locationInWindow),
+                   let id = self.shown.first(where: { self.panes[$0].map { hit.isDescendant(of: $0) } ?? false }),
+                   id != self.model.activeId {
+                    self.model.activeBySpace[self.model.spaceId] = id
+                    self.store.touch { $0.tabs[id]?.lastActive = nowMs() }
+                    self.layoutPanes()
+                }
+                return e
+            }
+            guard !self.sidebarVisible, !self.model.fullscreen else { return e }
             let x = e.locationInWindow.x
             if !self.model.sidebarPeek && x <= 6 { self.setPeek(true) }
             else if self.model.sidebarPeek && x > self.sidebarWidth + 24 && self.model.overlay == .none { self.setPeek(false) }
@@ -391,15 +403,27 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         if let id = activeTab { close(id) }
     }
     func close(_ id: String) {
+        // split view : on le quitte d'abord, et l'autre moitié reste affichée (sinon l'onglet fermé
+        // revenait aussitôt, recréé par le split encore actif)
+        var partner: String?
+        if let s = store.state.split, s.a == id || s.b == id {
+            partner = s.a == id ? s.b : s.a
+            store.mutate { $0.split = nil }
+        }
+        if activeTab == id {
+            if let partner, store.tab(partner) != nil {
+                model.activeBySpace[model.spaceId] = partner
+                store.touch { $0.tabs[partner]?.lastActive = nowMs() }
+            } else { selectNeighbor(of: id) }
+        }
         if store.state.isPinnedLike(id) {
             // un onglet épinglé n'est pas fermé : il est mis en veille et revient à son adresse
-            if activeTab == id { selectNeighbor(of: id) }
+            panes[id]?.removeFromSuperview(); panes[id] = nil
             engine.destroy(id)
             if let p = store.tab(id)?.pinnedUrl { store.update(id) { $0.url = p } }
+            refresh()
             return
         }
-        if activeTab == id { selectNeighbor(of: id) }
-        if let s = store.state.split, s.a == id || s.b == id { store.mutate { $0.split = nil } }
         panes[id]?.removeFromSuperview(); panes[id] = nil
         engine.forget(id)
         store.close(id)
