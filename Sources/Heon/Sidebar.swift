@@ -968,7 +968,7 @@ struct TabMenu: View {
         let t = store.tab(id)
         let url = t?.url ?? ""
         let others = store.state.spaces.filter { !$0.isPrivate && $0.id != (loc?.spaceId ?? store.state.activeSpaceId) }
-        Button(T("Ouvrir en split view")) { AppDelegate.shared.split(with: id) }.disabled(ctl?.activeTab == nil || ctl?.activeTab == id)
+        if Store.shared.settings.splitView { Button(T("Ouvrir en split view")) { AppDelegate.shared.split(with: id) }.disabled(ctl?.activeTab == nil || ctl?.activeTab == id) }
         Divider()
         Button(loc?.zone == .today ? T("Épingler") : T("Désépingler")) { withAnimation(.spring(duration: 0.3)) { store.togglePin(id) } }
         Button(loc?.zone == .fav ? T("Retirer des favoris") : T("Ajouter aux favoris")) {
@@ -1022,7 +1022,7 @@ struct MultiTabMenu: View {
         let n = ids.count
         let locs = ids.compactMap { store.state.locate($0) }
         let others = store.state.spaces.filter { !$0.isPrivate && $0.id != store.state.activeSpaceId }
-        if n == 2 { Button(T("Ouvrir côte à côte (split view)")) { AppDelegate.shared.split(ids[0], ids[1]); ctl?.model.selection = [] }; Divider() }
+        if n == 2 && Store.shared.settings.splitView { Button(T("Ouvrir côte à côte (split view)")) { AppDelegate.shared.split(ids[0], ids[1]); ctl?.model.selection = [] }; Divider() }
         if locs.contains(where: { $0.zone == .today }) {
             Button(T("Épingler les {0} onglets", n)) { store.mutate { s in for id in ids where s.locate(id)?.zone == .today { s.moveTab(id, to: Target(zone: .pinned, spaceId: s.spaceOf(id))) } }; ctl?.model.selection = [] }
         }

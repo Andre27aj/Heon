@@ -305,7 +305,7 @@ struct OverlayLayer: View {
                         .position(x: contentCenter, y: geo.size.height / 2)
                         .transition(.scale(scale: 0.97).combined(with: .opacity))
                 }
-                if model.draggingTab != nil, model.activeId != nil, model.draggingTab != model.activeId {
+                if model.draggingTab != nil, model.activeId != nil, model.draggingTab != model.activeId, Store.shared.settings.splitView {
                     SplitDropZone(id: model.draggingTab ?? "")
                         .frame(width: (geo.size.width - sidebarW) / 2 - 12, height: geo.size.height - 16)
                         .position(x: geo.size.width - ((geo.size.width - sidebarW) / 2 - 12) / 2 - 8, y: geo.size.height / 2)

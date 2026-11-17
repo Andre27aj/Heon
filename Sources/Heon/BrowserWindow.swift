@@ -303,7 +303,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         signature = currentSignature()
         var ids: [String] = []
         if let a = model.activeId {
-            if let s = store.state.split, s.a == a || s.b == a, store.tab(s.a) != nil, store.tab(s.b) != nil { ids = [s.a, s.b] } else { ids = [a] }
+            if store.settings.splitView, let s = store.state.split, s.a == a || s.b == a, store.tab(s.a) != nil, store.tab(s.b) != nil { ids = [s.a, s.b] } else { ids = [a] }
         }
         // onglets qu'on quitte : image dans l'image automatique pour une vidéo en cours
         for old in shown where !ids.contains(old) {
@@ -385,7 +385,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
 
     /// Ouvre une adresse à côté de l'onglet actuel (split view).
     func openBeside(_ url: String) {
-        guard let a = activeTab else { open(url); return }
+        guard let a = activeTab, store.settings.splitView else { open(url); return }
         let id = store.createTab(url: url, spaceId: model.spaceId, after: a)
         store.mutate { $0.split = Split(a: a, b: id) }
         select(id)

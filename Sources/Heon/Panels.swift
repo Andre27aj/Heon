@@ -119,6 +119,9 @@ struct SettingsView: View {
                         .onAppear { keepAliveText = s.keepAlive.joined(separator: ", ") }
                         .onSubmit { saveKeepAlive() }
                     Toggle(T("Lueur de chargement autour de la page"), isOn: bind(\.glow))
+                    Toggle(T("Split view (deux onglets côte à côte)"), isOn: Binding(get: { s.splitView }, set: { v in
+                        store.mutate { $0.settings.splitView = v; if !v { $0.split = nil } }
+                    }))
                     Toggle(T("Sons de l’interface"), isOn: bind(\.sounds))
                     Toggle(T("Astuces de raccourcis clavier"), isOn: bind(\.shortcutTips))
                 }

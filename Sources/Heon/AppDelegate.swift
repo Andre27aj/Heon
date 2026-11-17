@@ -222,10 +222,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WebHost, NSMenuDelegat
                 it.submenu = sub
                 extra.append(it)
             }
-            add(T("Ouvrir en split view")) {
+            if store.settings.splitView { add(T("Ouvrir en split view")) {
                 let id = self.store.createTab(url: link, spaceId: self.store.state.spaceOf(webView.tabId), after: webView.tabId)
                 self.split(webView.tabId, id)
-            }
+            } }
             extra.append(.separator())
         }
         let host = URLs.hostOf(webView.url?.absoluteString ?? "")
@@ -358,6 +358,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WebHost, NSMenuDelegat
     @objc func splitAction() {
         let c = main
         if let id = c.activeTab, let s = store.state.split, s.a == id || s.b == id { store.mutate { $0.split = nil }; return }
+        guard store.settings.splitView else { c.model.show(T("Split view désactivé (Réglages)"), seconds: 2); return }
         // comme avant : on choisit l'onglet (ou l'adresse) à ouvrir à côté
         c.model.splitPicker = c.activeTab != nil
         c.model.overlay = .command(editURL: false)
@@ -365,6 +366,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WebHost, NSMenuDelegat
     /// Split view : l'onglet donné à côté de l'onglet actif (ou du suivant).
     func split(with id: String) { splitWith(id) }
     func split(_ a: String, _ b: String) {
+        guard store.settings.splitView else { main.select(b); return }
         store.mutate { $0.split = Split(a: a, b: b) }
         main.select(b)
         Tips.shown("split")
@@ -741,7 +743,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WebHost, NSMenuDelegat
     /// Actions mises en avant quand ⌘T est vide (comme avant).
     var featuredActions: Set<String> {
         var f: Set<String> = ["act-new-space", "act-archive"]
-        if main.activeTab != nil { f.insert("act-split") }
+        if main.activeTab != nil && store.settings.splitView { f.insert("act-split") }
         if !store.state.importedArc { f.insert("act-import-arc") }
         return f
     }
@@ -831,6 +833,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WebHost, NSMenuDelegat
                 a("ai-rename", "sparkles", T("Renommer les onglets du jour (IA)")) { AI.shared.rename(spaceId: c.model.spaceId, in: c) },
             ]
         }
+        if !store.settings.splitView && !splitShown { list.removeAll { $0.id == "act-split" } }
         for sp in store.state.spaces where sp.id != c.model.spaceId && !sp.isPrivate {
             list.append(a("space-" + sp.id, "square.on.circle", T("Aller à l’espace {0}", sp.name)) { c.switchSpace(sp.id) })
         }
@@ -871,7 +874,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WebHost, NSMenuDelegat
     func splitWith(_ other: String) {
         let c = main
         guard store.tab(other) != nil else { return }
-        guard let act = c.activeTab, act != other else { c.select(other); return }
+        guard store.settings.splitView, let act = c.activeTab, act != other else { c.select(other); return }
         store.mutate { $0.split = Split(a: act, b: other) }
         c.select(other)
     }
