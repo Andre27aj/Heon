@@ -235,6 +235,7 @@ struct AddonsView: View {
                     toggle("ytNoThumbs", T("YouTube sans miniatures"), T("Titres seuls, sans aperçus ni écrans de fin."))
                     toggle("ytNoShorts", T("YouTube sans Shorts"), T("Retirés partout ; un lien /shorts/ s’ouvre en vidéo normale."))
                     toggle("voiranime", "Voiranime+", T("Thème sombre, grand lecteur, lecteur préféré retenu, ⇧← / ⇧→ pour changer d’épisode."))
+                    toggle("driveMov", T("Aperçu des .mov sur Google Drive"), T("Les vidéos .mov (iPhone, HEVC, ProRes) se lisent directement, même quand Drive affiche « traitement en cours » ou « lecture impossible »."))
                     toggle("autoPip", T("Image dans l’image automatique"), T("La vidéo d’un onglet qu’on quitte continue en petite fenêtre (pas pour les appels visio)."))
                 }
                 Section(title: T("Listes du bloqueur")) {

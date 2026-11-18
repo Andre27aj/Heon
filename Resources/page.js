@@ -111,6 +111,10 @@ const webFrame = {
     "Ajoutée à Héon": "Added to Héon",
     "Bouton 🧩 en haut de la sidebar": "🧩 button at the top of the sidebar",
     "Installation impossible": "Installation failed",
+    "Chargement…": "Loading…",
+    "Télécharger": "Download",
+    "Lecteur de Drive": "Drive player",
+    "Impossible de lire cette vidéo ici. Elle peut être téléchargée.": "This video can’t be played here. You can download it.",
   };
   let LANG = cfg.lang === 'en' ? 'en' : 'fr';
   ipcRenderer.on('arco-addons:update', (_e, c) => c && c.lang && (LANG = c.lang === 'en' ? 'en' : 'fr'));
@@ -1133,6 +1137,181 @@ const webFrame = {
       held.clear();
     });
   }
+
+  // =====================================================================
+  // 10b. Google Drive : aperçu des .mov. Drive ne sait pas lire beaucoup de .mov (HEVC d'iPhone,
+  //      ProRes, ou « traitement en cours » après l'envoi) ; WebKit, lui, les lit nativement.
+  //      On pose donc un vrai lecteur <video> sur le fichier d'origine (drive.usercontent, avec les
+  //      cookies de la session Drive) par-dessus l'aperçu de Drive.
+  //      - page /file/d/ID/view (ou /preview dans une iframe) : nom tiré du titre de la page ;
+  //      - aperçu ouvert depuis la liste de Drive : nom lu dans l'en-tête de l'aperçu, identifiant
+  //        retrouvé sur la ligne du fichier (attribut data-id).
+  // =====================================================================
+  if (host === 'drive.google.com')
+    modules.push(
+      (() => {
+        const VIDEO = /\.(mov|qt)$/i;
+        const ID = /^[\w-]{20,}$/;
+        const CSS = `
+          .heon-dmov { position: fixed; z-index: 2147483646; display: flex; align-items: center; justify-content: center;
+            background: #000; overflow: hidden; }
+          .heon-dmov video { width: 100%; height: 100%; object-fit: contain; background: #000; outline: none; }
+          .heon-dmov-bar { position: absolute; top: 10px; right: 10px; display: flex; gap: 6px; opacity: 0; transition: opacity .2s; }
+          .heon-dmov:hover .heon-dmov-bar, .heon-dmov.err .heon-dmov-bar { opacity: 1; }
+          .heon-dmov-bar a, .heon-dmov-bar button { font: 500 12px/1 -apple-system, system-ui, sans-serif; color: #fff; cursor: pointer;
+            background: rgba(30,30,34,.78); -webkit-backdrop-filter: blur(10px); border: 1px solid rgba(255,255,255,.14);
+            border-radius: 999px; padding: 7px 11px; text-decoration: none; }
+          .heon-dmov-bar a:hover, .heon-dmov-bar button:hover { background: rgba(60,60,68,.9); }
+          .heon-dmov-msg { position: absolute; color: #ddd; font: 500 14px/1.4 -apple-system, system-ui, sans-serif; text-align: center; padding: 20px; }
+        `;
+        let on = false;
+        let shown = null; // { id, name, layer, video, header }
+        let lastItem = null; // dernière ligne de fichier cliquée dans la liste
+        const dismissed = new Set();
+        const viewMatch = /^\/(?:u\/\d+\/)?file\/d\/([\w-]{20,})\/(view|preview)/.exec(location.pathname);
+
+        const authuser = () => {
+          const m = /\/u\/(\d+)\//.exec(location.pathname);
+          return m ? m[1] : new URLSearchParams(location.search).get('authuser');
+        };
+        const srcFor = (id) => {
+          const u = authuser();
+          return `https://drive.usercontent.google.com/download?id=${encodeURIComponent(id)}&export=download&confirm=t` +
+            (u ? `&authuser=${encodeURIComponent(u)}` : '');
+        };
+        const visible = (el) => !!el && el.isConnected && (el.checkVisibility ? el.checkVisibility() : el.getClientRects().length > 0);
+
+        function hide() {
+          if (!shown) return;
+          try { shown.video.pause(); shown.video.removeAttribute('src'); shown.video.load(); } catch (_) {}
+          shown.layer.remove();
+          shown = null;
+        }
+        function place(box) {
+          const s = shown.layer.style;
+          s.top = box.top + 'px'; s.left = box.left + 'px'; s.right = box.right + 'px'; s.bottom = box.bottom + 'px';
+          s.borderRadius = box.top || box.left ? '12px' : '0';
+        }
+        function show(id, name, box, header) {
+          if (shown && shown.id === id) return place(box);
+          hide();
+          if (dismissed.has(id)) return;
+          setCSS('drive-mov', true, CSS);
+          const video = mk('video', { controls: '', autoplay: '', playsinline: '', preload: 'auto', title: name });
+          const msg = mk('div', { class: 'heon-dmov-msg', text: T('Chargement…') });
+          const dl = mk('a', { href: srcFor(id), text: T('Télécharger') });
+          const close = mk('button', { type: 'button', text: T('Lecteur de Drive') });
+          const layer = mk('div', { class: 'heon-dmov' }, msg, video, mk('div', { class: 'heon-dmov-bar' }, dl, close));
+          close.addEventListener('click', (e) => { e.stopPropagation(); dismissed.add(id); hide(); });
+          video.addEventListener('loadeddata', () => msg.remove(), { once: true });
+          video.addEventListener('error', () => {
+            if (!video.getAttribute('src')) return; // hide() vide la source
+            layer.classList.add('err');
+            video.style.display = 'none';
+            msg.textContent = T('Impossible de lire cette vidéo ici. Elle peut être téléchargée.');
+            if (!msg.isConnected) layer.prepend(msg);
+          });
+          // les clics et la molette ne doivent pas arriver à Drive (qui fermerait l'aperçu)
+          for (const t of ['click', 'mousedown', 'mouseup', 'pointerdown', 'pointerup', 'dblclick', 'wheel'])
+            layer.addEventListener(t, (e) => e.stopPropagation());
+          video.src = srcFor(id);
+          (document.body || document.documentElement).appendChild(layer);
+          shown = { id, name, layer, video, header };
+          place(box);
+        }
+
+        // touches du lecteur (avant les raccourcis de Drive : ce script est enregistré en premier)
+        window.addEventListener('keydown', (e) => {
+          if (!shown || e.metaKey || e.ctrlKey || e.altKey || typing(e)) return;
+          const v = shown.video;
+          const k = e.key;
+          if (k === ' ' || k === 'k') v.paused ? v.play().catch(() => {}) : v.pause();
+          else if (k === 'ArrowLeft' || k === 'j') v.currentTime = Math.max(0, v.currentTime - (k === 'j' ? 10 : 5));
+          else if (k === 'ArrowRight' || k === 'l') v.currentTime = Math.min(v.duration || 1e9, v.currentTime + (k === 'l' ? 10 : 5));
+          else if (k === 'f') document.fullscreenElement ? document.exitFullscreen() : v.webkitEnterFullscreen ? v.webkitEnterFullscreen() : v.requestFullscreen();
+          else if (k === 'm') v.muted = !v.muted;
+          else return;
+          e.preventDefault();
+          e.stopImmediatePropagation();
+        }, true);
+
+        // --- page d'un fichier : /file/d/ID/view (onglet) ou /preview (iframe intégrée) ---
+        function checkView() {
+          if (!on || !viewMatch || !document.body) return;
+          const name = (document.title || '').replace(/\s+-\s+Google Drive\s*$/i, '').trim();
+          if (!VIDEO.test(name)) return;
+          show(viewMatch[1], name, isTop ? { top: 64, left: 16, right: 16, bottom: 16 } : { top: 0, left: 0, right: 0, bottom: 0 });
+        }
+
+        // --- aperçu ouvert depuis la liste de Drive ---
+        function findHeader() {
+          // un texte « xxx.mov » tout en haut de la fenêtre, hors des lignes de la liste
+          const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, {
+            acceptNode: (n) => (VIDEO.test(n.data.trim()) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP),
+          });
+          for (let n; (n = w.nextNode()); ) {
+            const el = n.parentElement;
+            if (!el || el.closest('[data-id], .heon-dmov') || !visible(el)) continue;
+            const r = el.getBoundingClientRect();
+            if (r.top >= 0 && r.top < 110 && r.height < 60) return { el, name: n.data.trim(), rect: r };
+          }
+          return null;
+        }
+        function resolveId(name) {
+          if (lastItem && lastItem.el.isConnected && (lastItem.el.textContent || '').includes(name)) return lastItem.id;
+          for (const it of document.querySelectorAll('[data-id]')) {
+            const id = it.getAttribute('data-id');
+            if (!ID.test(id)) continue;
+            if ((it.getAttribute('aria-label') || '').includes(name) || (it.textContent || '').includes(name)) return id;
+          }
+          return null;
+        }
+        function scan() {
+          if (!on || !document.body) return;
+          const h = findHeader();
+          if (!h) return;
+          if (shown && shown.header === h.el && shown.name === h.name) return;
+          const id = resolveId(h.name);
+          if (id) show(id, h.name, { top: Math.max(56, Math.round(h.rect.bottom) + 12), left: 72, right: 72, bottom: 24 }, h.el);
+        }
+        let timers = [];
+        const scanSoon = () => {
+          timers.forEach(clearTimeout);
+          timers = [150, 500, 1200, 2500, 4500].map((ms) => setTimeout(scan, ms));
+        };
+        if (isTop && !viewMatch) {
+          const note = (e) => {
+            if (!on || (e.target.closest && e.target.closest('.heon-dmov'))) return;
+            const it = e.target.closest && e.target.closest('[data-id]');
+            const id = it && it.getAttribute('data-id');
+            if (id && ID.test(id)) lastItem = { id, el: it };
+            scanSoon();
+          };
+          for (const t of ['pointerdown', 'dblclick', 'keydown']) window.addEventListener(t, note, true);
+          // aperçu fermé (Échap, croix…) ou fichier suivant : on retire le lecteur et on regarde à nouveau
+          setInterval(() => {
+            if (shown && !(visible(shown.header) && (shown.header.textContent || '').trim() === shown.name)) {
+              hide();
+              scanSoon();
+            }
+          }, 400);
+        }
+
+        return {
+          apply(c) {
+            const want = !!c.driveMov;
+            if (want === on) return;
+            on = want;
+            if (!on) return hide();
+            if (viewMatch) {
+              onReady(checkView);
+              // le titre peut arriver après le chargement
+              [800, 2000, 4000].forEach((ms) => setTimeout(checkView, ms));
+            } else scanSoon();
+          },
+        };
+      })()
+    );
 
   // =====================================================================
   // 11. Mode sombre des sites : la page est inversée (couleurs), les images et vidéos remises

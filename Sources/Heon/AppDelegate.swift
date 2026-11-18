@@ -299,6 +299,88 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WebHost, NSMenuDelegat
         op.view?.frame = v.bounds
         op.runModal(for: w, delegate: nil, didRun: nil, contextInfo: nil)
     }
+    /// ⇧⌘S : enregistrer la page (PDF paginé, PDF continu, image, archive web, HTML, texte).
+    @objc func savePage() {
+        guard let v = main.activeWebView, let w = main.window else { return }
+        let formats: [(String, UTType)] = [
+            (T("PDF (pages, comme à l’impression)"), .pdf),
+            (T("PDF (une seule longue page)"), .pdf),
+            (T("Image PNG (page entière)"), .png),
+            (T("Archive web (page complète)"), .webArchive),
+            (T("Page HTML (source)"), .html),
+            (T("Texte"), .plainText),
+        ]
+        let key = "savePageFormat"
+        var idx = min(max(UserDefaults.standard.integer(forKey: key), 0), formats.count - 1)
+        var base = (v.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if base.isEmpty { base = v.url?.host ?? T("Page") }
+        base = String(base.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-").prefix(120))
+
+        let panel = NSSavePanel()
+        panel.canCreateDirectories = true
+        panel.isExtensionHidden = false
+        panel.directoryURL = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
+        let popup = NSPopUpButton(frame: .zero, pullsDown: false)
+        popup.addItems(withTitles: formats.map(\.0))
+        popup.selectItem(at: idx)
+        let label = NSTextField(labelWithString: T("Format :"))
+        let row = NSStackView(views: [label, popup])
+        row.edgeInsets = NSEdgeInsets(top: 10, left: 20, bottom: 10, right: 20)
+        panel.accessoryView = row
+        let applyFormat = {
+            let t = formats[idx].1
+            panel.allowedContentTypes = [t]
+            panel.nameFieldStringValue = base + "." + (t.preferredFilenameExtension ?? "")
+        }
+        applyFormat()
+        let handler = PopupHandler { i in idx = i; applyFormat() }
+        popup.target = handler
+        popup.action = #selector(PopupHandler.changed(_:))
+
+        panel.beginSheetModal(for: w) { resp in
+            _ = handler // garde la cible du menu en vie pendant le panneau
+            guard resp == .OK, let url = panel.url else { return }
+            UserDefaults.standard.set(idx, forKey: key)
+            let saved = { (ok: Bool) in
+                DispatchQueue.main.async {
+                    self.main.model.toast = ok ? T("Enregistré : {0}", url.lastPathComponent) : T("Enregistrement impossible")
+                    self.clearToastLater()
+                }
+            }
+            let write = { (d: Data?) in saved(d.map { (try? $0.write(to: url, options: .atomic)) != nil } ?? false) }
+            switch idx {
+            case 0:
+                let info = NSPrintInfo.shared.copy() as! NSPrintInfo
+                info.jobDisposition = .save
+                info.dictionary()[NSPrintInfo.AttributeKey.jobSavingURL] = url
+                let op = v.printOperation(with: info)
+                op.showsPrintPanel = false
+                op.view?.frame = v.bounds
+                // le panneau d'enregistrement doit être refermé avant la feuille d'impression
+                DispatchQueue.main.async {
+                    op.runModal(for: w, delegate: nil, didRun: nil, contextInfo: nil)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { saved(FileManager.default.fileExists(atPath: url.path)) }
+                }
+            case 1:
+                v.createPDF(configuration: WKPDFConfiguration()) { r in write(try? r.get()) }
+            case 2:
+                Screenshot.capture(v, rect: nil, full: true) { img in
+                    guard let img, let tiff = img.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff) else { return write(nil) }
+                    write(rep.representation(using: .png, properties: [:]))
+                }
+            case 3:
+                v.createWebArchiveData { r in write(try? r.get()) }
+            default:
+                let js = idx == 4 ? "'<!DOCTYPE html>\\n' + document.documentElement.outerHTML" : "document.body ? document.body.innerText : ''"
+                v.evaluateJavaScript(js) { res, _ in write((res as? String)?.data(using: .utf8)) }
+            }
+        }
+    }
+    private final class PopupHandler: NSObject {
+        let onChange: (Int) -> Void
+        init(_ f: @escaping (Int) -> Void) { onChange = f }
+        @objc func changed(_ p: NSPopUpButton) { onChange(p.indexOfSelectedItem) }
+    }
     @objc func zoomIn() { zoom(1) }
     @objc func zoomOut() { zoom(-1) }
     @objc func zoomReset() { zoom(0) }
@@ -674,6 +756,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WebHost, NSMenuDelegat
             plain(T("Fermer la fenêtre"), #selector(NSWindow.performClose(_:)), "w", [.command, .shift]),
             sep(),
             item(T("Partager…"), nil, "share", #selector(share)),
+            item(T("Enregistrer la page sous…"), "CmdOrCtrl+Shift+S", "save-page", #selector(savePage)),
             item(T("Imprimer…"), "CmdOrCtrl+P", "print", #selector(print)),
         ]}
         section(T("Édition")) {[
@@ -808,6 +891,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WebHost, NSMenuDelegat
                     if let n = AppDelegate.prompt(T("Nom de l’onglet"), value: self.store.label(id)) { self.store.mutate { $0.tabs[id]?.customTitle = n.isEmpty ? nil : n } }
                 },
                 a("find", "magnifyingglass", T("Rechercher dans la page"), "⌘F") { self.find() },
+                a("save-page", "square.and.arrow.down", T("Enregistrer la page sous…"), "⇧⌘S") { self.savePage() },
                 a("print", "printer", T("Imprimer"), "⌘P") { self.print() },
             ]
             if web {
