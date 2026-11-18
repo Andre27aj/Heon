@@ -16,5 +16,5 @@ HEON_DATA_DIR="$WORK/data" HEON_SELFTEST=1 "$APP/Contents/MacOS/Heon" > "$WORK/r
 PID=$!
 for _ in $(seq 1 120); do kill -0 $PID 2>/dev/null || break; sleep 1; done
 if kill -0 $PID 2>/dev/null; then kill $PID; echo "✗ auto-test : délai dépassé (2 min)"; RC=1; else wait $PID; RC=$?; fi
-grep -a "✓\|✗\|AUTO-TEST" "$WORK/run.log"
+grep -a "✓\|✗\|⚠\|AUTO-TEST" "$WORK/run.log"
 exit $RC

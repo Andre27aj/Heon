@@ -112,6 +112,12 @@ const webFrame = {
     "Bouton 🧩 en haut de la sidebar": "🧩 button at the top of the sidebar",
     "Installation impossible": "Installation failed",
     "Héon — cartes": "Héon — cards",
+    "Revoir": "Rewatch",
+    "passé": "skipped",
+    "Autopromo": "Self-promotion",
+    "Rappel d’abonnement": "Subscribe reminder",
+    "Ignorer": "Ignore",
+    "Fautes trouvées par LanguageTool": "Mistakes found by LanguageTool",
     "Héon — adresses": "Héon — addresses",
     "Chargement…": "Loading…",
     "Télécharger": "Download",
@@ -1282,6 +1288,429 @@ const webFrame = {
       held.clear();
     });
   }
+
+  // requêtes des addons, faites par Héon (seulement vers SponsorBlock, DeArrow, Return YouTube Dislike, LanguageTool)
+  const net = (url, opt) => ipcRenderer.invoke('net:fetch', url, opt || {}).catch(() => null);
+  const sha256Prefix = async (s) => {
+    const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s));
+    return [...new Uint8Array(d)].slice(0, 2).map((b) => b.toString(16).padStart(2, '0')).join('');
+  };
+
+  // =====================================================================
+  // 10a. YouTube : SponsorBlock (passages sponsorisés sautés), Return YouTube Dislike, DeArrow
+  //      (titres / miniatures de la communauté). Les vidéos sont demandées par préfixe de hachage
+  //      (4 caractères) : le serveur ne sait pas quelle vidéo est regardée.
+  // =====================================================================
+  if (isTop && isHost('youtube.com'))
+    modules.push(
+      (() => {
+        const CSS = `
+          .heon-sb-toast { position: absolute; left: 12px; bottom: 64px; z-index: 70; display: flex; gap: 10px; align-items: center;
+            padding: 8px 12px; border-radius: 10px; background: rgba(20,20,24,.86); color: #fff; font: 500 13px/1.2 -apple-system, system-ui, sans-serif;
+            -webkit-backdrop-filter: blur(10px); transition: opacity .3s; }
+          .heon-sb-toast button { all: unset; cursor: pointer; padding: 4px 9px; border-radius: 7px; background: rgba(255,255,255,.16); font-weight: 600; }
+          .heon-sb-bar { position: absolute; inset: 0; pointer-events: none; z-index: 40; }
+          .heon-sb-bar i { position: absolute; top: 0; bottom: 0; background: #00d400; opacity: .85; }
+          .heon-sb-bar i.selfpromo { background: #ffff00; } .heon-sb-bar i.interaction { background: #cc00ff; }
+          .heon-ryd { margin-left: 6px; font: 500 14px/1 Roboto, Arial, sans-serif; white-space: nowrap; }
+        `;
+        const CATS = ['sponsor', 'selfpromo', 'interaction'];
+        const NAMES = { sponsor: 'Sponsor', selfpromo: 'Autopromo', interaction: 'Rappel d’abonnement' };
+        let c = {};
+        let vid = '';
+        let segs = [];
+        const unskipped = new Set();
+        let video = null;
+        const videoId = () => (location.pathname === '/watch' ? new URLSearchParams(location.search).get('v') || '' : '');
+        const player = () => document.querySelector('#movie_player');
+        const adShowing = () => !!document.querySelector('#movie_player.ad-showing, #movie_player.ad-interrupting');
+
+        // ---- SponsorBlock ----
+        async function loadSegments(id) {
+          segs = [];
+          drawBar();
+          if (!c.ytAddons || !id) return;
+          const r = await net(`https://sponsor.ajay.app/api/skipSegments/${await sha256Prefix(id)}?categories=${encodeURIComponent(JSON.stringify(CATS))}`);
+          if (id !== vid || !r || r.status !== 200 || !r.body) return;
+          try {
+            const v = JSON.parse(r.body).find((x) => x.videoID === id);
+            segs = v ? v.segments.filter((s) => s.actionType === 'skip' && CATS.includes(s.category)).map((s) => ({ a: s.segment[0], b: s.segment[1], cat: s.category, id: s.UUID })) : [];
+          } catch (_) { segs = []; }
+          drawBar();
+        }
+        function toast(text, undo) {
+          const p = player();
+          if (!p) return;
+          p.querySelectorAll('.heon-sb-toast').forEach((t) => t.remove());
+          const b = mk('button', { type: 'button', text: T('Revoir') });
+          const t = mk('div', { class: 'heon-sb-toast' }, mk('span', { text }), b);
+          b.addEventListener('click', (e) => { e.stopPropagation(); undo(); t.remove(); });
+          p.appendChild(t);
+          setTimeout(() => { t.style.opacity = '0'; setTimeout(() => t.remove(), 400); }, 5000);
+        }
+        function onTime() {
+          const v = video;
+          if (!c.ytAddons || !v || !segs.length || adShowing() || (v.paused && v.currentTime === 0)) return;
+          const t = v.currentTime;
+          for (const s of segs) {
+            if (unskipped.has(s.id) || t < s.a || t >= s.b - 0.3) continue;
+            v.currentTime = s.b;
+            toast(T(NAMES[s.cat] || 'Sponsor') + ' ' + T('passé'), () => { unskipped.add(s.id); v.currentTime = s.a; });
+            break;
+          }
+        }
+        function drawBar() {
+          document.querySelectorAll('.heon-sb-bar').forEach((b) => b.remove());
+          const v = video, bar = document.querySelector('.ytp-progress-bar');
+          if (!c.ytAddons || !segs.length || !v || !bar || !(v.duration > 0)) return;
+          const layer = mk('div', { class: 'heon-sb-bar' });
+          for (const s of segs) {
+            const i = mk('i', { class: s.cat });
+            i.style.left = (s.a / v.duration) * 100 + '%';
+            i.style.width = Math.max(0.2, ((s.b - s.a) / v.duration) * 100) + '%';
+            layer.appendChild(i);
+          }
+          bar.appendChild(layer);
+        }
+        function hookVideo() {
+          const v = document.querySelector('video.html5-main-video') || document.querySelector('#movie_player video');
+          if (v === video) return;
+          if (video) { video.removeEventListener('timeupdate', onTime); video.removeEventListener('loadedmetadata', drawBar); }
+          video = v;
+          if (v) { v.addEventListener('timeupdate', onTime); v.addEventListener('loadedmetadata', drawBar); }
+        }
+
+        // ---- Return YouTube Dislike ----
+        const fmt = (n) => { try { return new Intl.NumberFormat(LANG === 'en' ? 'en' : 'fr', { notation: 'compact', maximumFractionDigits: 1 }).format(n); } catch (_) { return String(n); } };
+        async function loadDislikes(id) {
+          document.querySelectorAll('.heon-ryd').forEach((x) => x.remove());
+          if (!c.ytDislikes || !id) return;
+          const r = await net(`https://returnyoutubedislikeapi.com/votes?videoId=${encodeURIComponent(id)}`);
+          if (id !== vid || !r || r.status !== 200) return;
+          let n;
+          try { n = JSON.parse(r.body).dislikes; } catch (_) { return; }
+          if (typeof n !== 'number') return;
+          for (let i = 0; i < 20 && id === vid; i++) {
+            const btn = document.querySelector('ytd-watch-metadata dislike-button-view-model button, ytd-watch-metadata #segmented-dislike-button button, #top-level-buttons-computed dislike-button-view-model button');
+            if (btn) {
+              btn.querySelectorAll('.heon-ryd').forEach((x) => x.remove());
+              btn.appendChild(mk('span', { class: 'heon-ryd', text: fmt(n) }));
+              btn.style.width = 'auto';
+              btn.style.paddingRight = '14px';
+              return;
+            }
+            await new Promise((res) => setTimeout(res, 500));
+          }
+        }
+
+        // ---- DeArrow ----
+        const branding = new Map(); // id → { title, time } | null
+        const cleanTitle = (t) => t.replace(/(^|\s)>(\S)/g, '$1$2').trim();
+        async function brandingOf(id) {
+          if (branding.has(id)) return branding.get(id);
+          branding.set(id, null);
+          const r = await net(`https://sponsor.ajay.app/api/branding/${await sha256Prefix(id)}`);
+          let out = null;
+          try {
+            const b = r && r.status === 200 && JSON.parse(r.body)[id];
+            if (b) {
+              const t = (b.titles || []).find((x) => !x.original && (x.locked || x.votes >= 0));
+              const th = (b.thumbnails || []).find((x) => !x.original && (x.locked || x.votes >= 0) && typeof x.timestamp === 'number');
+              out = { title: t ? cleanTitle(t.title) : '', time: th ? th.timestamp : null };
+            }
+          } catch (_) { out = null; }
+          branding.set(id, out);
+          return out;
+        }
+        const thumbs = new Map();
+        async function thumbOf(id, time) {
+          const k = id + '@' + time;
+          if (thumbs.has(k)) return thumbs.get(k);
+          thumbs.set(k, '');
+          const r = await net(`https://dearrow-thumb.ajay.app/api/v1/getThumbnail?videoID=${encodeURIComponent(id)}&time=${time}`, { as: 'dataurl' });
+          const u = r && r.status === 200 && r.body ? r.body : '';
+          thumbs.set(k, u);
+          return u;
+        }
+        const idFromHref = (h) => { const m = /[?&]v=([\w-]{11})/.exec(h || ''); return m && m[1]; };
+        const CARD_SEL = 'ytd-rich-grid-media, ytd-video-renderer, ytd-compact-video-renderer, ytd-grid-video-renderer, yt-lockup-view-model, ytd-playlist-video-renderer';
+        const TITLE_SEL = '#video-title, a.yt-lockup-metadata-view-model__title > span, .yt-lockup-metadata-view-model-wiz__title > span, h3.yt-lockup-metadata-view-model__heading-reset span.yt-core-attributed-string';
+        const itemId = (el) => {
+          const a = el.closest('a[href*="watch?v="]') || ((el.closest(CARD_SEL) || el.parentElement || el).querySelector('a[href*="watch?v="]'));
+          return a ? idFromHref(a.getAttribute('href')) : null;
+        };
+        async function dearrowItem(el, id) {
+          el.setAttribute('data-heon-da', id);
+          const b = await brandingOf(id);
+          if (!b || !c.deArrow || el.getAttribute('data-heon-da') !== id) return;
+          if (b.title) { el.textContent = b.title; el.setAttribute('title', b.title); }
+          if (b.time != null && !c.ytNoThumbs) {
+            const card = el.closest(CARD_SEL);
+            const img = card && card.querySelector('ytd-thumbnail img, yt-thumbnail-view-model img, img.yt-core-image');
+            if (img) {
+              const u = await thumbOf(id, b.time);
+              if (u && el.getAttribute('data-heon-da') === id) { img.src = u; img.removeAttribute('srcset'); }
+            }
+          }
+        }
+        async function dearrowWatch(id) {
+          const h = document.querySelector('ytd-watch-metadata h1 yt-formatted-string, ytd-watch-metadata #title h1');
+          if (!h) return;
+          const b = await brandingOf(id);
+          if (b && b.title && id === vid && c.deArrow) { h.textContent = b.title; h.setAttribute('title', b.title); }
+        }
+        let scanT = 0;
+        function scanTitles() {
+          if (!c.deArrow || document.hidden) return;
+          let n = 0;
+          for (const el of document.querySelectorAll(TITLE_SEL)) {
+            if (n >= 40) break;
+            const r = el.getBoundingClientRect();
+            if (!r.width || r.bottom < -200 || r.top > innerHeight + 600) continue;
+            const id = itemId(el);
+            if (!id || el.getAttribute('data-heon-da') === id) continue;
+            n++;
+            dearrowItem(el, id);
+          }
+        }
+
+        // ---- navigation interne de YouTube ----
+        function onNav() {
+          hookVideo();
+          const id = videoId();
+          if (id === vid) return;
+          vid = id;
+          unskipped.clear();
+          loadSegments(id);
+          loadDislikes(id);
+          if (c.deArrow && id) setTimeout(() => dearrowWatch(id), 800);
+        }
+        if ((window.__HEON || {}).selftest) window.__heonYT = { state: () => ({ vid, segs: segs.length, ryd: !!document.querySelector('.heon-ryd')}) };
+        let started = false;
+        function start() {
+          if (started) return;
+          started = true;
+          setCSS('yt-extras', true, CSS);
+          document.addEventListener('yt-navigate-finish', () => { vid = ''; setTimeout(onNav, 300); });
+          window.addEventListener('scroll', () => { clearTimeout(scanT); scanT = setTimeout(scanTitles, 250); }, { passive: true });
+          setInterval(() => {
+            hookVideo();
+            if (video && segs.length && !document.querySelector('.heon-sb-bar')) drawBar();
+            scanTitles();
+          }, 2000);
+          onReady(() => setTimeout(onNav, 500));
+        }
+        return {
+          apply(cfg) {
+            const was = c;
+            c = cfg;
+            if (!(c.ytAddons || c.ytDislikes || c.deArrow)) { segs = []; drawBar(); document.querySelectorAll('.heon-ryd').forEach((x) => x.remove()); return; }
+            start();
+            if (was.ytAddons !== c.ytAddons || was.ytDislikes !== c.ytDislikes) { vid = ''; onReady(() => setTimeout(onNav, 300)); }
+          },
+        };
+      })()
+    );
+
+  // =====================================================================
+  // 10c. LanguageTool : orthographe et grammaire dans les champs de texte. Pastille en bas à droite
+  //      du champ (nombre de fautes) ; clic = liste des fautes et suggestions. Jamais dans les mots de
+  //      passe, cartes, champs de recherche ou éditeurs de code ; jamais en navigation privée (Héon refuse).
+  // =====================================================================
+  modules.push(
+    (() => {
+      let on = false;
+      let host = null, root = null, badge = null, panel = null;
+      let field = null, matches = [], lastText = '', timer = 0, busy = false;
+      const ignored = new Set();
+      const SKIP = /pass|card|carte|cvc|cvv|csc|iban|search|recherche|otp|token|captcha|url|e.?mail|courriel/i;
+      function eligible(el) {
+        if (!el || !el.closest || el.closest('arco-pw, arco-lt')) return false;
+        if (el instanceof HTMLTextAreaElement) return !el.readOnly && !el.disabled && !SKIP.test(`${el.name} ${el.id} ${el.autocomplete}`);
+        if (el instanceof HTMLInputElement)
+          return el.type === 'text' && !el.readOnly && !el.disabled && !SKIP.test(`${el.name} ${el.id} ${el.autocomplete} ${el.placeholder}`);
+        if (el.isContentEditable) return !el.closest('.cm-editor, .CodeMirror, .monaco-editor, pre, code');
+        return false;
+      }
+      const editRoot = (el) => { let r = el; while (r.parentElement && r.parentElement.isContentEditable) r = r.parentElement; return r; };
+      // texte d'un éditeur riche + correspondance position → nœud texte (un saut de ligne entre deux blocs)
+      function richText(r) {
+        const map = [];
+        let s = '', lastBlock = null;
+        const w = document.createTreeWalker(r, NodeFilter.SHOW_TEXT);
+        for (let n; (n = w.nextNode()); ) {
+          const b = n.parentElement && n.parentElement.closest('p, div, li, h1, h2, h3, h4, blockquote, td');
+          if (lastBlock && b !== lastBlock && s && !s.endsWith('\n')) s += '\n';
+          lastBlock = b;
+          map.push({ n, at: s.length });
+          s += n.data;
+        }
+        return { s, map };
+      }
+      const textOf = (el) => (el.isContentEditable ? richText(editRoot(el)).s : el.value);
+
+      function ui() {
+        if (host && host.isConnected) return;
+        host = document.createElement('arco-lt');
+        host.style.cssText = 'all:initial;position:fixed;z-index:2147483646;top:0;left:0';
+        root = host.attachShadow({ mode: 'closed' });
+        root.append(styleTag(`
+          .b{position:fixed;min-width:20px;height:20px;padding:0 6px;box-sizing:border-box;border-radius:10px;display:none;align-items:center;justify-content:center;cursor:pointer;
+            font:700 11px/1 -apple-system,system-ui,sans-serif;color:#fff;background:#e5484d;box-shadow:0 2px 8px rgba(0,0,0,.25);user-select:none}
+          .b.ok{background:#30a46c} .b.busy{background:#8e8e93}
+          .p{position:fixed;width:330px;max-height:360px;overflow:auto;padding:6px;border-radius:12px;display:none;box-sizing:border-box;
+            background:rgba(250,250,252,.98);color:#111;box-shadow:0 10px 30px rgba(0,0,0,.2),0 0 0 1px rgba(0,0,0,.08);font:13px/1.35 -apple-system,system-ui,sans-serif}
+          @media (prefers-color-scheme: dark){.p{background:rgba(38,38,42,.98);color:#f2f2f5}}
+          .h{padding:4px 8px 6px;font-size:11px;font-weight:600;opacity:.55}
+          .m{padding:8px;border-radius:8px} .m+.m{border-top:1px solid rgba(127,127,140,.18)}
+          .c{opacity:.75;word-break:break-word} .c b{color:#e5484d;font-weight:600}
+          .r{display:flex;flex-wrap:wrap;gap:5px;margin-top:6px}
+          button{all:unset;cursor:pointer;padding:3px 8px;border-radius:6px;background:rgba(48,164,108,.16);color:#1a7f37;font-weight:600}
+          @media (prefers-color-scheme: dark){button{color:#5fd47a}}
+          button.i{background:rgba(127,127,140,.16);color:inherit;font-weight:500}`));
+        badge = mk('div', { class: 'b' });
+        panel = mk('div', { class: 'p' });
+        root.append(badge, panel);
+        for (const t of ['mousedown', 'pointerdown', 'click']) host.addEventListener(t, (e) => e.stopPropagation());
+        badge.addEventListener('mousedown', (e) => e.preventDefault());
+        panel.addEventListener('mousedown', (e) => e.preventDefault()); // le champ garde le focus
+        badge.addEventListener('click', () => (panel.style.display === 'block' ? (panel.style.display = 'none') : openPanel()));
+        document.documentElement.appendChild(host);
+      }
+      function place() {
+        if (!field || !badge) return;
+        const r = field.getBoundingClientRect();
+        if (!r.width || r.bottom < 0 || r.top > innerHeight) { badge.style.display = 'none'; panel.style.display = 'none'; return; }
+        badge.style.left = Math.min(innerWidth - 30, r.right - 28) + 'px';
+        badge.style.top = Math.max(2, Math.min(innerHeight - 26, r.bottom - 26)) + 'px';
+        panel.style.left = Math.max(6, Math.min(innerWidth - 336, r.right - 330)) + 'px';
+        panel.style.top = (r.bottom + 370 < innerHeight ? r.bottom + 4 : Math.max(6, r.top - 364)) + 'px';
+      }
+      const visibleMatches = () => matches.filter((m) => !ignored.has(m.key));
+      function render() {
+        ui();
+        const list = visibleMatches();
+        badge.className = 'b' + (busy ? ' busy' : list.length ? '' : ' ok');
+        badge.textContent = busy ? '…' : list.length ? String(list.length) : '✓';
+        badge.title = list.length ? T('Fautes trouvées par LanguageTool') : 'LanguageTool';
+        badge.style.display = field && lastText.trim().length >= 3 ? 'flex' : 'none';
+        if (!list.length) panel.style.display = 'none';
+        else if (panel.style.display === 'block') openPanel();
+        place();
+      }
+      function openPanel() {
+        const list = visibleMatches();
+        panel.replaceChildren(mk('div', { class: 'h', text: 'LanguageTool' }));
+        for (const m of list.slice(0, 12)) {
+          const ctx = lastText.slice(Math.max(0, m.offset - 24), m.offset), bad = lastText.substr(m.offset, m.length), after = lastText.substr(m.offset + m.length, 24);
+          const reps = (m.replacements || []).slice(0, 4).map((r) => {
+            const b = mk('button', { type: 'button', text: r.value || '∅' });
+            b.addEventListener('mousedown', (e) => e.preventDefault());
+            b.addEventListener('click', () => apply(m, r.value));
+            return b;
+          });
+          const ig = mk('button', { type: 'button', class: 'i', text: T('Ignorer') });
+          ig.addEventListener('mousedown', (e) => e.preventDefault());
+          ig.addEventListener('click', () => { ignored.add(m.key); render(); });
+          panel.append(mk('div', { class: 'm' }, mk('div', { class: 'c' }, '…' + ctx, mk('b', { text: bad }), after + '…'), mk('div', { text: m.message }), mk('div', { class: 'r' }, reps, ig)));
+        }
+        panel.style.display = 'block';
+        place();
+      }
+      function apply(m, rep) {
+        const el = field;
+        if (!el || textOf(el) !== lastText) return check(true);
+        if (el.isContentEditable) {
+          const { map } = richText(el);
+          const seg = [...map].reverse().find((x) => x.at <= m.offset);
+          if (!seg || m.offset + m.length > seg.at + seg.n.data.length) return;
+          const r = document.createRange();
+          r.setStart(seg.n, m.offset - seg.at);
+          r.setEnd(seg.n, m.offset - seg.at + m.length);
+          const sel = getSelection();
+          sel.removeAllRanges();
+          sel.addRange(r);
+          if (!document.execCommand('insertText', false, rep)) { r.deleteContents(); r.insertNode(document.createTextNode(rep)); }
+        } else {
+          el.focus();
+          el.setSelectionRange(m.offset, m.offset + m.length);
+          if (!document.execCommand('insertText', false, rep)) {
+            el.value = el.value.slice(0, m.offset) + rep + el.value.slice(m.offset + m.length);
+            el.dispatchEvent(new Event('input', { bubbles: true }));
+          }
+        }
+        // décale les autres fautes sans attendre la nouvelle vérification
+        const d = rep.length - m.length;
+        matches = matches.filter((x) => x !== m).map((x) => (x.offset > m.offset ? Object.assign({}, x, { offset: x.offset + d }) : x));
+        lastText = textOf(el);
+        render();
+        clearTimeout(timer);
+        timer = setTimeout(() => check(true), 2500);
+      }
+      let lastSent = 0;
+      async function check(force) {
+        const el = field;
+        if (!on || !el) return;
+        const text = textOf(el);
+        if (text.length > 15000) return;
+        if (!force && text === lastText) return;
+        if (text.trim().split(/\s+/).length < 2) { lastText = text; matches = []; return render(); }
+        // l'API gratuite accepte 20 requêtes par minute : au plus une toutes les 3 s
+        const wait = 3000 - (Date.now() - lastSent);
+        if (wait > 0) { clearTimeout(timer); timer = setTimeout(() => check(force), wait); return; }
+        lastSent = Date.now();
+        busy = true; lastText = text; render();
+        const fr = /^fr/.test(document.documentElement.lang || '') || LANG === 'fr';
+        const body = 'text=' + encodeURIComponent(text) + '&language=auto' + (fr ? '&preferredVariants=fr-FR' : '');
+        const r = await net('https://api.languagetool.org/v2/check', { method: 'POST', body });
+        busy = false;
+        if (el !== field || textOf(el) !== text) return render();
+        try {
+          matches = r && r.status === 200 ? JSON.parse(r.body).matches.map((m) => Object.assign(m, { key: m.rule.id + ':' + text.substr(m.offset, m.length) })) : [];
+        } catch (_) { matches = []; }
+        render();
+      }
+      const onInput = (e) => {
+        const el = e.composedPath()[0];
+        if (!eligible(el)) return;
+        const f = el.isContentEditable ? editRoot(el) : el;
+        if (f !== field) { field = f; matches = []; lastText = ''; }
+        clearTimeout(timer);
+        timer = setTimeout(() => check(false), 1500);
+      };
+      const onFocus = (e) => {
+        const el = e.composedPath()[0];
+        if (el && el.closest && el.closest('arco-lt')) return;
+        if (!eligible(el)) { if (panel) panel.style.display = 'none'; if (badge) badge.style.display = 'none'; return; }
+        const f = el.isContentEditable ? editRoot(el) : el;
+        if (f !== field) { field = f; matches = []; lastText = ''; }
+        if (textOf(field).trim().length >= 3) { clearTimeout(timer); timer = setTimeout(() => check(false), 600); }
+        render();
+      };
+      if ((window.__HEON || {}).selftest) window.__heonLT = { count: () => (busy ? -1 : visibleMatches().length) };
+      const onBlur = () => setTimeout(() => {
+        const a = document.activeElement;
+        if (a === host || (a && eligible(a))) return;
+        if (badge) badge.style.display = 'none';
+        if (panel) panel.style.display = 'none';
+      }, 200);
+      const onMove = () => place();
+      return {
+        apply(c) {
+          const want = !!c.languageTool;
+          if (want === on) return;
+          on = want;
+          const m = on ? 'addEventListener' : 'removeEventListener';
+          document[m]('input', onInput, true);
+          document[m]('focusin', onFocus, true);
+          document[m]('focusout', onBlur, true);
+          window[m]('scroll', onMove, { capture: true, passive: true });
+          window[m]('resize', onMove);
+          if (!on && host) { host.remove(); host = null; field = null; }
+        },
+      };
+    })()
+  );
 
   // =====================================================================
   // 10b. Google Drive : aperçu des .mov. Drive ne sait pas lire beaucoup de .mov (HEVC d'iPhone,

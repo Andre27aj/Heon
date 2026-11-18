@@ -224,7 +224,7 @@ struct AddonsConfig: Equatable {
     var raw: [String: Any]
 
     static let defaults: [String: Bool] = [
-        "adblock": true, "videoSpeed": true, "ytNoThumbs": false, "ytNoShorts": false, "voiranime": true, "driveMov": true, "autoPip": true,
+        "adblock": true, "videoSpeed": true, "ytNoThumbs": false, "ytNoShorts": false, "voiranime": true, "driveMov": true, "ytAddons": true, "ytDislikes": true, "deArrow": true, "languageTool": true, "autoPip": true,
         "httpsOnly": true, "cleanLinks": true, "phishing": true,
     ]
 

@@ -633,6 +633,11 @@ extension WebEngine: WKUIDelegate {
 // MARK: - Pont avec le script des pages (Resources/page.js)
 final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
     static let debug = ProcessInfo.processInfo.environment["HEON_DEBUG"] != nil
+    /// Services joignables par « net:fetch », et l'addon qui doit être activé pour chacun.
+    static let netHosts: [String: String] = [
+        "sponsor.ajay.app": "ytAddons", "dearrow-thumb.ajay.app": "deArrow",
+        "returnyoutubedislikeapi.com": "ytDislikes", "api.languagetool.org": "languageTool",
+    ]
     unowned let engine: WebEngine
     init(engine: WebEngine) { self.engine = engine }
 
@@ -685,6 +690,35 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
             replyHandler(nil, nil)
         case "pw:generate":
             replyHandler(strongPassword(), nil)
+        // requêtes des addons (SponsorBlock, DeArrow, Return YouTube Dislike, LanguageTool) : faites par Héon, pour
+        // échapper aux règles CSP / CORS des sites. Seulement ces services, seulement si l'addon est activé.
+        case "net:fetch":
+            guard let s = args.first as? String, let u = URL(string: s), u.scheme == "https", let h = u.host,
+                  let addon = Bridge.netHosts[h], Store.shared.addons.on(addon) else { return replyHandler(nil, nil) }
+            let opt = args.dropFirst().first as? [String: Any] ?? [:]
+            let post = (opt["method"] as? String) == "POST"
+            // le texte tapé n'est jamais envoyé depuis une fenêtre privée ; seul LanguageTool accepte un POST
+            if addon == "languageTool" && (v.privateMode || !post) { return replyHandler(nil, nil) }
+            if post && addon != "languageTool" { return replyHandler(nil, nil) }
+            var r = URLRequest(url: u, cachePolicy: .useProtocolCachePolicy, timeoutInterval: 10)
+            r.httpShouldHandleCookies = false
+            r.setValue("Heon", forHTTPHeaderField: "User-Agent")
+            if post {
+                r.httpMethod = "POST"
+                r.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+                r.httpBody = (opt["body"] as? String ?? "").data(using: .utf8)
+            }
+            let asData = (opt["as"] as? String) == "dataurl"
+            URLSession.shared.dataTask(with: r) { d, resp, _ in
+                let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+                let type = (resp as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Type") ?? "image/webp"
+                var out: [String: Any] = ["status": code]
+                if let d, code == 200 {
+                    if asData { if d.count < 2_000_000 { out["body"] = "data:\(type);base64," + d.base64EncodedString() } }
+                    else { out["body"] = String(data: d, encoding: .utf8) ?? "" }
+                }
+                DispatchQueue.main.async { replyHandler(out, nil) }
+            }.resume()
         // remplissage auto des adresses et cartes (jamais en navigation privée ; cartes en HTTPS seulement)
         case "af:query":
             guard !v.privateMode, let kind = args.first as? String else { return replyHandler([], nil) }

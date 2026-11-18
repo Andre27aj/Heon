@@ -237,6 +237,10 @@ struct AddonsView: View {
                     toggle("ytNoThumbs", T("YouTube sans miniatures"), T("Titres seuls, sans aperçus ni écrans de fin."))
                     toggle("ytNoShorts", T("YouTube sans Shorts"), T("Retirés partout ; un lien /shorts/ s’ouvre en vidéo normale."))
                     toggle("voiranime", "Voiranime+", T("Thème sombre, grand lecteur, lecteur préféré retenu, ⇧← / ⇧→ pour changer d’épisode."))
+                    toggle("ytAddons", "SponsorBlock", T("YouTube : saute les passages sponsorisés, autopromos et rappels d’abonnement (segments signalés par la communauté SponsorBlock). Bouton « Revoir » pour revenir en arrière."))
+                    toggle("ytDislikes", "Return YouTube Dislike", T("YouTube : réaffiche le nombre de « je n’aime pas » à côté du bouton."))
+                    toggle("deArrow", "DeArrow", T("YouTube : titres et miniatures « putaclic » remplacés par ceux proposés par la communauté DeArrow."))
+                    toggle("languageTool", "LanguageTool", T("Correcteur d’orthographe et de grammaire dans les champs de texte (pastille en bas à droite du champ). Le texte est envoyé à languagetool.org ; jamais en navigation privée, ni dans les mots de passe ou les cartes."))
                     toggle("driveMov", T("Aperçu des .mov sur Google Drive"), T("Les vidéos .mov (iPhone, HEVC, ProRes) se lisent directement, même quand Drive affiche « traitement en cours » ou « lecture impossible »."))
                     toggle("autoPip", T("Image dans l’image automatique"), T("La vidéo d’un onglet qu’on quitte continue en petite fenêtre (pas pour les appels visio)."))
                 }

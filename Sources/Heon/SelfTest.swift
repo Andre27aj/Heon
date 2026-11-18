@@ -16,6 +16,10 @@ enum SelfTest {
     private static func check(_ ok: Bool, _ name: String, _ detail: @autoclosure () -> String = "") {
         if ok { passed += 1; Log.w("✓ \(name)") } else { failures.append(name); Log.w("✗ \(name) \(detail())") }
     }
+    /// Vérification qui dépend d'Internet : signalée, mais ne bloque pas une publication.
+    private static func soft(_ ok: Bool, _ name: String, _ detail: @autoclosure () -> String = "") {
+        Log.w(ok ? "✓ \(name)" : "⚠︎ \(name) (réseau ?) \(detail())")
+    }
     private static func page(_ s: String) -> String { "data:text/html," + (s.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "") }
     private static func wait(_ s: Double) async { try? await Task.sleep(nanoseconds: UInt64(s * 1e9)) }
 
@@ -165,5 +169,37 @@ enum SelfTest {
         let item = ReadingList.shared.items.first
         check(item?.url == "https://heon.test/checkout" && item.flatMap { ReadingList.shared.offlineURL($0) } != nil, "liste de lecture + copie hors ligne",
               "\(ReadingList.shared.items.map(\.url))")
+
+        // 14. LanguageTool (réseau) : une faute dans un champ est signalée
+        v.loadHTMLString("<title>lt</title><textarea name=msg></textarea>", baseURL: URL(string: "https://heon.test/lt"))
+        await wait(1.2)
+        _ = try? await v.callAsyncJavaScript(
+            "const t = document.querySelector('textarea'); t.focus(); t.value = 'Je suis aller au marché hier, il fesait beau.'; t.dispatchEvent(new InputEvent('input', { bubbles: true }));",
+            contentWorld: .page)
+        var lt = -2
+        for _ in 0..<16 {
+            await wait(0.5)
+            lt = (try? await v.callAsyncJavaScript("return window.__heonLT ? __heonLT.count() : -3", contentWorld: world)) as? Int ?? -4
+            if lt > 0 { break }
+        }
+        soft(lt >= 2, "LanguageTool signale les fautes", "fautes=\(lt)")
+
+        // 15. YouTube (réseau) : SponsorBlock et Return YouTube Dislike
+        // profil de test vierge : la fenêtre de consentement de YouTube (Europe) cache la page ; « tout refuser » d'avance
+        if let ck = HTTPCookie(properties: [.domain: ".youtube.com", .path: "/", .name: "SOCS", .value: "CAI", .secure: "TRUE",
+                                            .expires: Date().addingTimeInterval(86400)]) {
+            await withCheckedContinuation { (k: CheckedContinuation<Void, Never>) in
+                (c.activeWebView?.configuration.websiteDataStore ?? .default()).httpCookieStore.setCookie(ck) { k.resume() }
+            }
+        }
+        c.open("https://www.youtube.com/watch?v=1H8_tk_dMLw"); await wait(1)
+        var yt: [String: Any] = [:]
+        for _ in 0..<20 {
+            await wait(1)
+            yt = (try? await c.activeWebView?.callAsyncJavaScript("return window.__heonYT ? __heonYT.state() : {}", contentWorld: world)) as? [String: Any] ?? [:]
+            if (yt["segs"] as? Int ?? 0) > 0 && (yt["ryd"] as? Bool ?? false) { break }
+        }
+        soft((yt["segs"] as? Int ?? 0) > 0, "SponsorBlock : segments chargés", "\(yt) \(c.activeWebView?.url?.host ?? "-")")
+        soft(yt["ryd"] as? Bool ?? false, "Return YouTube Dislike affiché", "\(yt)")
     }
 }
