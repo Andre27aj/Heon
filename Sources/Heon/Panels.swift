@@ -90,6 +90,7 @@ struct SettingsView: View {
                     Picker(T("Moteur de recherche"), selection: bind(\.searchEngine)) {
                         ForEach(Engines.all, id: \.key) { Text($0.name).tag($0.key) }
                     }
+                    Toggle(T("Suggestions de recherche pendant la frappe"), isOn: bind(\.searchSuggestions))
                     Picker(T("Langue"), selection: $lang) {
                         Text(T("Automatique (langue du Mac)")).tag("auto"); Text("Français").tag("fr"); Text("English").tag("en")
                     }

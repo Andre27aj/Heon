@@ -1152,7 +1152,7 @@ struct SpaceDot: View {
         .onHover { h in withAnimation(.easeOut(duration: 0.12)) { hover = h } }
         .onTapGesture(count: 2) { AppDelegate.shared.editSpace(space.id) }
         .simultaneousGesture(TapGesture().onEnded { ctl?.switchSpace(space.id) })
-        .help(space.name)
+        .help(T("Espace « {0} » — clic : y aller · double-clic : le modifier · dépose un onglet ici pour l’y déplacer", space.name))
         .onDrop(of: [.text], delegate: ZoneDrop(zone: .today, spaceId: space.id, hot: $hot))
         .contextMenu { SpaceMenu(spaceId: space.id) }
     }

@@ -230,10 +230,11 @@ public struct Settings: Codable, Equatable {
     public var blockerLists: [String]? = nil      // listes du bloqueur cochées (nil = choix par défaut)
     public var glow = true                        // lueur de chargement
     public var splitView = true                   // split view (deux onglets côte à côte) proposé
+    public var searchSuggestions = true           // suggestions du moteur de recherche pendant la frappe
     public init() {}
     enum K: String, CodingKey {
         case searchEngine, archiveAfterHours, sidebarVisible, sidebarWidth, sleepAfterMinutes, siteZoom, linkRules, externalLinks
-        case keepAlive, sounds, shortcutTips, calendarURL, aiEnabled, syncEnabled, blockerLists, glow, splitView
+        case keepAlive, sounds, shortcutTips, calendarURL, aiEnabled, syncEnabled, blockerLists, glow, splitView, searchSuggestions
     }
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: K.self)
@@ -249,7 +250,7 @@ public struct Settings: Codable, Equatable {
         keepAlive = c.v(.keepAlive, [String]())
         sounds = c.v(.sounds, true); shortcutTips = c.v(.shortcutTips, true)
         calendarURL = c.v(.calendarURL, ""); aiEnabled = c.v(.aiEnabled, false); syncEnabled = c.v(.syncEnabled, false)
-        blockerLists = c.o(.blockerLists); glow = c.v(.glow, true); splitView = c.v(.splitView, true)
+        blockerLists = c.o(.blockerLists); glow = c.v(.glow, true); splitView = c.v(.splitView, true); searchSuggestions = c.v(.searchSuggestions, true)
     }
 }
 

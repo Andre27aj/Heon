@@ -25,6 +25,8 @@ struct CommandBar: View {
     @State private var query = ""
     @State private var selected = 0
     @State private var listHeight: CGFloat = 0
+    @State private var suggestions: [String] = []
+    @State private var suggestTask: URLSessionDataTask?
     @State private var completion: Search.Completion?
 
     var mode: String { editURL ? (store.tab(model.activeId) == nil ? "new" : "edit") : (model.splitPicker ? "split" : "new") }
@@ -80,6 +82,7 @@ struct CommandBar: View {
                 }
             }
         }
+        .onChange(of: query) { fetchSuggestions() }
         .background(RoundedRectangle(cornerRadius: 14).fill(.regularMaterial))
         .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Color.primary.opacity(0.1)))
         .shadow(color: .black.opacity(0.25), radius: 30, y: 12)
@@ -97,6 +100,28 @@ struct CommandBar: View {
         guard mode == "new", items.indices.contains(selected), let u = items[selected].url, Prerender.worth(u), let sid = ctl?.model.spaceId else { return }
         let q = query
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { if q == query { Prerender.shared.start(u, spaceId: sid) } }
+    }
+
+    /// Suggestions du moteur (Google, DuckDuckGo…) : 150 ms après la dernière frappe ; jamais dans un espace privé.
+    func fetchSuggestions() {
+        suggestTask?.cancel()
+        let q = query.trimmingCharacters(in: .whitespaces)
+        let priv = ctl?.space?.isPrivate ?? false
+        guard store.settings.searchSuggestions, !priv, !q.hasPrefix(">"),
+              URLs.toUrl(q, engine: store.settings.searchEngine)?.search == true,
+              let url = Suggest.url(engine: store.settings.searchEngine, query: q) else { suggestions = []; return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+            guard q == query.trimmingCharacters(in: .whitespaces) else { return }
+            var r = URLRequest(url: url, cachePolicy: .returnCacheDataElseLoad, timeoutInterval: 3)
+            r.setValue(nil, forHTTPHeaderField: "Cookie")
+            r.httpShouldHandleCookies = false
+            let t = URLSession.shared.dataTask(with: r) { d, _, _ in
+                let list = d.map { Suggest.parse($0, query: q) } ?? []
+                DispatchQueue.main.async { if q == query.trimmingCharacters(in: .whitespaces) { suggestions = list } }
+            }
+            suggestTask = t
+            t.resume()
+        }
     }
 
     func run(_ items: [CmdItem]) {
@@ -185,6 +210,12 @@ struct CommandBar: View {
         var out: [CmdItem] = []
         if u.search, let f = picked.first, f.s >= 27, f.item.badge != T("Historique") { out.append(picked.removeFirst().item) }
         out.append(top)
+        if u.search {
+            for s in suggestions {
+                guard let su = URLs.toUrl(s, engine: store.settings.searchEngine) else { continue }
+                out.append(CmdItem(id: "sug-" + s, icon: .symbol("magnifyingglass"), title: s, badge: "", run: openWith(su.url)))
+            }
+        }
         out += picked.map(\.item)
         // la complétion devient le 1er choix (Entrée y va)
         if let c = completion, m != "edit" {

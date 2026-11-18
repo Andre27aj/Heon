@@ -116,6 +116,8 @@ struct EmptyState: View {
         let theme = SpaceTheme.of(store.space(model.spaceId))
         ZStack {
             Rectangle().fill(theme.dark ? Color.black.opacity(0.12) : Color.white.opacity(0.28))
+            // légère teinte de la couleur de l'espace (le vide ne fait plus « trou noir »)
+            Rectangle().fill(Color(nsColor: NSColor(hex: store.space(model.spaceId)?.color ?? "#B9A9F0")).opacity(theme.dark ? 0.07 : 0.1))
             HStack(spacing: 6) {
                 Text("⌘ T").font(.system(size: 11.5, weight: .medium))
                     .padding(.horizontal, 6).padding(.vertical, 2)

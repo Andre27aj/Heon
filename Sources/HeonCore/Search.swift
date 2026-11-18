@@ -69,3 +69,30 @@ public enum Search {
         return "u|" + u.lowercased()
     }
 }
+
+/// Suggestions du moteur de recherche pendant la frappe (format OpenSearch : ["requête", ["suggestion", …]]).
+/// Seulement pour les moteurs qui en proposent ; jamais appelé dans un espace privé.
+public enum Suggest {
+    static let endpoints: [String: String] = [
+        "google": "https://suggestqueries.google.com/complete/search?client=firefox&hl=fr&q=%s",
+        "duckduckgo": "https://duckduckgo.com/ac/?type=list&q=%s",
+        "bing": "https://api.bing.com/osjson.aspx?query=%s",
+        "ecosia": "https://ac.ecosia.org/autocomplete?type=list&q=%s",
+        "brave": "https://search.brave.com/api/suggest?q=%s",
+    ]
+    public static func url(engine: String, query: String) -> URL? {
+        let q = query.trimmingCharacters(in: .whitespaces)
+        guard !q.isEmpty, q.count < 120, let e = endpoints[engine],
+              let enc = q.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed.subtracting(CharacterSet(charactersIn: "&+=?#"))) else { return nil }
+        return URL(string: e.replacingOccurrences(of: "%s", with: enc))
+    }
+    public static func parse(_ data: Data, query: String, limit: Int = 4) -> [String] {
+        guard let a = try? JSONSerialization.jsonObject(with: data) as? [Any], a.count > 1, let list = a[1] as? [String] else { return [] }
+        let q = query.trimmingCharacters(in: .whitespaces).lowercased()
+        var seen = Set<String>(), out: [String] = []
+        for s in list where s.lowercased() != q && seen.insert(s.lowercased()).inserted {
+            out.append(s); if out.count >= limit { break }
+        }
+        return out
+    }
+}
