@@ -45,12 +45,15 @@ function main() {
   const arch = process.arch === 'arm64' ? 'arm64' : 'x64';
   const base = `Heon-${version}-${arch}`;
 
+  // tests avant de toucher à quoi que ce soit : un échec n'abîme rien
+  step('Tests');
+  sh('npm', ['test', '--silent']);
+  step('Auto-test de l’interface (fermeture, split, son, Peek, Little Héon…)');
+  sh(path.join(ROOT, 'scripts', 'selftest.sh'), []);
+
   step(`Version ${pkg.version} → ${version}`);
   pkg.version = version;
   fs.writeFileSync(pkgFile, JSON.stringify(pkg, null, 2) + '\n');
-
-  step('Tests');
-  sh('npm', ['test', '--silent']);
 
   step('Compilation de la version publique (signature anonyme)');
   fs.rmSync(OUT, { recursive: true, force: true });

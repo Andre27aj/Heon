@@ -30,6 +30,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WebHost, NSMenuDelegat
 
     // MARK: lancement
     func applicationDidFinishLaunching(_ n: Notification) {
+        SelfTest.runIfAsked()
         I18n.setup(pref: Prefs.lang, dictionaryURL: Paths.resource("en.json"))
         NSApp.setActivationPolicy(.regular)
         engine.host = self

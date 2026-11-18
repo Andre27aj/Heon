@@ -9,6 +9,7 @@
   "scripts": {
     "start": "scripts/build.sh && open dist.noindex/mac-arm64/Heon.app",
     "test": "swift test",
+    "selftest": "scripts/selftest.sh",
     "dist": "scripts/build.sh",
     "release": "node scripts/release.js"
   }

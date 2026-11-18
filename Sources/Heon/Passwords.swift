@@ -12,17 +12,23 @@ import HeonCore
 final class SafeStorage {
     static let shared = SafeStorage()
     private var key: Data?
+    private let service: String, account: String, create: Bool
 
-    /// Clé AES dérivée du secret « Arco Safe Storage » (créé s'il n'existe pas).
+    init(service: String = "Arco Safe Storage", account: String = "Arco Key", create: Bool = true) {
+        self.service = service; self.account = account; self.create = create
+    }
+    /// Clé d'un autre navigateur Chromium (Chrome, Arc…) : lue dans le trousseau (macOS demande l'autorisation), jamais créée.
+    static func foreign(service: String, account: String) -> SafeStorage { SafeStorage(service: service, account: account, create: false) }
+
+    /// Clé AES dérivée du secret « … Safe Storage » (créé s'il n'existe pas, pour celle de Héon).
     func aesKey() -> Data? {
         if let key { return key }
-        let service = "Arco Safe Storage", account = "Arco Key"
         var secret: Data?
         var q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
                                 kSecAttrAccount as String: account, kSecReturnData as String: true, kSecMatchLimit as String: kSecMatchLimitOne]
         var out: CFTypeRef?
         if SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let d = out as? Data { secret = d }
-        if secret == nil {
+        if secret == nil, create {
             var bytes = [UInt8](repeating: 0, count: 16)
             _ = SecRandomCopyBytes(kSecRandomDefault, 16, &bytes)
             let pw = Data(bytes).base64EncodedString().data(using: .utf8)!

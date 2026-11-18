@@ -24,10 +24,14 @@ enum Importers {
         } catch { alert(T("Import impossible"), error.localizedDescription) }
     }
 
-    struct Browser { let name: String; let dir: String }
+    /// `key` / `account` : secret « Safe Storage » du navigateur dans le trousseau (mots de passe et cookies chiffrés).
+    struct Browser { let name: String; let dir: String; var key = ""; var account = "" }
     static let chromium: [Browser] = [
-        Browser(name: "Chrome", dir: "Google/Chrome"), Browser(name: "Brave", dir: "BraveSoftware/Brave-Browser"),
-        Browser(name: "Edge", dir: "Microsoft Edge"), Browser(name: "Vivaldi", dir: "Vivaldi"), Browser(name: "Arc", dir: "Arc/User Data"),
+        Browser(name: "Chrome", dir: "Google/Chrome", key: "Chrome Safe Storage", account: "Chrome"),
+        Browser(name: "Brave", dir: "BraveSoftware/Brave-Browser", key: "Brave Safe Storage", account: "Brave"),
+        Browser(name: "Edge", dir: "Microsoft Edge", key: "Microsoft Edge Safe Storage", account: "Microsoft Edge"),
+        Browser(name: "Vivaldi", dir: "Vivaldi", key: "Vivaldi Safe Storage", account: "Vivaldi"),
+        Browser(name: "Arc", dir: "Arc/User Data", key: "Arc Safe Storage", account: "Arc"),
     ]
 
     static func chooseBrowser(window: NSWindow?) {
@@ -36,7 +40,7 @@ enum Importers {
         for b in chromium {
             let prof = support.appendingPathComponent(b.dir).appendingPathComponent("Default")
             if FileManager.default.fileExists(atPath: prof.appendingPathComponent("Bookmarks").path) || FileManager.default.fileExists(atPath: prof.appendingPathComponent("History").path) {
-                options.append((b.name, { importChromium(b.name, prof) }))
+                options.append((b.name, { importChromium(b.name, prof, browser: b) }))
             }
         }
         options.append(("Safari", { importSafari() }))
@@ -49,7 +53,7 @@ enum Importers {
         if r >= 0 && r < options.count { options[r].1() }
     }
 
-    static func importChromium(_ name: String, _ prof: URL) {
+    static func importChromium(_ name: String, _ prof: URL, browser: Browser? = nil) {
         let spaceId = AppDelegate.shared.main.model.spaceId
         var tabs = 0
         if let d = try? Data(contentsOf: prof.appendingPathComponent("Bookmarks")) {
@@ -61,7 +65,51 @@ enum Importers {
             HistoryEntry(url: url, title: title, visits: visits, last: (t / 1000) - 11_644_473_600_000)
         }
         mergeHistory(h)
-        alert(T("Import de {0} terminé", name), T("{0} favoris, {1} pages d’historique.", tabs, h.count))
+        guard let b = browser, !b.key.isEmpty else {
+            return alert(T("Import de {0} terminé", name), T("{0} favoris, {1} pages d’historique.", tabs, h.count))
+        }
+        // mots de passe et connexions : chiffrés avec la clé du navigateur, que macOS demande d'autoriser
+        let ask = NSAlert()
+        ask.messageText = T("Importer aussi les mots de passe et les connexions de {0} ?", name)
+        ask.informativeText = T("{0} favoris et {1} pages d’historique sont importés. Pour les mots de passe et les connexions (rester connecté aux sites), macOS va demander d’autoriser Héon à utiliser « {2} » : choisis « Autoriser ».", tabs, h.count, b.key)
+        ask.addButton(withTitle: T("Importer"))
+        ask.addButton(withTitle: T("Pas maintenant"))
+        guard ask.runModal() == .alertFirstButtonReturn else { return }
+        let key = SafeStorage.foreign(service: b.key, account: b.account)
+        guard key.aesKey() != nil else {
+            return alert(T("Accès refusé"), T("Sans l’autorisation du trousseau, les mots de passe de {0} ne peuvent pas être lus.", name))
+        }
+        let pw = importChromiumPasswords(prof.appendingPathComponent("Login Data"), key: key)
+        Task {
+            let n = await Migration.importCookies(db: prof.appendingPathComponent("Cookies"), into: .default(), storage: key)
+            await MainActor.run { alert(T("Import de {0} terminé", name), T("{0} mots de passe, {1} connexions reprises.", pw, n)) }
+        }
+    }
+
+    /// Mots de passe d'un navigateur Chromium (base « Login Data ») → coffre de Héon (trousseau).
+    static func importChromiumPasswords(_ db: URL, key: SafeStorage) -> Int {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("heon-logins-\(UUID().uuidString).db")
+        guard (try? FileManager.default.copyItem(at: db, to: tmp)) != nil else { return 0 }
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        var h: OpaquePointer?
+        guard sqlite3_open_v2(tmp.path, &h, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else { return 0 }
+        defer { sqlite3_close(h) }
+        var st: OpaquePointer?
+        guard sqlite3_prepare_v2(h, "SELECT origin_url, username_value, password_value FROM logins WHERE blacklisted_by_user = 0", -1, &st, nil) == SQLITE_OK else { return 0 }
+        defer { sqlite3_finalize(st) }
+        var n = 0
+        while sqlite3_step(st) == SQLITE_ROW {
+            let url = sqlite3_column_text(st, 0).map { String(cString: $0) } ?? ""
+            let user = sqlite3_column_text(st, 1).map { String(cString: $0) } ?? ""
+            guard let b = sqlite3_column_blob(st, 2), let c = URLComponents(string: url), let scheme = c.scheme, let host = c.host,
+                  scheme.hasPrefix("http") else { continue }
+            let enc = Data(bytes: b, count: Int(sqlite3_column_bytes(st, 2)))
+            guard enc.prefix(3) == Data("v10".utf8), let pw = key.decrypt(enc), !pw.isEmpty else { continue }
+            let origin = c.port.map { "\(scheme)://\(host):\($0)" } ?? "\(scheme)://\(host)"
+            Passwords.shared.upsert(origin: origin, username: user, password: pw)
+            n += 1
+        }
+        return n
     }
 
     /// macOS protège les données de Safari : aide pas à pas pour l'accès complet au disque, puis « Réessayer ».
@@ -164,7 +212,7 @@ enum Migration {
         }
     }
 
-    static func importCookies(db: URL, into store: WKWebsiteDataStore) async -> Int {
+    static func importCookies(db: URL, into store: WKWebsiteDataStore, storage: SafeStorage = .shared) async -> Int {
         let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("heon-cookies-\(UUID().uuidString).db")
         guard (try? FileManager.default.copyItem(at: db, to: tmp)) != nil else { return 0 }
         defer { try? FileManager.default.removeItem(at: tmp) }
@@ -185,7 +233,7 @@ enum Migration {
             var value = text(2)
             if value.isEmpty, let b = sqlite3_column_blob(st, 3) {
                 let d = Data(bytes: b, count: Int(sqlite3_column_bytes(st, 3)))
-                value = SafeStorage.shared.decryptCookie(d, metaVersion: meta) ?? ""
+                value = storage.decryptCookie(d, metaVersion: meta) ?? ""
             }
             guard !value.isEmpty else { continue }
             var p: [HTTPCookiePropertyKey: Any] = [.domain: text(0), .name: text(1), .value: value, .path: text(4).nilIfEmpty ?? "/"]
