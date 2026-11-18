@@ -373,7 +373,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     /// Ouvre une adresse ou une recherche. `newTab` : nouvel onglet ; sinon dans l'onglet actif.
     func open(_ input: String, newTab: Bool = true, background: Bool = false, after: String? = nil) {
         guard let r = URLs.toUrl(input, engine: store.settings.searchEngine) else { return }
-        if !newTab, let v = activeWebView, let u = URL(string: r.url) { v.load(URLRequest(url: u)); return }
+        if !newTab, let v = activeWebView, let u = URL(string: r.url) { v.heonLoad(u); return }
         let id = store.createTab(url: r.url, spaceId: model.spaceId, after: after)
         // page déjà préparée pendant la frappe dans ⌘T : affichée tout de suite
         if let pre = Prerender.shared.take(r.url, spaceId: model.spaceId) { engine.adopt(pre, id: id) }

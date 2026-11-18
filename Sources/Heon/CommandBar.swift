@@ -158,6 +158,15 @@ struct CommandBar: View {
             return actions.map { ($0, qq.isEmpty ? 1 : Search.score(qq, $0.title)) }.filter { $0.1 > 0 }
                 .sorted { $0.1 > $1.1 }.prefix(14).map { $0.0 }
         }
+        // « @ » : onglets ouverts seulement (tous les espaces, favoris et épinglés compris)
+        if q.hasPrefix("@") {
+            let qq = String(q.dropFirst()).trimmingCharacters(in: .whitespaces)
+            return store.state.allTabIds.compactMap { id -> (CmdItem, Double)? in
+                guard id != act, let t = store.tab(id) else { return nil }
+                let sc = qq.isEmpty ? Double(t.lastActive) / 1e15 : max(Search.score(qq, store.label(id)), Search.score(qq, t.url) * 0.85)
+                return sc > 0 ? (tabItem(id, section: T("Onglets ouverts")), sc) : nil
+            }.sorted { $0.1 > $1.1 }.prefix(14).map { $0.0 }
+        }
         // vide : onglets récents, puis actions mises en avant
         if q.isEmpty {
             var out = store.state.allTabIds.filter { $0 != act && store.tab($0) != nil }

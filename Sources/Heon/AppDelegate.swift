@@ -439,6 +439,54 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WebHost, NSMenuDelegat
             self.sourceWindows.removeAll { !$0.isVisible && $0 !== w }
         }
     }
+    /// ⇧⌘O : ouvrir un fichier local (PDF, HTML, image, archive web…) dans un onglet.
+    @objc func openFile() {
+        let p = NSOpenPanel()
+        p.allowsMultipleSelection = true
+        p.canChooseDirectories = false
+        p.allowedContentTypes = [.pdf, .html, .webArchive, .image, .plainText, .svg, .xml, .json, .movie, .audio]
+        let c = main
+        let done: (NSApplication.ModalResponse) -> Void = { r in
+            guard r == .OK else { return }
+            for u in p.urls { c.open(u.absoluteString) }
+        }
+        if let w = c.window { p.beginSheetModal(for: w, completionHandler: done) } else { done(p.runModal()) }
+    }
+    /// ⇧⌘D : liste de lecture (copie hors ligne enregistrée).
+    @objc func addToReadingList() {
+        guard let id = main.activeTab, let v = main.activeWebView, v.url?.scheme?.hasPrefix("http") == true else { return }
+        ReadingList.shared.add(v, favicon: store.tab(id)?.favicon ?? "")
+        main.model.toast = T("Ajouté à la liste de lecture")
+        clearToastLater()
+        Sounds.play(.tick)
+    }
+    @objc func openAutofill() { Panels.show(.autofill) }
+    @objc func openReadingList() { Panels.show(.library); NotificationCenter.default.post(name: .heonLibraryTab, object: 4) }
+    @objc func siteNote() {
+        guard let u = main.activeWebView?.url, let h = u.host else { return }
+        SiteNotes.show(host: URLs.hostOf(u.absoluteString).nilIfEmpty ?? h)
+    }
+    @objc func showQRCode() {
+        guard let v = main.activeWebView, let u = v.url?.absoluteString, u.hasPrefix("http") else { return }
+        QRCode.show(url: u, title: v.title ?? u)
+    }
+    /// Son coupé pour toujours sur le site (s'applique aussi aux onglets déjà ouverts).
+    @objc func toggleMuteSite() {
+        guard let u = main.activeWebView?.url?.absoluteString else { return }
+        let h = URLs.hostOf(u)
+        guard !h.isEmpty else { return }
+        var list = store.addons.mutedSites
+        let on = !store.addons.isMuted(h)
+        if on { list.append(h) } else { list.removeAll { URLs.hostMatches(h, $0) || URLs.hostMatches($0, h) } }
+        store.addons.mutedSites = list
+        store.addons.save()
+        for id in engine.liveIds {
+            guard let tu = engine.existing(id)?.url?.absoluteString, URLs.hostMatches(URLs.hostOf(tu), h) else { continue }
+            engine.setMuted(id, on)
+        }
+        main.model.toast = on ? T("Son toujours coupé sur {0}", h) : T("Son réactivé sur {0}", h)
+        clearToastLater()
+    }
     private final class PopupHandler: NSObject {
         let onChange: (Int) -> Void
         init(_ f: @escaping (Int) -> Void) { onChange = f }
@@ -793,6 +841,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WebHost, NSMenuDelegat
             item(T("Réglages…"), "CmdOrCtrl+,", "settings", #selector(openSettings)),
             item(T("Addons et sécurité…"), "CmdOrCtrl+Shift+A", "addons", #selector(openAddons)),
             item(T("Mots de passe…"), "Alt+CmdOrCtrl+P", "passwords", #selector(openPasswords)),
+            item(T("Adresses et cartes…"), nil, "autofill", #selector(openAutofill)),
             item(T("Extensions…"), nil, "extensions", #selector(openExtensions)),
             item(T("Raccourcis clavier…"), nil, "shortcuts", #selector(openShortcuts)),
             sep(),
@@ -814,6 +863,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WebHost, NSMenuDelegat
             item(T("Fenêtre de navigation privée"), "CmdOrCtrl+Shift+N", "new-private-window", #selector(newPrivateWindow)),
             item(T("Ouvrir une adresse…"), "CmdOrCtrl+L", "location", #selector(editURL)),
             item(T("Ouvrir le lien dans la fenêtre principale"), "CmdOrCtrl+O", "open-in-main", #selector(openInMain)),
+            item(T("Ouvrir un fichier…"), "CmdOrCtrl+Shift+O", "open-file", #selector(openFile)),
+            { let i = NSMenuItem(title: T("Ouvrir la page dans"), action: nil, keyEquivalent: ""); let s = NSMenu()
+              s.delegate = OpenWithMenuDelegate.shared; i.submenu = s; return i }(),
             sep(),
             item(T("Nouvel espace"), "Ctrl+CmdOrCtrl+N", "new-space", #selector(newSpace)),
             item(T("Nouvel espace privé"), "CmdOrCtrl+Shift+P", "new-private", #selector(newPrivateSpace)),
@@ -825,6 +877,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WebHost, NSMenuDelegat
             sep(),
             item(T("Partager…"), nil, "share", #selector(share)),
             item(T("Enregistrer la page sous…"), "CmdOrCtrl+Shift+S", "save-page", #selector(savePage)),
+            item(T("Ajouter à la liste de lecture"), "CmdOrCtrl+Shift+D", "reading-add", #selector(addToReadingList)),
+            item(T("QR code de la page"), nil, "qr-code", #selector(showQRCode)),
             item(T("Imprimer…"), "CmdOrCtrl+P", "print", #selector(print)),
         ]}
         section(T("Édition")) {[
@@ -883,6 +937,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WebHost, NSMenuDelegat
             item(T("Suivant"), "CmdOrCtrl+]", "forward", #selector(goForward)),
             sep(),
             item(T("Bibliothèque (archive, historique, captures)"), "CmdOrCtrl+Y", "archive", #selector(openLibrary)),
+            item(T("Liste de lecture"), "Alt+CmdOrCtrl+Y", "reading-list", #selector(openReadingList)),
             item(T("Effacer les données de navigation…"), "Shift+CmdOrCtrl+Backspace", "clear-data", #selector(openClearData)),
             item(T("Téléchargements"), "Alt+CmdOrCtrl+L", "downloads", #selector(openDownloads)),
         ]}
@@ -892,6 +947,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WebHost, NSMenuDelegat
             item(T("Onglet précédent"), "Alt+CmdOrCtrl+Up", "prev-tab", #selector(prevTab)),
             item(T("Dupliquer l’onglet"), nil, "duplicate-tab", #selector(duplicateTab)),
             item(T("Couper / réactiver le son de l’onglet"), "Ctrl+M", "mute-tab", #selector(toggleMuteTab)),
+            item(T("Toujours couper le son de ce site"), nil, "mute-site", #selector(toggleMuteSite)),
+            item(T("Note pour ce site"), nil, "site-note", #selector(siteNote)),
             sep(),
             item(T("Espace suivant"), "Alt+CmdOrCtrl+Right", "next-space", #selector(nextSpace)),
             item(T("Espace précédent"), "Alt+CmdOrCtrl+Left", "prev-space", #selector(prevSpace)),
@@ -987,6 +1044,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WebHost, NSMenuDelegat
             if web {
                 list += [
                     a("share", "square.and.arrow.up", T("Partager… (AirDrop, Messages, Mail…)")) { self.share() },
+                    a("reading-add", "eyeglasses", T("Ajouter à la liste de lecture"), "⇧⌘D") { self.addToReadingList() },
+                    a("qr-code", "qrcode", T("QR code de la page")) { self.showQRCode() },
+                    a("site-note", "note.text", SiteNotes.has(URLs.hostOf(t.url)) ? T("Voir la note de {0}", URLs.hostOf(t.url)) : T("Note pour {0}", URLs.hostOf(t.url))) { self.siteNote() },
+                    a("mute-site", "speaker.slash", store.addons.isMuted(URLs.hostOf(t.url)) ? T("Réactiver le son sur {0}", URLs.hostOf(t.url)) : T("Toujours couper le son de {0}", URLs.hostOf(t.url))) { self.toggleMuteSite() },
+                    a("open-with", "safari", T("Ouvrir dans un autre navigateur…")) {
+                        guard let page = URL(string: t.url), let app = OpenWith.browsers().first else { return }
+                        OpenWith.open(page, in: app)
+                    },
                     a("reader", "doc.plaintext", T("Mode lecture"), "⌥⌘R") { self.toggleReader() },
                     a("translate", "character.bubble", T("Traduire la page"), "⌥⌘T") { self.translate() },
                     a("boost", "paintbrush", T("Booster {0} (CSS / JS perso)", URLs.hostOf(t.url))) { self.editBoost(URLs.hostOf(t.url)) },

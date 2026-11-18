@@ -7,13 +7,14 @@ import UniformTypeIdentifiers
 import HeonCore
 
 enum PanelKind: Hashable {
-    case settings, addons, passwords, downloads, library, shortcuts, clearData, extensions, welcome
+    case settings, addons, passwords, autofill, downloads, library, shortcuts, clearData, extensions, welcome
     case space(String), boost(String)
     var title: String {
         switch self {
         case .settings: return T("Réglages")
         case .addons: return T("Addons et sécurité")
         case .passwords: return T("Mots de passe")
+        case .autofill: return T("Adresses et cartes")
         case .downloads: return T("Téléchargements")
         case .library: return T("Bibliothèque")
         case .shortcuts: return T("Raccourcis clavier")
@@ -37,6 +38,7 @@ enum Panels {
         case .settings: view = AnyView(SettingsView())
         case .addons: view = AnyView(AddonsView()); size.height = 640
         case .passwords: view = AnyView(PasswordsView())
+        case .autofill: view = AnyView(AutofillView()); size.height = 600
         case .downloads: view = AnyView(DownloadsView()); size = NSSize(width: 520, height: 480)
         case .library: view = AnyView(LibraryView()); size = NSSize(width: 760, height: 600)
         case .shortcuts: view = AnyView(ShortcutsView()); size.height = 640
@@ -469,7 +471,8 @@ struct LibraryView: View {
             HStack {
                 Picker("", selection: $tab) {
                     Text(T("Archive")).tag(0); Text(T("Historique")).tag(1); Text(T("Captures")).tag(2); Text(T("Téléchargements")).tag(3)
-                }.pickerStyle(.segmented).labelsHidden().frame(width: 420)
+                    Text(T("À lire")).tag(4)
+                }.pickerStyle(.segmented).labelsHidden().frame(width: 500)
                 Spacer()
                 TextField(T("Rechercher"), text: $query).textFieldStyle(.roundedBorder).frame(width: 200)
             }.padding(12)
@@ -484,9 +487,11 @@ struct LibraryView: View {
                     LibRow(title: h.title, url: h.url, favicon: h.favicon, detail: T("{0} visites", h.visits) + " · " + Date(timeIntervalSince1970: h.last / 1000).formatted(.relative(presentation: .named).locale(I18n.locale)))
                 }
             case 2: CapturesGrid(query: query)
+            case 4: ReadingListView(query: query)
             default: DownloadsView()
             }
         }
+        .onReceive(NotificationCenter.default.publisher(for: .heonLibraryTab)) { n in if let t = n.object as? Int { tab = t } }
     }
 }
 

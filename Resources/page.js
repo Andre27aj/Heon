@@ -111,6 +111,8 @@ const webFrame = {
     "Ajoutée à Héon": "Added to Héon",
     "Bouton 🧩 en haut de la sidebar": "🧩 button at the top of the sidebar",
     "Installation impossible": "Installation failed",
+    "Héon — cartes": "Héon — cards",
+    "Héon — adresses": "Héon — addresses",
     "Chargement…": "Loading…",
     "Télécharger": "Download",
     "Lecteur de Drive": "Drive player",
@@ -658,10 +660,17 @@ const webFrame = {
         lastSent = key;
         ipcRenderer.send('pw:captured', { username, password: pw.value, generated: !!generated && pw.value === generated });
       }
-      const onSubmit = (e) => capture(e.target instanceof HTMLFormElement ? e.target : document);
+      const onSubmit = (e) => {
+        const scope = e.target instanceof HTMLFormElement ? e.target : document;
+        capture(scope);
+        try { captureAutofill(scope); } catch (_) {}
+      };
       const onClick = (e) => {
         const b = e.composedPath().find((n) => n instanceof Element && n.matches('button, input[type=submit], input[type=button], [role=button]'));
         if (b) setTimeout(() => capture(b.closest('form') || document), 0);
+        // paiement / livraison sans <form> envoyé (sites en JavaScript) : bouton de validation
+        if (b && (b.matches('[type=submit]') || /pay|payer|commander|order|checkout|continu|valider|confirm|suivant|next|save|enregistr/i.test(b.textContent || b.value || '')))
+          setTimeout(() => { try { captureAutofill(b.closest('form') || document); } catch (_) {} }, 0);
       };
       const onKey = (e) => {
         if (e.key === 'Enter' && e.target instanceof HTMLInputElement) setTimeout(() => capture(e.target.form || document), 0);
@@ -811,16 +820,152 @@ const webFrame = {
         m.show();
       }
 
+      // --- adresses et cartes bancaires ---
+      // type d'un champ : d'abord l'attribut autocomplete (standard), sinon nom / id / libellé (français et anglais)
+      const AC = {
+        'given-name': 'given', 'family-name': 'family', name: 'name', email: 'email', tel: 'tel', 'tel-national': 'tel',
+        organization: 'org', 'street-address': 'street', 'address-line1': 'street', 'address-line2': 'street2',
+        'postal-code': 'postal', 'address-level2': 'city', 'address-level1': 'region', country: 'country', 'country-name': 'country',
+        'cc-name': 'ccName', 'cc-number': 'ccNumber', 'cc-exp': 'ccExp', 'cc-exp-month': 'ccExpMonth', 'cc-exp-year': 'ccExpYear', 'cc-csc': 'ccCsc',
+      };
+      const RULES = [
+        ['ccCsc', /cvc|cvv|csc|security.?code|cryptogram|code.?de.?s[ée]curit[ée]|card.?code/i],
+        ['ccExp', /mm\s*\/\s*(yy|aa)/i],
+        ['ccExpMonth', /(exp|valid).*(month|mm\b|mois)|(month|mois).*(exp|valid)|cc.?month|expmonth/i],
+        ['ccExpYear', /(exp|valid).*(year|yy|aa\b|ann[ée]e)|(year|ann[ée]e).*(exp|valid)|cc.?year|expyear/i],
+        ['ccExp', /expir|exp.?date|mm\s*\/\s*(yy|aa)|date.?d.?exp|validit[ée]|cc.?exp/i],
+        ['ccNumber', /card.?(number|no\b|num)|cc.?num|cardnumber|num[ée]ro.?(de.?)?(la.?)?carte|credit.?card|^cc$/i],
+        ['ccName', /(card|cc).?(holder|name|owner)|name.?on.?card|titulaire|nom.?(sur|du.?titulaire)/i],
+        ['email', /e.?mail|courriel/i],
+        ['tel', /phone|t[ée]l[ée]phone|mobile|portable|\btel\b/i],
+        ['given', /first.?name|given.?name|pr[ée]nom|fname/i],
+        ['family', /last.?name|family.?name|surname|nom.?de.?famille|lname|^nom$/i],
+        ['org', /company|organi[sz]ation|soci[ée]t[ée]|entreprise/i],
+        ['street2', /address.?(line)?.?2|(ligne|line).?2|addr2|compl[ée]ment|appartement|b[aâ]timent|\bapt\b/i],
+        ['postal', /zip|postal|post.?code|code.?postal|\bcp\b/i],
+        ['city', /city|ville|town|locality|commune/i],
+        ['region', /state|r[ée]gion|province|county|d[ée]partement/i],
+        ['country', /country|pays/i],
+        ['street', /address|adresse|street|\brue\b|addr|line.?1/i],
+        ['name', /full.?name|^name$|your.?name|nom.?complet/i],
+      ];
+      function kindOf(el) {
+        if (!(el instanceof HTMLInputElement || el instanceof HTMLSelectElement) || el.disabled) return null;
+        if (el instanceof HTMLInputElement && !/^(text|email|tel|number|search|)$/.test(el.type)) return null;
+        const toks = (el.getAttribute('autocomplete') || '').toLowerCase().split(/\s+/);
+        for (const t of toks.reverse()) if (AC[t]) return AC[t];
+        if (el.type === 'email') return 'email';
+        if (el.type === 'tel') return 'tel';
+        const lab = el.labels && el.labels[0] ? el.labels[0].textContent : '';
+        // chaque indice testé à part (une règle « ^nom$ » doit pouvoir viser le seul nom du champ)
+        const parts = [el.name, el.id, el.getAttribute('placeholder'), el.getAttribute('aria-label'), lab].map((x) => (x || '').trim()).filter(Boolean);
+        if (!parts.length || parts.some((x) => /search|recherche|coupon|promo|captcha/i.test(x))) return null;
+        for (const [k, re] of RULES) if (parts.some((x) => re.test(x))) return k;
+        return null;
+      }
+      const isCardKind = (k) => k && k.startsWith('cc');
+      const fieldsIn = (scope) => [...scope.querySelectorAll('input, select')].filter((i) => visible(i) && !i.disabled && !i.readOnly);
+      function setSelect(sel, candidates) {
+        const want = candidates.filter((c) => c !== '' && c != null).map((c) => String(c).toLowerCase());
+        const opt = [...sel.options].find((o) => want.includes(o.value.toLowerCase()) || want.includes(o.text.trim().toLowerCase()));
+        if (!opt) return;
+        sel.value = opt.value;
+        sel.dispatchEvent(new Event('input', { bubbles: true }));
+        sel.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+      function fillForm(scope, r, card) {
+        filledAt = Date.now();
+        const pad = (n) => String(n).padStart(2, '0');
+        const all = fieldsIn(scope);
+        const hasGiven = all.some((i) => kindOf(i) === 'given');
+        for (const el of all) {
+          const k = kindOf(el);
+          if (!k || isCardKind(k) !== card || k === 'ccCsc') continue;
+          if (el.value && el !== document.activeElement && el.tagName === 'INPUT') continue; // ne remplace pas ce qui est déjà tapé
+          let v;
+          if (k === 'ccExp') v = `${pad(r.ccExpMonth)}/${String(r.ccExpYear).slice(-2)}`;
+          else if (k === 'ccExpMonth') v = el.tagName === 'SELECT' ? null : pad(r.ccExpMonth);
+          else if (k === 'ccExpYear') v = el.tagName === 'SELECT' ? null : el.maxLength === 2 ? String(r.ccExpYear).slice(-2) : String(r.ccExpYear);
+          else if (k === 'name' && !card) v = r.name;
+          else if (k === 'family' && !hasGiven) v = r.name; // « Nom » seul : nom complet
+          else v = r[k];
+          if (el.tagName === 'SELECT') {
+            if (k === 'ccExpMonth') setSelect(el, [r.ccExpMonth, pad(r.ccExpMonth)]);
+            else if (k === 'ccExpYear') setSelect(el, [r.ccExpYear, String(r.ccExpYear).slice(-2)]);
+            else if (k === 'country') setSelect(el, [r.countryCode, r.country]);
+            else if (v) setSelect(el, [v]);
+            continue;
+          }
+          if (v) setValue(el, String(v));
+        }
+        closeMenu();
+      }
+      async function openAutofillMenu(el, k) {
+        const kind = isCardKind(k) ? 'card' : 'address';
+        const list = await ipcRenderer.invoke('af:query', kind).catch(() => []);
+        if (!list || !list.length || document.activeElement !== el) return;
+        const m = menuShell(el, kind === 'card' ? T('Héon — cartes') : T('Héon — adresses'));
+        for (const a of list.slice(0, 5))
+          m.box.append(menuItem(kind === 'card' ? '💳' : '🏠', a.title, a.sub, '', async () => {
+            const r = await ipcRenderer.invoke('af:fill', kind, a.id).catch(() => null);
+            if (r) fillForm(scopeOf(el), r, kind === 'card');
+            else closeMenu();
+          }));
+        m.show();
+      }
+      // formulaire envoyé : Héon propose d'enregistrer une carte ou une adresse nouvelle
+      let afSent = '';
+      function captureAutofill(scope) {
+        const vals = {};
+        for (const el of fieldsIn(scope || document)) {
+          const k = kindOf(el);
+          if (!k || k === 'ccCsc' || !el.value) continue;
+          if (!vals[k]) vals[k] = el.tagName === 'SELECT' ? (el.selectedOptions[0] ? (k === 'country' ? el.selectedOptions[0].text : el.value) : '') : el.value;
+        }
+        let d = null;
+        if (vals.ccNumber && vals.ccNumber.replace(/\D/g, '').length >= 12) {
+          let mo = vals.ccExpMonth, yr = vals.ccExpYear;
+          if (vals.ccExp) { const m = /(\d{1,2})\s*[\/\-. ]\s*(\d{2,4})/.exec(vals.ccExp); if (m) { mo = m[1]; yr = m[2]; } }
+          d = { kind: 'card', ccNumber: vals.ccNumber, ccName: vals.ccName || '', ccExpMonth: mo || '', ccExpYear: yr || '' };
+        } else if (vals.street && (vals.postal || vals.city)) d = Object.assign({ kind: 'address' }, vals);
+        if (!d) return;
+        const key = JSON.stringify(d);
+        if (key === afSent) return;
+        afSent = key;
+        ipcRenderer.send('af:captured', d);
+      }
+
+      // auto-test de Héon (copie de test seulement) : accès au remplissage depuis le monde « heon »
+      if ((window.__HEON || {}).selftest)
+        window.__heonTest = {
+          async fillFirst(kind) {
+            const l = await ipcRenderer.invoke('af:query', kind).catch(() => []);
+            if (!l || !l.length) return 'empty';
+            const r = await ipcRenderer.invoke('af:fill', kind, l[0].id).catch(() => null);
+            if (!r) return 'refused';
+            fillForm(document, r, kind === 'card');
+            return 'ok';
+          },
+          capture() { captureAutofill(document); },
+          kinds() { return [...document.querySelectorAll('input, select')].map((i) => (i.name || i.id) + '=' + kindOf(i)).join(','); },
+        };
+
       const onFocus = async (e) => {
         if (Date.now() - filledAt < 1500) return;
         const el = e.composedPath()[0];
+        if (el instanceof HTMLSelectElement) return;
         if (!(el instanceof HTMLInputElement) || el.readOnly || el.disabled) return;
         if (isNewPw(el)) {
           if (!el.value || el.value === generated) openGenMenu(el);
           return;
         }
         const relevant = isPw(el) || (isUserish(el) && (pwFieldFor(el) || /username|email/.test(el.autocomplete || '')));
-        if (!relevant || el.autocomplete === 'new-password') return;
+        if (!relevant) {
+          const k = kindOf(el);
+          if (k && k !== 'ccCsc' && !el.value) openAutofillMenu(el, k);
+          return;
+        }
+        if (el.autocomplete === 'new-password') return;
         const list = await query();
         if (list && list.length && document.activeElement && (document.activeElement === el || el.getRootNode().activeElement === el)) openMenu(el, list);
       };

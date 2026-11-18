@@ -104,5 +104,66 @@ enum SelfTest {
         await wait(0.4)
         a.reopenTab(); await wait(0.6)
         check(s.state.allTabIds.count == n0, "⇧⌘T rouvre l'onglet fermé")
+
+        // 10. ⇧⌘T après ⌘W sur un onglet épinglé : il est réaffiché
+        c.open(page("<title>pin2</title>")); await wait(0.6)
+        let tp2 = c.activeTab ?? ""
+        s.togglePin(tp2)
+        c.close(tp2); await wait(0.4)
+        a.reopenTab(); await wait(0.5)
+        check(c.activeTab == tp2, "⇧⌘T réaffiche un épinglé fermé", "actif=\(c.activeTab ?? "-")")
+        s.togglePin(tp2)
+
+        // 11. fichier local ouvert dans un onglet
+        let f = Paths.file("selftest-local.html")
+        try? "<title>fichier local</title><p>ok</p>".write(to: f, atomically: true, encoding: .utf8)
+        c.open(f.absoluteString); await wait(1.2)
+        check(c.activeWebView?.title == "fichier local", "fichier local affiché", "titre=\(c.activeWebView?.title ?? "-")")
+
+        // 12. remplissage auto d'une adresse (formulaire en HTTPS simulé, données fictives)
+        var adr = AddressCard()
+        adr.given = "Jean"; adr.family = "Test"; adr.email = "jean@example.com"
+        adr.street = "1 rue de la Paix"; adr.postal = "75002"; adr.city = "Paris"; adr.country = "France"
+        Autofill.shared.upsertAddress(adr)
+        c.open("about:blank"); await wait(0.6)
+        let form = """
+        <title>form</title><form id=f onsubmit="return false">
+        <input name=prenom placeholder="Prénom"><input name=nom placeholder="Nom"><input type=email name=email>
+        <input name=adresse placeholder="Adresse"><input name=adresse2 placeholder="Adresse ligne 2"><input name=code_postal><input name=ville>
+        <select name=pays><option value="">—</option><option value="BE">Belgique</option><option value="FR">France</option></select>
+        <input name=cardnumber placeholder="Numéro de carte"><input name=exp placeholder="MM / AA"><input name=cvc>
+        <button type=submit>Valider</button></form>
+        """
+        guard let v = c.activeWebView else { check(false, "formulaire : vue"); return }
+        v.loadHTMLString(form, baseURL: URL(string: "https://heon.test/checkout"))
+        await wait(1.5)
+        let world = WKContentWorld.world(name: "heon")
+        let kinds = (try? await v.callAsyncJavaScript("return window.__heonTest ? __heonTest.kinds() : 'absent'", contentWorld: world)) as? String ?? "-"
+        check(kinds.contains("prenom=given") && kinds.contains("nom=family") && kinds.contains("adresse2=street2") && kinds.contains("cardnumber=ccNumber")
+              && kinds.contains("exp=ccExp") && kinds.contains("cvc=ccCsc"), "champs d'adresse et de carte reconnus", kinds)
+        _ = try? await v.callAsyncJavaScript("document.querySelector('[name=prenom]').focus()", contentWorld: .page)
+        await wait(0.8)
+        let menu = (try? await v.callAsyncJavaScript("return !!document.querySelector('arco-pw')", contentWorld: .page)) as? Bool ?? false
+        check(menu, "menu des adresses au clic dans un champ")
+        let r = (try? await v.callAsyncJavaScript("return await __heonTest.fillFirst('address')", contentWorld: world)) as? String ?? "-"
+        let vals = (try? await v.callAsyncJavaScript(
+            "return ['prenom','nom','email','adresse','code_postal','ville','pays','cardnumber'].map(n => document.querySelector('[name='+n+']').value).join('|')",
+            contentWorld: .page)) as? String ?? "-"
+        check(r == "ok" && vals == "Jean|Test|jean@example.com|1 rue de la Paix|75002|Paris|FR|", "adresse remplie (sans toucher la carte)", "\(r) \(vals)")
+        // une nouvelle adresse tapée puis envoyée est proposée à l'enregistrement
+        _ = try? await v.callAsyncJavaScript("""
+            const set = (n, x) => { document.querySelector('[name=' + n + ']').value = x; };
+            set('prenom', 'Marie'); set('nom', 'Autre'); set('adresse', '5 avenue Foch'); set('code_postal', '69006'); set('ville', 'Lyon');
+            document.querySelector('button').click();
+            """, contentWorld: .page)
+        await wait(1)
+        check(Autofill.shared.addresses.contains { $0.street == "5 avenue Foch" && $0.given == "Marie" }, "nouvelle adresse enregistrée après envoi",
+              "\(Autofill.shared.addresses.map(\.street))")
+
+        // 13. liste de lecture (avec copie hors ligne)
+        a.addToReadingList(); await wait(1.5)
+        let item = ReadingList.shared.items.first
+        check(item?.url == "https://heon.test/checkout" && item.flatMap { ReadingList.shared.offlineURL($0) } != nil, "liste de lecture + copie hors ligne",
+              "\(ReadingList.shared.items.map(\.url))")
     }
 }

@@ -161,7 +161,7 @@ final class WebEngine: NSObject {
         let v = HeonWebView(frame: .zero, configuration: makeConfiguration(spaceId: spaceId, hold: hold))
         register(v, id: id, spaceId: spaceId)
         if hold { v.setAllMediaPlaybackSuspended(true) }
-        if load, let u = URL(string: tab.url), tab.url != "about:blank" { v.load(URLRequest(url: u)) }
+        if load, let u = URL(string: tab.url), tab.url != "about:blank" { v.heonLoad(u) }
         return v
     }
 
@@ -481,6 +481,8 @@ extension WebEngine: WKNavigationDelegate {
         runtime(v.tabId).findMatches = 0
         // zoom mémorisé par site
         if let u = v.url?.absoluteString { v.pageZoom = pow(1.2, Store.shared.zoomLevel(for: u)) }
+        // son coupé pour toujours sur ce site
+        if let u = v.url?.absoluteString, Store.shared.addons.isMuted(URLs.hostOf(u)), !runtime(v.tabId).muted { setMuted(v.tabId, true) }
         host?.tabDidUpdate(v.tabId)
     }
 
@@ -683,6 +685,18 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
             replyHandler(nil, nil)
         case "pw:generate":
             replyHandler(strongPassword(), nil)
+        // remplissage auto des adresses et cartes (jamais en navigation privée ; cartes en HTTPS seulement)
+        case "af:query":
+            guard !v.privateMode, let kind = args.first as? String else { return replyHandler([], nil) }
+            replyHandler(Autofill.shared.query(kind: kind, secure: Passwords.allowed(originString)), nil)
+        case "af:fill":
+            guard !v.privateMode, let kind = args.first as? String, let id = args.dropFirst().first as? String else { return replyHandler(nil, nil) }
+            Autofill.shared.fill(kind: kind, id: id, secure: Passwords.allowed(originString), host: origin.host) { replyHandler($0, nil) }
+        case "af:captured":
+            if !v.privateMode, let d = args.first as? [String: Any] {
+                Autofill.shared.captured(d, secure: Passwords.allowed(originString), window: v.window)
+            }
+            replyHandler(nil, nil)
         case "ext:install-from-store-page":
             guard frame.isMainFrame, origin.host == "chromewebstore.google.com", let id = args.first as? String else { return replyHandler(["error": "refusé"], nil) }
             Task { @MainActor in
