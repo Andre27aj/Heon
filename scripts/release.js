@@ -33,6 +33,11 @@ function bump(v, how) {
 function main() {
   const [how = 'patch', notesArg] = process.argv.slice(2);
   if (!fs.existsSync(KEY)) throw new Error(`Clé de signature introuvable : ${KEY}`);
+  // garde-fou : on ne publie que depuis master, sans modifications en cours (sinon une branche d'essai
+  // — ex. « chromium » — partirait chez tout le monde)
+  const branch = shOut('git', ['branch', '--show-current']).trim();
+  if (branch !== 'master') throw new Error(`Publication refusée : branche « ${branch} » (seulement depuis master).`);
+  if (shOut('git', ['status', '--porcelain', '--untracked-files=no']).trim()) throw new Error('Publication refusée : modifications non commitées.');
 
   const pkgFile = path.join(ROOT, 'package.json');
   const pkg = JSON.parse(fs.readFileSync(pkgFile, 'utf8'));
@@ -96,12 +101,17 @@ function main() {
     notesArg ||
     `Héon ${version}\n\n**Installer** : télécharge \`Heon-${arch}.dmg\`, ouvre-le et glisse Héon dans Applications (voir le mode d’emploi du dépôt pour le premier lancement).\nLes versions déjà installées se mettent à jour toutes seules.`;
   // connexion lente : GitHub coupe parfois l'envoi (HTTP 408) — jusqu'à 3 essais
+  let existed = false;
+  try { shOut('gh', ['release', 'view', `v${version}`, '--repo', PUBLIC_REPO]); existed = true; } catch (_) { /* nouvelle version */ }
+  if (existed) throw new Error(`v${version} existe déjà sur ${PUBLIC_REPO} : publication arrêtée.`);
   for (let attempt = 1; ; attempt++) {
     try {
       sh('gh', ['release', 'create', `v${version}`, '--repo', PUBLIC_REPO, '--title', `Héon ${version}`, '--notes', notes, dmg, zip, `${zip}.sig`]);
       break;
     } catch (e) {
       if (attempt >= 3) throw e;
+      // version déjà publiée : on s'arrête (ne jamais supprimer une release existante)
+      if (attempt === 1 && existed) throw new Error(`v${version} existe déjà sur ${PUBLIC_REPO} : publication arrêtée.`);
       console.warn(`  envoi interrompu (essai ${attempt}/3), nouvel essai…`);
       try {
         shOut('gh', ['release', 'delete', `v${version}`, '--repo', PUBLIC_REPO, '--yes', '--cleanup-tag']);
