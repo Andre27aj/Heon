@@ -376,7 +376,7 @@ final class Peek: NSPanel, WKNavigationDelegate {
         return m == .command && (e.charactersIgnoringModifiers?.lowercased() == "o" || e.keyCode == 36)
     }
     override func close() {
-        webView.stopLoading()
+        webView.silence()
         super.close()
         if Peek.current === self { Peek.current = nil }
     }
@@ -438,7 +438,7 @@ final class LittleWindow: NSPanel {
         webView.load(URLRequest(url: url))
         center()
     }
-    override func close() { webView.stopLoading(); super.close(); LittleWindow.all.removeAll { $0 === self } }
+    override func close() { webView.silence(); super.close(); LittleWindow.all.removeAll { $0 === self } }
     override func cancelOperation(_ sender: Any?) { close() }
     /// ⌘O : la page passe dans un onglet de l'espace actuel.
     override func performKeyEquivalent(with e: NSEvent) -> Bool {
@@ -523,7 +523,7 @@ final class Prerender {
     }
     func cancel() {
         expiry?.cancel()
-        view?.stopLoading()
+        view?.silence()
         view = nil
         url = ""
     }

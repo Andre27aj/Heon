@@ -45,6 +45,16 @@ protocol WebHost: AnyObject {
 }
 
 final class HeonWebView: WKWebView {
+    /// Page fermée : le son s'arrête tout de suite, même si la vue reste encore un instant en mémoire
+    /// ou si la vidéo était passée en image dans l'image (elle aussi fermée) — médias coupés puis page vidée.
+    func silence() {
+        closeAllMediaPresentations {}
+        pauseAllMediaPlayback {}
+        setAllMediaPlaybackSuspended(true)
+        stopLoading()
+        loadHTMLString("", baseURL: nil)
+    }
+
     var tabId: String = ""
     var privateMode = false
     var frames: [WKFrameInfo] = []
@@ -249,6 +259,7 @@ final class WebEngine: NSObject {
         ExtEvents.closed(id)
         observers[id] = nil
         v.stopLoading()
+        v.silence()
         v.navigationDelegate = nil
         v.uiDelegate = nil
         v.configuration.userContentController.removeAllScriptMessageHandlers()
