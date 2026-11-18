@@ -294,9 +294,11 @@ struct OverlayLayer: View {
                 if isCommand, case .command(let edit) = model.overlay {
                     Color.black.opacity(0.16).ignoresSafeArea().onTapGesture { model.overlay = .none }
                         .transition(.opacity)
+                    // haut de la barre à ~22 % de la hauteur (comme Arc / Spotlight), quelle que soit la longueur de la liste
                     CommandBar(editURL: edit)
                         .frame(width: min(680, geo.size.width - sidebarW - 40))
-                        .position(x: contentCenter, y: min(240, geo.size.height * 0.28))
+                        .frame(width: geo.size.width - sidebarW, height: geo.size.height * 0.8, alignment: .top)
+                        .offset(x: sidebarW, y: max(56, geo.size.height * 0.2))
                         .transition(.asymmetric(insertion: .scale(scale: 0.96).combined(with: .opacity), removal: .opacity))
                 }
                 if model.overlay == .switcher {

@@ -24,6 +24,7 @@ struct CommandBar: View {
     let editURL: Bool
     @State private var query = ""
     @State private var selected = 0
+    @State private var listHeight: CGFloat = 0
     @State private var completion: Search.Completion?
 
     var mode: String { editURL ? (store.tab(model.activeId) == nil ? "new" : "edit") : (model.splitPicker ? "split" : "new") }
@@ -69,8 +70,11 @@ struct CommandBar: View {
                             }
                         }
                         .padding(6)
+                        .background(GeometryReader { g in Color.clear.preference(key: ListHeight.self, value: g.size.height) })
                     }
-                    .frame(maxHeight: 420)
+                    // hauteur de la liste = son contenu (max 420) : plus de grand vide sous les résultats
+                    .frame(height: min(420, listHeight > 0 ? listHeight : 420))
+                    .onPreferenceChange(ListHeight.self) { listHeight = $0 }
                     .onChange(of: selected) { proxy.scrollTo(selected); speculate(items) }
                     .onChange(of: query) { speculate(items) }
                 }
@@ -349,4 +353,9 @@ struct SwitcherView: View {
         .fixedSize(horizontal: model.switcherIds.count < 5, vertical: true)
         .background(RoundedRectangle(cornerRadius: 18).fill(.regularMaterial).shadow(color: .black.opacity(0.3), radius: 30, y: 10))
     }
+}
+
+private struct ListHeight: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
 }
