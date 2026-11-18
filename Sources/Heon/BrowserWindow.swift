@@ -418,6 +418,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         }
         if store.state.isPinnedLike(id) {
             // un onglet épinglé n'est pas fermé : il est mis en veille et revient à son adresse
+            store.noteSlept(id)
             panes[id]?.removeFromSuperview(); panes[id] = nil
             engine.destroy(id)
             if let p = store.tab(id)?.pinnedUrl { store.update(id) { $0.url = p } }

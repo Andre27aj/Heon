@@ -14,6 +14,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WebHost, NSMenuDelegat
     var engine: WebEngine { WebEngine.shared }
     private var timers: [Timer] = []
     private var keyMonitor: Any?
+    private var sourceWindows: [NSWindow] = []
     private var memory: DispatchSourceMemoryPressure?
     private var pendingURLs: [URL] = []
     private var launched = false
@@ -376,6 +377,68 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WebHost, NSMenuDelegat
             }
         }
     }
+    // MARK: fonctions de base d'un navigateur
+    /// ⌘G / ⇧⌘G : résultat suivant / précédent de la recherche dans la page.
+    @objc func findNext() { findStep(backwards: false) }
+    @objc func findPrevious() { findStep(backwards: true) }
+    func findStep(backwards: Bool) {
+        let c = main
+        guard let v = c.activeWebView, !c.model.findText.isEmpty else { find(); return }
+        c.model.findVisible = true
+        let f = WKFindConfiguration()
+        f.backwards = backwards
+        f.wraps = true
+        f.caseSensitive = false
+        v.find(c.model.findText, configuration: f) { _ in }
+    }
+    /// ⌘E : la sélection devient le texte recherché.
+    @objc func useSelectionForFind() {
+        let c = main
+        c.activeWebView?.evaluateJavaScript("String(getSelection() || '').trim().slice(0, 300)") { r, _ in
+            guard let s = r as? String, !s.isEmpty else { return }
+            c.model.findText = s
+            c.model.findVisible = true
+        }
+    }
+    /// ⌘. : arrêter le chargement.
+    @objc func stopLoading() { main.activeWebView?.stopLoading() }
+    /// Couper / réactiver le son de l'onglet actif.
+    @objc func toggleMuteTab() {
+        guard let id = main.activeTab else { return }
+        let m = !engine.runtime(id).muted
+        engine.setMuted(id, m)
+        main.model.toast = m ? T("Son coupé") : T("Son réactivé")
+        clearToastLater()
+    }
+    @objc func duplicateTab() {
+        guard let id = main.activeTab, let t = store.tab(id) else { return }
+        main.open(t.url, background: false, after: id)
+    }
+    /// ⌥⌘U : code source de la page, dans une fenêtre à part (recherche ⌘F dedans).
+    @objc func viewSource() {
+        guard let v = main.activeWebView else { return }
+        let title = v.url?.absoluteString ?? (v.title ?? "")
+        v.evaluateJavaScript("(document.doctype ? new XMLSerializer().serializeToString(document.doctype) + '\\n' : '') + document.documentElement.outerHTML") { r, _ in
+            guard let src = r as? String else { return }
+            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 700), styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
+            w.title = T("Source : {0}", title)
+            w.isReleasedWhenClosed = false
+            let scroll = NSTextView.scrollableTextView()
+            let tv = scroll.documentView as! NSTextView
+            tv.isEditable = false
+            tv.isRichText = false
+            tv.usesFindBar = true
+            tv.isIncrementalSearchingEnabled = true
+            tv.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
+            tv.textContainerInset = NSSize(width: 8, height: 8)
+            tv.string = src
+            w.contentView = scroll
+            w.center()
+            w.makeKeyAndOrderFront(nil)
+            self.sourceWindows.append(w)
+            self.sourceWindows.removeAll { !$0.isVisible && $0 !== w }
+        }
+    }
     private final class PopupHandler: NSObject {
         let onChange: (Int) -> Void
         init(_ f: @escaping (Int) -> Void) { onChange = f }
@@ -633,6 +696,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WebHost, NSMenuDelegat
                 if mods == .command { self.selectTab(n); return nil }
                 if mods == .control { self.selectSpace(n); return nil }
             }
+            // ⇧⌘] / ⇧⌘[ : onglet suivant / précédent (comme Safari et Chrome), en plus de ⌥⌘↓ / ⌥⌘↑
+            if mods == [.command, .shift], e.window is HeonWindow, e.keyCode == 30 || e.keyCode == 33 {
+                self.cycleTab(e.keyCode == 30 ? 1 : -1)
+                return nil
+            }
             // Échap ferme la barre de commande
             if e.keyCode == 53, let c = self.focused, e.window === c.window, c.model.overlay != .none { c.model.overlay = .none; return nil }
             return e
@@ -770,7 +838,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WebHost, NSMenuDelegat
             plain(T("Tout sélectionner"), #selector(NSText.selectAll(_:)), "a"),
             sep(),
             item(T("Rechercher dans la page"), "CmdOrCtrl+F", "find", #selector(find)),
+            item(T("Résultat suivant"), "CmdOrCtrl+G", "find-next", #selector(findNext)),
+            item(T("Résultat précédent"), "CmdOrCtrl+Shift+G", "find-previous", #selector(findPrevious)),
+            item(T("Rechercher la sélection"), "CmdOrCtrl+E", "find-selection", #selector(useSelectionForFind)),
             item(T("Copier le lien"), "CmdOrCtrl+Shift+C", "copy-url", #selector(copyURL)),
+            sep(),
+            { let i = NSMenuItem(title: T("Orthographe et grammaire"), action: nil, keyEquivalent: ""); let s = NSMenu()
+              s.addItem(plain(T("Afficher l’orthographe et la grammaire"), #selector(NSText.showGuessPanel(_:)), ":"))
+              s.addItem(plain(T("Vérifier le document maintenant"), #selector(NSText.checkSpelling(_:)), ";"))
+              s.addItem(.separator())
+              s.addItem(plain(T("Vérifier l’orthographe lors de la frappe"), #selector(NSTextView.toggleContinuousSpellChecking(_:))))
+              s.addItem(plain(T("Vérifier la grammaire avec l’orthographe"), #selector(NSTextView.toggleGrammarChecking(_:))))
+              s.addItem(plain(T("Corriger l’orthographe automatiquement"), #selector(NSTextView.toggleAutomaticSpellingCorrection(_:))))
+              i.submenu = s; return i }(),
+            { let i = NSMenuItem(title: T("Parole"), action: nil, keyEquivalent: ""); let s = NSMenu()
+              s.addItem(plain(T("Commencer la lecture"), #selector(NSTextView.startSpeaking(_:))))
+              s.addItem(plain(T("Arrêter la lecture"), #selector(NSTextView.stopSpeaking(_:))))
+              i.submenu = s; return i }(),
             sep(),
             plain(T("Emoji et symboles"), #selector(NSApplication.orderFrontCharacterPalette(_:)), " ", [.command, .control]),
         ]}
@@ -784,6 +868,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WebHost, NSMenuDelegat
             sep(),
             item(T("Recharger"), "CmdOrCtrl+R", "reload", #selector(reload)),
             item(T("Recharger sans cache"), "CmdOrCtrl+Shift+R", "hard-reload", #selector(hardReload)),
+            item(T("Arrêter le chargement"), "CmdOrCtrl+.", "stop", #selector(stopLoading)),
             sep(),
             item(T("Zoom avant"), "CmdOrCtrl+=", "zoom-in", #selector(zoomIn)),
             item(T("Zoom arrière"), "CmdOrCtrl+-", "zoom-out", #selector(zoomOut)),
@@ -791,6 +876,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WebHost, NSMenuDelegat
             sep(),
             plain(T("Plein écran"), #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control]),
             item(T("Outils de développement"), "Alt+CmdOrCtrl+I", "devtools", #selector(devTools)),
+            item(T("Code source de la page"), "Alt+CmdOrCtrl+U", "view-source", #selector(viewSource)),
         ]}
         section(T("Historique")) {[
             item(T("Précédent"), "CmdOrCtrl+[", "back", #selector(goBack)),
@@ -804,6 +890,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WebHost, NSMenuDelegat
             item(T("Épingler / désépingler"), "CmdOrCtrl+D", "pin", #selector(togglePin)),
             item(T("Onglet suivant"), "Alt+CmdOrCtrl+Down", "next-tab", #selector(nextTab)),
             item(T("Onglet précédent"), "Alt+CmdOrCtrl+Up", "prev-tab", #selector(prevTab)),
+            item(T("Dupliquer l’onglet"), nil, "duplicate-tab", #selector(duplicateTab)),
+            item(T("Couper / réactiver le son de l’onglet"), "Ctrl+M", "mute-tab", #selector(toggleMuteTab)),
             sep(),
             item(T("Espace suivant"), "Alt+CmdOrCtrl+Right", "next-space", #selector(nextSpace)),
             item(T("Espace précédent"), "Alt+CmdOrCtrl+Left", "prev-space", #selector(prevSpace)),
@@ -812,6 +900,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WebHost, NSMenuDelegat
         let wm = NSMenu(title: T("Fenêtre"))
         wm.addItem(plain(T("Réduire"), #selector(NSWindow.performMiniaturize(_:)), "m"))
         wm.addItem(plain(T("Zoom"), #selector(NSWindow.performZoom(_:))))
+        wm.addItem(.separator())
+        wm.addItem(plain(T("Tout ramener au premier plan"), #selector(NSApplication.arrangeInFront(_:))))
         win.submenu = wm
         m.addItem(win)
         NSApp.windowsMenu = wm

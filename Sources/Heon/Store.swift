@@ -12,8 +12,32 @@ final class Store {
     var state: BrowserState
     var history: [HistoryEntry]
     let rules: SiteRules
-    /// Onglets fermés, pour ⇧⌘T.
-    @ObservationIgnored var closed: [(tab: Tab, loc: Location)] = []
+    /// Onglets fermés, pour ⇧⌘T (gardés d'un lancement à l'autre dans closed-tabs.json, sauf espaces privés).
+    struct ClosedTab: Codable {
+        var tab: Tab
+        var zone: Zone
+        var spaceId: String?
+        var folderId: String?
+        var index: Int
+        var slept = false          // onglet épinglé / favori « fermé » = mis en veille : ⇧⌘T le réaffiche
+        var isPrivate = false
+    }
+    @ObservationIgnored var closed: [ClosedTab] = JSONFile.read([ClosedTab].self, "closed-tabs.json") ?? []
+    private func saveClosed() {
+        if closed.count > 50 { closed.removeFirst(closed.count - 50) }
+        JSONFile.write(closed.filter { !$0.isPrivate }, "closed-tabs.json")
+    }
+    private func closedEntry(_ id: String, slept: Bool) -> ClosedTab? {
+        guard let t = state.tabs[id], let loc = state.locate(id) else { return nil }
+        let priv = state.space(state.spaceOf(id))?.isPrivate ?? false
+        return ClosedTab(tab: t, zone: loc.zone, spaceId: loc.spaceId, folderId: loc.folderId, index: loc.index, slept: slept, isPrivate: priv)
+    }
+    /// ⌘W sur un onglet épinglé ou favori : il reste dans la sidebar (en veille), ⇧⌘T le rouvre.
+    func noteSlept(_ id: String) {
+        guard let e = closedEntry(id, slept: true) else { return }
+        closed.append(e)
+        saveClosed()
+    }
     @ObservationIgnored private let saveLater = Debouncer(0.6)
     @ObservationIgnored private let historyLater = Debouncer(3)
     @ObservationIgnored var onChange: [(BrowserState) -> Void] = []
@@ -73,21 +97,35 @@ final class Store {
     }
 
     func close(_ id: String) {
-        guard let t = state.tabs[id], let loc = state.locate(id) else { return }
-        closed.append((t, loc))
-        if closed.count > 50 { closed.removeFirst() }
+        guard let e = closedEntry(id, slept: false) else { return }
+        closed.append(e)
+        saveClosed()
         mutate { $0.removeTab(id) }
     }
 
-    /// ⇧⌘T : rouvre le dernier onglet fermé à sa place.
+    /// ⇧⌘T : rouvre le dernier onglet fermé à sa place (même après un redémarrage). Un épinglé mis en
+    /// veille est réaffiché. S'il n'y a plus rien, rouvre le dernier onglet archivé.
     func reopen() -> String? {
-        guard let (tab, loc) = closed.popLast() else { return nil }
-        mutate { s in
-            s.tabs[tab.id] = tab
-            let ok = s.moveTab(tab.id, to: Target(zone: loc.zone, spaceId: loc.spaceId, folderId: loc.folderId, index: loc.index))
-            if !ok { s.spaces[s.spaceIndex(s.activeSpaceId) ?? 0].today.insert(tab.id, at: 0) }
+        while let e = closed.popLast() {
+            saveClosed()
+            if e.slept {
+                if state.tabs[e.tab.id] != nil { return e.tab.id }
+                continue
+            }
+            if state.tabs[e.tab.id] != nil { continue } // déjà rouvert autrement
+            var tab = e.tab
+            tab.lastActive = nowMs()
+            mutate { s in
+                s.tabs[tab.id] = tab
+                let ok = s.moveTab(tab.id, to: Target(zone: e.zone, spaceId: e.spaceId, folderId: e.folderId, index: e.index))
+                if !ok { s.spaces[s.spaceIndex(s.activeSpaceId) ?? 0].today.insert(tab.id, at: 0) }
+            }
+            return tab.id
         }
-        return tab.id
+        guard let a = state.archive.first else { return nil }
+        let id = createTab(url: a.url, title: a.title, spaceId: state.activeSpaceId)
+        mutate { $0.archive.removeFirst() }
+        return id
     }
 
     func update(_ id: String, _ f: (inout Tab) -> Void) {
