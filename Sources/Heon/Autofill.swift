@@ -172,7 +172,7 @@ struct AutofillView: View {
         let _ = tick
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                Section(title: T("Adresses")) {
+                Section(title: T("Adresses"), icon: "house") {
                     Text(T("Proposées dans les formulaires (livraison, inscription…). Héon propose aussi d’enregistrer une adresse tapée dans un formulaire.")).font(.caption).foregroundStyle(.secondary)
                     ForEach(af.addresses) { a in
                         HStack {
@@ -187,7 +187,7 @@ struct AutofillView: View {
                     }
                     Button(T("Ajouter une adresse…")) { editingAddress = AddressCard() }
                 }
-                Section(title: T("Cartes bancaires")) {
+                Section(title: T("Cartes bancaires"), icon: "creditcard") {
                     Text(T("Numéro chiffré sur ce Mac ; Touch ID demandé à chaque remplissage, seulement sur les sites en HTTPS. Le cryptogramme n’est jamais enregistré.")).font(.caption).foregroundStyle(.secondary)
                     ForEach(af.cards) { c in
                         HStack {

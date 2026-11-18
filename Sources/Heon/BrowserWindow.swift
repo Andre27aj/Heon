@@ -69,6 +69,8 @@ final class WindowModel {
 final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     let model: WindowModel
     let root = RootView()
+    let sidebarHandle = ResizeHandleView()
+    let splitHandle = ResizeHandleView()
     private var backdropHost: NSHostingView<AnyView>!
     private var sidebarHost: NSHostingView<AnyView>!
     private var overlayHost: NSHostingView<AnyView>!
@@ -146,13 +148,13 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         root.addSubview(crashHost)
         root.addSubview(sidebarHost)
         root.addSubview(glow)
+        root.addSubview(sidebarHandle)
+        root.addSubview(splitHandle)
         root.addSubview(overlayHost)
         root.layoutHandler = { [weak self] in self?.layout() }
-        root.sidebarResize = { [weak self] dx in self?.resizeSidebar(dx) }
-        root.handleX = { [weak self] in
-            guard let self, self.sidebarVisible, !self.model.fullscreen else { return nil }
-            return self.sidebarWidth
-        }
+        sidebarHandle.onDrag = { [weak self] _, dx in self?.resizeSidebar(dx) }
+        splitHandle.onDrag = { [weak self] x, _ in self?.resizeSplit(toWindowX: x) }
+        splitHandle.onEnd = { [weak self] in self?.store.mutate { _ in } } // enregistre la proportion
     }
 
     /// Redessine la zone des pages seulement quand ce qui la concerne change (onglet actif, espace, split, sidebar).
@@ -221,8 +223,21 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
                 self.glow.animator().frame = card.insetBy(dx: -6, dy: -6)
             }
         } else { apply() }
+        // poignée du bord de la sidebar (dans la marge entre la sidebar et la page)
+        let showSB = sidebarVisible && !model.fullscreen
+        sidebarHandle.isHidden = !showSB
+        if showSB { sidebarHandle.frame = NSRect(x: sw - 4, y: 0, width: 8, height: b.height) }
         layoutPanes()
         positionTrafficLights()
+    }
+
+    /// Split view : la séparation suit la souris (entre 20 % et 80 %).
+    private func resizeSplit(toWindowX x: CGFloat) {
+        let r = webHost.frame
+        guard store.state.split != nil, r.width > Self.gap * 4 else { return }
+        let ratio = max(0.2, min(0.8, (x - r.minX - Self.gap / 2) / (r.width - Self.gap)))
+        store.touch { $0.split?.ratio = Double(ratio) }
+        layoutPanes()
     }
 
     private func layoutPanes() {
@@ -236,6 +251,13 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
             panes[id]?.frame = r
         }
         for (id, p) in panes { p.focused = shown.count == 2 && id == model.activeId; p.rounded = !model.fullscreen }
+        // poignée de la séparation du split view (dans l'espace entre les deux pages)
+        splitHandle.isHidden = shown.count != 2
+        if shown.count == 2 {
+            let w1 = (r.width - Self.gap) * CGFloat(store.state.split?.ratio ?? 0.5)
+            splitHandle.frame = NSRect(x: webHost.frame.minX + w1 - 2, y: webHost.frame.minY, width: Self.gap + 4, height: webHost.frame.height)
+            root.window?.invalidateCursorRects(for: splitHandle)
+        }
     }
 
     /// Pastilles de la fenêtre centrées dans la rangée du haut de la sidebar (comme Arc / l'ancienne version).
@@ -513,31 +535,44 @@ final class HeonWindow: NSWindow {
     weak var controller: BrowserWindowController?
 }
 
-/// Contenu de la fenêtre : relaie la mise en page et la poignée de redimensionnement de la sidebar.
+/// Contenu de la fenêtre : relaie la mise en page.
 final class RootView: NSView {
     var layoutHandler: (() -> Void)?
-    var sidebarResize: ((CGFloat) -> Void)?
-    var handleX: (() -> CGFloat?)?
-    private var dragX: CGFloat?
     override func layout() { super.layout(); layoutHandler?() }
+}
 
-    private var handleRect: NSRect {
-        guard let x = handleX?() else { return .zero }
-        return NSRect(x: x - 4, y: 0, width: 8, height: bounds.height)
+/// Poignée de redimensionnement (bord de la sidebar, séparation du split view) : une vue posée au-dessus des
+/// pages et de la sidebar, pour que le curseur ⟺ ne soit pas écrasé par celui de la page web ou de SwiftUI.
+final class ResizeHandleView: NSView {
+    var onDrag: ((_ windowX: CGFloat, _ dx: CGFloat) -> Void)?
+    var onEnd: (() -> Void)?
+    private var lastX: CGFloat?
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.cursorUpdate, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
     }
-    override func resetCursorRects() { addCursorRect(handleRect, cursor: .resizeLeftRight) }
-    override func hitTest(_ point: NSPoint) -> NSView? {
-        let p = convert(point, from: superview)
-        if handleRect.contains(p) { return self }
-        return super.hitTest(point)
+    required init?(coder: NSCoder) { fatalError() }
+    override func resetCursorRects() { addCursorRect(bounds, cursor: .resizeLeftRight) }
+    override func cursorUpdate(with event: NSEvent) { NSCursor.resizeLeftRight.set() }
+    override func mouseEntered(with event: NSEvent) { NSCursor.resizeLeftRight.set() }
+    override func mouseExited(with event: NSEvent) { if lastX == nil { NSCursor.arrow.set() } }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func mouseDown(with e: NSEvent) {
+        lastX = e.locationInWindow.x
+        NSCursor.resizeLeftRight.push()
     }
-    override func mouseDown(with e: NSEvent) { dragX = e.locationInWindow.x }
     override func mouseDragged(with e: NSEvent) {
-        guard let x = dragX else { return }
-        sidebarResize?(e.locationInWindow.x - x)
-        dragX = e.locationInWindow.x
+        guard let x = lastX else { return }
+        NSCursor.resizeLeftRight.set()
+        onDrag?(e.locationInWindow.x, e.locationInWindow.x - x)
+        lastX = e.locationInWindow.x
     }
-    override func mouseUp(with e: NSEvent) { dragX = nil; window?.invalidateCursorRects(for: self) }
+    override func mouseUp(with e: NSEvent) {
+        lastX = nil
+        NSCursor.pop()
+        onEnd?()
+        window?.invalidateCursorRects(for: self)
+    }
 }
 
 /// Une page : carte arrondie avec ombre (contour quand elle a le focus en split view).

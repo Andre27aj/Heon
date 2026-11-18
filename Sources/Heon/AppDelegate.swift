@@ -32,6 +32,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WebHost, NSMenuDelegat
     // MARK: lancement
     func applicationDidFinishLaunching(_ n: Notification) {
         SelfTest.runIfAsked()
+        // développement : ouvrir un panneau au lancement (captures de la copie de test)
+        if let p = ProcessInfo.processInfo.environment["HEON_SHOW_PANEL"] {
+            let kinds: [String: PanelKind] = ["settings": .settings, "addons": .addons, "autofill": .autofill, "library": .library]
+            if let k = kinds[p] { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { Panels.show(k) } }
+        }
         I18n.setup(pref: Prefs.lang, dictionaryURL: Paths.resource("en.json"))
         NSApp.setActivationPolicy(.regular)
         engine.host = self

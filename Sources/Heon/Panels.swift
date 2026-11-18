@@ -48,10 +48,13 @@ enum Panels {
         case .space(let id): view = AnyView(SpaceEditor(spaceId: id)); size = NSSize(width: 460, height: 640)
         case .boost(let h): view = AnyView(BoostEditor(host: h)); size = NSSize(width: 560, height: 520)
         }
-        let w = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
+        if case .settings = kind { size = NSSize(width: 780, height: 600) }
+        let w = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled, .closable, .resizable, .miniaturizable, .fullSizeContentView], backing: .buffered, defer: false)
         w.title = kind.title
+        w.titlebarAppearsTransparent = true
         w.isReleasedWhenClosed = false
-        w.contentViewController = NSHostingController(rootView: view.environment(Store.shared).frame(minWidth: 380, minHeight: 300))
+        // même habillage que la fenêtre de Héon : verre translucide teinté par l'espace, interrupteurs à sa couleur
+        w.contentViewController = NSHostingController(rootView: PanelChrome { view }.environment(Store.shared).frame(minWidth: 380, minHeight: 300))
         w.setContentSize(size)
         if let main = AppDelegate.shared.focused?.window { w.setFrameOrigin(NSPoint(x: main.frame.midX - size.width / 2, y: main.frame.midY - size.height / 2)) } else { w.center() }
         NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: w, queue: .main) { _ in open[kind] = nil }
@@ -61,17 +64,63 @@ enum Panels {
     static func close(_ kind: PanelKind) { open[kind]?.close() }
 }
 
-struct Section<C: View>: View {
-    let title: String
+/// Fond des fenêtres secondaires : verre translucide + léger dégradé de la couleur de l'espace actif.
+struct PanelChrome<C: View>: View {
+    @Environment(Store.self) var store
     @ViewBuilder let content: C
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(title).font(.headline)
+        let accent = PanelStyle.accent(store)
+        content
+            .padding(.top, 18) // sous la barre de titre transparente
+            .tint(accent)
+            .toggleStyle(RowSwitch())
+            .focusEffectDisabled()
+            .scrollContentBackground(.hidden)
+            .background {
+                ZStack {
+                    VisualEffect(material: .sidebar)
+                    LinearGradient(colors: [accent.opacity(0.20), accent.opacity(0.05)], startPoint: .topLeading, endPoint: .bottomTrailing)
+                }.ignoresSafeArea()
+            }
+    }
+}
+
+/// Interrupteur aligné à droite de la ligne (comme les Réglages Système), libellé à gauche.
+struct RowSwitch: ToggleStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(alignment: .center, spacing: 12) {
+            configuration.label
+            Spacer(minLength: 8)
+            Toggle("", isOn: configuration.$isOn).toggleStyle(.switch).labelsHidden().controlSize(.small)
+        }
+    }
+}
+
+enum PanelStyle {
+    static func accent(_ store: Store) -> Color {
+        let sp = store.space(store.state.activeSpaceId)
+        return Color(nsColor: NSColor(hex: sp?.color ?? "#8B5CF6"))
+    }
+}
+
+/// Carte de réglages : comme les lignes de la sidebar (coins arrondis, verre clair, liseré fin).
+struct Section<C: View>: View {
+    let title: String
+    var icon: String? = nil
+    @ViewBuilder let content: C
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 7) {
+                if let icon { Image(systemName: icon).font(.system(size: 12, weight: .semibold)).foregroundStyle(.tint) }
+                Text(title).font(.system(size: 13, weight: .semibold))
+            }
             content
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(14)
-        .background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.04)))
+        .padding(16)
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.background.opacity(0.55)))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.primary.opacity(0.08)))
+        .shadow(color: .black.opacity(0.05), radius: 3, y: 1)
     }
 }
 
@@ -84,11 +133,59 @@ struct SettingsView: View {
     @State private var aiKey = ""
     @State private var syncPass = ""
 
+    enum Pane: CaseIterable { case general, tabs, links, calendar, sync, ai, data }
+    @State private var pane = Pane.general
+    private func info(_ p: Pane) -> (title: String, icon: String) {
+        switch p {
+        case .general: return (T("Général"), "gearshape")
+        case .tabs: return (T("Onglets"), "square.on.square")
+        case .links: return (T("Liens des autres apps"), "arrow.up.forward.app")
+        case .calendar: return (T("Agenda en direct"), "calendar")
+        case .sync: return (T("Synchro iCloud (chiffrée)"), "icloud")
+        case .ai: return (T("IA (facultatif)"), "sparkles")
+        case .data: return (T("Données"), "externaldrive")
+        }
+    }
+
     var body: some View {
+        HStack(spacing: 0) {
+            // navigation comme la sidebar de Héon : lignes arrondies, icône + titre
+            VStack(alignment: .leading, spacing: 2) {
+                ForEach(Pane.allCases, id: \.self) { p in
+                    let i = info(p)
+                    let sel = pane == p
+                    HStack(spacing: 9) {
+                        Image(systemName: i.icon).font(.system(size: 13, weight: .medium)).frame(width: 18).foregroundStyle(sel ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
+                        Text(i.title).font(.system(size: 13, weight: sel ? .semibold : .regular)).lineLimit(1)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 10).frame(height: 32)
+                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(sel ? Color.primary.opacity(0.09) : .clear))
+                    .contentShape(Rectangle())
+                    .onTapGesture { withAnimation(.easeOut(duration: 0.15)) { pane = p } }
+                }
+                Spacer()
+                Text("Héon \(appVersion())").font(.caption2).foregroundStyle(.tertiary).padding(.leading, 10)
+            }
+            .padding(10)
+            .frame(width: 210)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    Text(info(pane).title).font(.system(size: 22, weight: .bold)).padding(.bottom, 2)
+                    paneContent
+                }
+                .padding(.horizontal, 22).padding(.vertical, 10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .background(Color.primary.opacity(0.025))
+        }
+    }
+
+    @ViewBuilder var paneContent: some View {
         let s = store.state.settings
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                Section(title: T("Général")) {
+        switch pane {
+        case .general:
+                Section(title: T("Recherche et langue"), icon: "magnifyingglass") {
                     Picker(T("Moteur de recherche"), selection: bind(\.searchEngine)) {
                         ForEach(Engines.all, id: \.key) { Text($0.name).tag($0.key) }
                     }
@@ -104,7 +201,8 @@ struct SettingsView: View {
                     }
                     Button(T("Faire de Héon le navigateur par défaut")) { AppDelegate.shared.makeDefaultBrowser() }
                 }
-                Section(title: T("Onglets")) {
+        case .tabs:
+                Section(title: T("Onglets"), icon: "square.on.square") {
                     HStack {
                         Text(T("Archiver les onglets du jour inactifs après"))
                         Picker("", selection: bind(\.archiveAfterHours)) {
@@ -128,7 +226,8 @@ struct SettingsView: View {
                     Toggle(T("Sons de l’interface"), isOn: bind(\.sounds))
                     Toggle(T("Astuces de raccourcis clavier"), isOn: bind(\.shortcutTips))
                 }
-                Section(title: T("Liens des autres apps")) {
+        case .links:
+                Section(title: T("Liens des autres apps"), icon: "arrow.up.forward.app") {
                     Picker(T("Un lien cliqué dans Mail, Discord… s’ouvre"), selection: bind(\.externalLinks)) {
                         Text(T("dans Little Héon")).tag("little"); Text(T("dans un onglet")).tag("tab")
                     }
@@ -142,14 +241,16 @@ struct SettingsView: View {
                     }
                     Button(T("Ajouter une règle (tel site → tel espace)…")) { addRule() }
                 }
-                Section(title: T("Agenda en direct")) {
+        case .calendar:
+                Section(title: T("Agenda en direct"), icon: "calendar") {
                     Text(T("Colle le lien ICS privé de ton agenda (Google Agenda › Paramètres › « Adresse secrète au format iCal », ou iCloud › Partager › Calendrier public). La prochaine réunion s’affiche en bas de la sidebar, avec « Rejoindre ».")).font(.caption).foregroundStyle(.secondary)
                     HStack {
                         SecureField("https://…/basic.ics", text: $calendar).onAppear { calendar = s.calendarURL }
                         Button(T("Enregistrer")) { store.mutate { $0.settings.calendarURL = calendar.trimmingCharacters(in: .whitespaces) }; LiveCalendar.shared.refresh() }
                     }
                 }
-                Section(title: T("Synchro iCloud (chiffrée)")) {
+        case .sync:
+                Section(title: T("Synchro iCloud (chiffrée)"), icon: "icloud") {
                     Text(T("Tes espaces et onglets sont chiffrés sur ce Mac avec ta phrase secrète, puis déposés dans iCloud Drive. Sur un autre Mac, active la synchro avec la même phrase. Ni Apple ni personne d’autre ne peut les lire.")).font(.caption).foregroundStyle(.secondary)
                     if SyncService.shared.enabled {
                         HStack {
@@ -166,15 +267,28 @@ struct SettingsView: View {
                         if !SyncService.shared.iCloudAvailable { Text(T("iCloud Drive n’est pas activé sur ce Mac.")).font(.caption).foregroundStyle(.orange) }
                     }
                 }
-                Section(title: T("IA (facultatif)")) {
-                    Text(T("Ranger et renommer les onglets, résumer une page, poser une question dans ⌘T. Rien n’est envoyé tant que ce n’est pas activé, et seulement quand tu le demandes. Clé API Anthropic (console.anthropic.com), gardée dans le trousseau.")).font(.caption).foregroundStyle(.secondary)
+        case .ai:
+                Section(title: T("Fonctions IA"), icon: "sparkles") {
+                    Text(T("Ranger et renommer les onglets, résumer une page, poser une question dans ⌘T. Rien n’est envoyé tant que ce n’est pas activé, et seulement quand tu le demandes.")).font(.caption).foregroundStyle(.secondary)
                     Toggle(T("Activer les fonctions IA"), isOn: bind(\.aiEnabled))
+                }
+                Section(title: T("Compte Claude (API)"), icon: "key") {
+                    HStack(spacing: 8) {
+                        Image(systemName: AI.shared.hasKey ? "checkmark.seal.fill" : "exclamationmark.circle").foregroundStyle(AI.shared.hasKey ? AnyShapeStyle(.tint) : AnyShapeStyle(.orange))
+                        Text(AI.shared.hasKey ? T("Connecté — clé gardée dans le trousseau") : T("Pas encore connecté")).font(.system(size: 13, weight: .medium))
+                    }
                     HStack {
-                        SecureField(AI.shared.hasKey ? T("Clé enregistrée ✓ (en coller une autre pour la remplacer)") : "sk-ant-…", text: $aiKey)
+                        SecureField(AI.shared.hasKey ? T("Coller une autre clé pour la remplacer") : "sk-ant-…", text: $aiKey)
                         Button(T("Enregistrer")) { AI.shared.setKey(aiKey); aiKey = "" }.disabled(aiKey.count < 20)
                     }
+                    HStack {
+                        Button(T("Créer une clé sur la console Anthropic…")) { NSWorkspace.shared.open(URL(string: "https://console.anthropic.com/settings/keys")!) }
+                        Spacer()
+                    }
+                    Text(T("Anthropic n’autorise pas les applications tierces à utiliser un abonnement Claude Pro ou Max : l’IA de Héon passe donc par une clé de l’API Claude, facturée à l’usage.")).font(.caption).foregroundStyle(.secondary)
                 }
-                Section(title: T("Données")) {
+        case .data:
+                Section(title: T("Données"), icon: "externaldrive") {
                     HStack {
                         Button(T("Importer depuis Arc…")) { AppDelegate.shared.importArc() }
                         Button(T("Importer depuis un autre navigateur…")) { AppDelegate.shared.importBrowser() }
@@ -185,8 +299,6 @@ struct SettingsView: View {
                     }
                     Text(T("Version {0} · dossier des données : {1}", appVersion(), Paths.data.path)).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
                 }
-            }
-            .padding(18)
         }
     }
 
@@ -231,7 +343,7 @@ struct AddonsView: View {
         let blocker = Blocker.shared
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                Section(title: T("Addons")) {
+                Section(title: T("Addons"), icon: "puzzlepiece.extension") {
                     toggle("adblock", T("Bloqueur de pubs, traqueurs et bandeaux de cookies"), T("Dans le moteur (WebKit) : rapide, aucun script dans les pages. Clic droit sur une page pour le couper sur un site."))
                     toggle("videoSpeed", T("Vitesse des vidéos"), T("Pastille au survol d’une vidéo ; S plus lent, D plus rapide, R 1× ↔ dernière vitesse. Mémorisée par site."))
                     toggle("ytNoThumbs", T("YouTube sans miniatures"), T("Titres seuls, sans aperçus ni écrans de fin."))
@@ -244,7 +356,7 @@ struct AddonsView: View {
                     toggle("driveMov", T("Aperçu des .mov sur Google Drive"), T("Les vidéos .mov (iPhone, HEVC, ProRes) se lisent directement, même quand Drive affiche « traitement en cours » ou « lecture impossible »."))
                     toggle("autoPip", T("Image dans l’image automatique"), T("La vidéo d’un onglet qu’on quitte continue en petite fenêtre (pas pour les appels visio)."))
                 }
-                Section(title: T("Listes du bloqueur")) {
+                Section(title: T("Listes du bloqueur"), icon: "shield.lefthalf.filled") {
                     Text(T("Téléchargées depuis leurs sources officielles, mises à jour tous les 3 jours.")).font(.caption).foregroundStyle(.secondary)
                     ForEach(["generic", "privacy", "cookies", "regional"], id: \.self) { kind in
                         Text(kindLabel(kind)).font(.subheadline.weight(.semibold)).padding(.top, 4)
@@ -268,13 +380,13 @@ struct AddonsView: View {
                         Text(T("Coupé sur : {0}", store.addons.adblockAllow.joined(separator: ", "))).font(.caption).foregroundStyle(.secondary)
                     }
                 }
-                Section(title: T("Sécurité")) {
+                Section(title: T("Sécurité"), icon: "lock.shield") {
                     toggle("httpsOnly", T("HTTPS uniquement"), T("Les sites sont ouverts en HTTPS ; s’ils ne le proposent pas, Héon prévient avant de continuer en http."))
                     toggle("cleanLinks", T("Liens nettoyés"), T("Les paramètres de pistage (utm_…, fbclid, gclid…) sont retirés des adresses."))
                     toggle("phishing", T("Anti-hameçonnage et malware"), T("Protection de WebKit + listes phishing-filter et URLhaus (mises à jour tous les 2 jours)."))
                     Text(T("Toujours actifs : bac à sable de WebKit pour chaque page, permissions demandées site par site (jamais en http), téléchargements mis en quarantaine macOS, mots de passe chiffrés dans le trousseau.")).font(.caption).foregroundStyle(.secondary)
                 }
-                Section(title: T("Mode sombre des sites")) {
+                Section(title: T("Mode sombre des sites"), icon: "moon") {
                     Toggle(T("Mode sombre pour tous les sites"), isOn: Binding(get: { store.addons.darkAll }, set: { _ in AppDelegate.shared.toggleDarkAll(); tick += 1 }))
                     let sites = store.addons.darkSites.sorted { $0.key < $1.key }
                     ForEach(sites, id: \.key) { k, v in
@@ -282,7 +394,7 @@ struct AddonsView: View {
                             Button { store.addons.darkSites[k] = nil; WebEngine.shared.addonsChanged(); tick += 1 } label: { Image(systemName: "minus.circle") }.buttonStyle(.plain) }
                     }
                 }
-                Section(title: T("Boosts")) {
+                Section(title: T("Boosts"), icon: "paintbrush") {
                     let boosts = store.addons.boosts.keys.sorted()
                     if boosts.isEmpty { Text(T("Clic droit sur une page › « Booster ce site… » pour ajouter ton CSS / JS.")).font(.caption).foregroundStyle(.secondary) }
                     ForEach(boosts, id: \.self) { h in
@@ -305,7 +417,7 @@ struct AddonsView: View {
                 if key == "adblock" { Blocker.shared.reapply() }
                 tick += 1
             }))
-            Text(help).font(.caption).foregroundStyle(.secondary).padding(.leading, 20)
+            Text(help).font(.caption).foregroundStyle(.secondary).padding(.trailing, 56)
         }
     }
 }

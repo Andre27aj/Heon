@@ -52,6 +52,17 @@ enum SelfTest {
         let tb = c.activeTab ?? ""
         a.split(ta, tb); await wait(0.5)
         check(s.state.split != nil, "split view ouvert")
+        // poignée entre les deux pages : visible, au milieu, et la glisser change la proportion
+        await wait(0.3)
+        let wh = c.webHost.frame
+        let hf = c.splitHandle.frame
+        check(!c.splitHandle.isHidden && abs(hf.midX - (wh.minX + (wh.width - BrowserWindowController.gap) * 0.5 + BrowserWindowController.gap / 2)) < 3,
+              "poignée du split view au centre", "cachée=\(c.splitHandle.isHidden) poignée=\(hf) pages=\(wh)")
+        c.splitHandle.onDrag?(wh.minX + wh.width * 0.3, 0); c.splitHandle.onEnd?()
+        await wait(0.2)
+        check(abs((s.state.split?.ratio ?? 0) - 0.3) < 0.03 && abs(c.splitHandle.frame.midX - (wh.minX + wh.width * 0.3)) < 6,
+              "split view redimensionné à la souris", "ratio=\(s.state.split?.ratio ?? -1)")
+        check(!c.sidebarHandle.isHidden == (s.settings.sidebarVisible), "poignée de la sidebar")
         c.close(tb); await wait(0.5)
         check(c.activeTab == ta && s.state.split == nil, "fermer une moitié du split", "actif=\(c.activeTab ?? "-") split=\(s.state.split != nil)")
 

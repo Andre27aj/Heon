@@ -181,11 +181,20 @@ enum DragWatch {
 struct RowDrop: DropDelegate {
     let target: (zone: Zone, spaceId: String?, folderId: String?, index: Int)
     var intoFolder: String? = nil
-    @Binding var indicator: Int // -1 avant, 0 dans, 1 après, 99 rien
+    /// Onglet de la ligne : y déposer un autre onglet (au milieu de la ligne) les ouvre en split view.
+    var splitTab: String? = nil
+    @Binding var indicator: Int // -1 avant, 0 dans, 1 après, 2 split view, 99 rien
     let height: CGFloat
+    /// L'onglet glissé, s'il peut former un split view avec celui de la ligne.
+    private var splitCandidate: String? {
+        guard let t = splitTab, Store.shared.settings.splitView,
+              let d = AppDelegate.shared.focused?.model.draggingTab, d != t, Store.shared.tab(d) != nil else { return nil }
+        return d
+    }
     func dropUpdated(info: DropInfo) -> DropProposal? {
         let y = info.location.y
-        let v = intoFolder != nil && y > height * 0.28 && y < height * 0.72 ? 0 : (y < height / 2 ? -1 : 1)
+        let middle = y > height * 0.28 && y < height * 0.72
+        let v = middle && intoFolder != nil ? 0 : middle && splitCandidate != nil ? 2 : (y < height / 2 ? -1 : 1)
         if v != indicator { withAnimation(.easeOut(duration: 0.12)) { indicator = v } }
         return DropProposal(operation: .move)
     }
@@ -193,6 +202,11 @@ struct RowDrop: DropDelegate {
     func performDrop(info: DropInfo) -> Bool {
         let where_ = indicator
         indicator = 99
+        if where_ == 2, let d = splitCandidate, let t = splitTab {
+            AppDelegate.shared.focused?.model.draggingTab = nil
+            withAnimation(.spring(duration: 0.3)) { AppDelegate.shared.split(t, d) } // la ligne à gauche, l'onglet glissé à droite
+            return true
+        }
         DragPayload.read(info) { s in
             let store = Store.shared
             withAnimation(.spring(duration: 0.3)) {
@@ -495,7 +509,8 @@ struct FavoriteTile: View {
         }
         .help(store.tab(id)?.title ?? "")
         .onDrag { DragPayload.tab(id) }
-        .onDrop(of: [.text], delegate: RowDrop(target: (.fav, nil, nil, index), indicator: $indicator, height: 44))
+        .overlay { if indicator == 2 { SplitDropMark(color: theme.text, radius: 10) } }
+        .onDrop(of: [.text], delegate: RowDrop(target: (.fav, nil, nil, index), splitTab: id, indicator: $indicator, height: 44))
         .contextMenu { TabMenu(id: id) }
     }
 }
@@ -857,7 +872,8 @@ struct TabRow: View {
         .onTapGesture(count: 2) { if zone != .fav { name = store.label(id); renaming = true } }
         .simultaneousGesture(TapGesture().onEnded { click() })
         .onDrag { DragPayload.tab(id) }
-        .onDrop(of: [.text], delegate: RowDrop(target: (zone, spaceId, folderId, index), indicator: $indicator, height: 34))
+        .overlay { if indicator == 2 { SplitDropMark(color: theme.text, radius: 8) } }
+        .onDrop(of: [.text], delegate: RowDrop(target: (zone, spaceId, folderId, index), splitTab: id, indicator: $indicator, height: 34))
         .contextMenu {
             if model.selection.count > 1 && model.selection.contains(id) { MultiTabMenu(ids: Array(model.selection)) }
             else { TabMenu(id: id, rename: { name = store.label(id); renaming = true }) }
@@ -1226,5 +1242,21 @@ struct DownloadsButton: View {
                 withAnimation(.spring(duration: 0.22)) { big = true }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { withAnimation(.spring(duration: 0.35)) { big = false } }
             }
+    }
+}
+
+/// Marque « split view » sur la ligne survolée pendant le glisser d'un onglet : contour + icône des deux moitiés.
+struct SplitDropMark: View {
+    let color: Color
+    let radius: CGFloat
+    var body: some View {
+        RoundedRectangle(cornerRadius: radius)
+            .strokeBorder(color.opacity(0.85), style: StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
+            .overlay(alignment: .trailing) {
+                Image(systemName: "rectangle.split.2x1.fill").font(.system(size: 11, weight: .semibold)).foregroundStyle(color)
+                    .padding(.trailing, 7)
+            }
+            .allowsHitTesting(false)
+            .transition(.opacity)
     }
 }
