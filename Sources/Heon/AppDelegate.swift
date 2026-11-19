@@ -385,6 +385,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WebHost, NSMenuDelegat
     }
     // MARK: fonctions de base d'un navigateur
     /// ⌘G / ⇧⌘G : résultat suivant / précédent de la recherche dans la page.
+    /// Après une recherche dans tous les onglets : la barre de recherche s'ouvre sur le mot, dans l'onglet choisi.
+    func findInTab(_ q: String) {
+        let c = main
+        c.model.findText = ""
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+            c.model.findVisible = true
+            c.model.findText = q
+        }
+    }
     @objc func findNext() { findStep(backwards: false) }
     @objc func findPrevious() { findStep(backwards: true) }
     func findStep(backwards: Bool) {
@@ -475,6 +484,64 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WebHost, NSMenuDelegat
     @objc func showQRCode() {
         guard let v = main.activeWebView, let u = v.url?.absoluteString, u.hasPrefix("http") else { return }
         QRCode.show(url: u, title: v.title ?? u)
+    }
+    /// ⇧⌘H : pointer un élément de la page pour le masquer pour de bon sur ce site.
+    @objc func hideElement() {
+        guard let v = main.activeWebView else { return }
+        engine.emit(v, "hide:pick", [String: Any]())
+    }
+    /// Réafficher ce qui a été masqué sur le site de l'onglet.
+    @objc func showHiddenElements() {
+        guard let u = main.activeWebView?.url?.absoluteString else { return }
+        let h = URLs.hostOf(u)
+        let list = HiddenElements.list(h)
+        let a = NSAlert()
+        if list.isEmpty {
+            a.messageText = T("Rien n’est masqué sur {0}", h)
+            a.informativeText = T("Présentation › Masquer un élément (⇧⌘H), puis clique sur ce qui gêne.")
+            a.runModal(); return
+        }
+        a.messageText = T("{0} élément(s) masqué(s) sur {1}", list.count, h)
+        a.informativeText = list.suffix(12).map { "• " + (($0["label"] as? String)?.nilIfEmpty ?? ($0["selector"] as? String ?? "")) }.joined(separator: "\n")
+        a.addButton(withTitle: T("Réafficher le dernier"))
+        a.addButton(withTitle: T("Tout réafficher"))
+        a.addButton(withTitle: T("Annuler"))
+        switch a.runModal() {
+        case .alertFirstButtonReturn: HiddenElements.remove(host: h, last: true)
+        case .alertSecondButtonReturn: HiddenElements.remove(host: h, last: false)
+        default: break
+        }
+    }
+    /// ⌥⌘F : chercher un mot dans le texte de tous les onglets ouverts.
+    @objc func searchAllTabs() {
+        PageTexts.refreshLive()
+        main.model.commandPrefill = "/"
+        main.model.overlay = .command(editURL: false)
+    }
+    /// Le PDF de l'onglet dans le lecteur de Héon (après « Revenir à l'affichage web »).
+    @objc func openPDFReader() {
+        guard let v = main.activeWebView else { return }
+        PDFReader.webOnly.remove(v.tabId)
+        if engine.runtime(v.tabId).isPDF || v.url?.pathExtension.lowercased() == "pdf" { PDFReader.prepare(v) }
+        else { main.model.toast = T("Cet onglet n’affiche pas un PDF"); clearToastLater(2) }
+    }
+    /// Aide › Rapports de plantage : les derniers plantages de pages, à copier.
+    @objc func showCrashReports() {
+        let list = CrashReports.all
+        let text = list.isEmpty ? T("Aucun plantage enregistré.") : list.reversed().map(\.text).joined(separator: "\n\n———\n\n")
+        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 620, height: 460), styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+        w.title = T("Rapports de plantage")
+        w.isReleasedWhenClosed = false
+        let scroll = NSTextView.scrollableTextView()
+        let tv = scroll.documentView as! NSTextView
+        tv.isEditable = false
+        tv.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
+        tv.textContainerInset = NSSize(width: 10, height: 10)
+        tv.string = text
+        w.contentView = scroll
+        w.center()
+        w.makeKeyAndOrderFront(nil)
+        sourceWindows.append(w)
     }
     /// Son coupé pour toujours sur le site (s'applique aussi aux onglets déjà ouverts).
     @objc func toggleMuteSite() {
@@ -717,6 +784,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WebHost, NSMenuDelegat
         }
         let n = c.model.switcherIds.count
         c.model.switcherIndex = (c.model.switcherIndex + d + n) % n
+        // l'onglet sur lequel on s'arrête (pas ceux qu'on survole en passant) est préparé en arrière-plan :
+        // ouvert aussitôt au relâchement, et rendormi tout seul s'il n'est pas choisi
+        let target = c.model.switcherIds[c.model.switcherIndex]
+        switcherWarm?.cancel()
+        let w = DispatchWorkItem { [weak self] in
+            guard let self, c.model.overlay == .switcher, c.model.switcherIds.indices.contains(c.model.switcherIndex),
+                  c.model.switcherIds[c.model.switcherIndex] == target else { return }
+            self.engine.warm(target, force: true, closeAfter: 15)
+        }
+        switcherWarm = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: w)
     }
     func switcherCommit() {
         let c = main
@@ -726,6 +804,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WebHost, NSMenuDelegat
         c.model.overlay = .none
         if ids.indices.contains(i) { c.select(ids[i]) }
     }
+    private var switcherWarm: DispatchWorkItem?
     func switcherCancel() { if main.model.overlay == .switcher { main.model.overlay = .none } }
 
     private func installKeyMonitor() {
@@ -783,7 +862,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WebHost, NSMenuDelegat
         let sleepMs = store.settings.sleepAfterMinutes * 60_000
         // veille : vue détruite après X minutes sans affichage (sauf sites « toujours actifs », son, visio)
         if store.settings.sleepAfterMinutes > 0 {
-            for id in engine.liveIds where !visible.contains(id) {
+            // les 3 derniers onglets utilisés restent prêts (allers-retours, ⌃Tab) ; la pression mémoire les endort quand même
+            var recent = Set<String>()
+            for c in windows { recent.formUnion(c.recentOrder.prefix(3)) }
+            for id in engine.liveIds where !visible.contains(id) && !recent.contains(id) {
                 guard let t = store.tab(id) else { continue }
                 let rt = engine.runtime(id)
                 if rt.playing || rt.camera || rt.microphone { continue }
@@ -908,6 +990,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WebHost, NSMenuDelegat
                 item(T("Résultat suivant"), "CmdOrCtrl+G", "find-next", #selector(findNext)),
                 item(T("Résultat précédent"), "CmdOrCtrl+Shift+G", "find-previous", #selector(findPrevious)),
                 item(T("Rechercher la sélection"), "CmdOrCtrl+E", "find-selection", #selector(useSelectionForFind)),
+                sep(),
+                item(T("Rechercher dans tous les onglets…"), "Alt+CmdOrCtrl+F", "find-all-tabs", #selector(searchAllTabs)),
             ]),
             sub(T("Remplissage automatique"), [
                 item(T("Mots de passe…"), "Alt+CmdOrCtrl+P", "passwords", #selector(openPasswords)),
@@ -943,6 +1027,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WebHost, NSMenuDelegat
             item(T("Mode lecture"), "Alt+CmdOrCtrl+R", "reader", #selector(toggleReader)),
             item(T("Mode sombre pour ce site"), "Alt+CmdOrCtrl+D", "dark-site", #selector(toggleDarkSite)),
             item(T("Traduire la page"), "Alt+CmdOrCtrl+T", "translate", #selector(translate)),
+            item(T("Ouvrir dans le lecteur PDF"), nil, "pdf-reader", #selector(openPDFReader)),
+            sep(),
+            item(T("Masquer un élément…"), "Shift+CmdOrCtrl+H", "hide-element", #selector(hideElement)),
+            item(T("Éléments masqués sur ce site…"), nil, "hidden-elements", #selector(showHiddenElements)),
             sep(),
             sub(T("Développeur"), [
                 item(T("Outils de développement"), "Alt+CmdOrCtrl+I", "devtools", #selector(devTools)),
@@ -993,6 +1081,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WebHost, NSMenuDelegat
         hm.addItem(plain(T("Bienvenue dans Héon"), #selector(showWelcome), target: self))
         shortcuts.section = T("Aide")
         hm.addItem(item(T("Raccourcis clavier…"), nil, "shortcuts", #selector(openShortcuts)))
+        hm.addItem(item(T("Rapports de plantage…"), nil, "crash-reports", #selector(showCrashReports)))
         help.submenu = hm
         m.addItem(help)
         NSApp.helpMenu = hm

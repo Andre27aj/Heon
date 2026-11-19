@@ -38,7 +38,7 @@ struct CommandBar: View {
                 Image(systemName: "magnifyingglass").font(.system(size: 15)).foregroundStyle(.secondary)
                 CommandField(text: $query, completion: completion,
                              placeholder: mode == "split" ? T("Onglet ou URL à ouvrir à côté…") : mode == "edit" ? T("Aller à…") : T("Rechercher ou saisir une URL…"),
-                             initial: mode == "edit" ? (store.tab(model.activeId)?.url ?? "") : "",
+                             initial: mode == "edit" ? (store.tab(model.activeId)?.url ?? "") : model.commandPrefill,
                              onMove: { d in let n = max(1, items.count); selected = (selected + d + n) % n },
                              onEnter: { flags in
                                  // ⌘↩ : demander à l'IA, quel que soit le choix sélectionné
@@ -86,7 +86,8 @@ struct CommandBar: View {
                 }
             }
         }
-        .onChange(of: query) { fetchSuggestions() }
+        .onChange(of: query) { fetchSuggestions(); if query == "/" { PageTexts.refreshLive() } }
+        .onAppear { model.commandPrefill = "" }
         .background(RoundedRectangle(cornerRadius: 14).fill(.regularMaterial))
         .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Color.primary.opacity(0.1)))
         .shadow(color: .black.opacity(0.25), radius: 30, y: 12)
@@ -161,6 +162,19 @@ struct CommandBar: View {
             let qq = String(q.dropFirst()).trimmingCharacters(in: .whitespaces)
             return actions.map { ($0, qq.isEmpty ? 1 : Search.score(qq, $0.title)) }.filter { $0.1 > 0 }
                 .sorted { $0.1 > $1.1 }.prefix(14).map { $0.0 }
+        }
+        // « / » : chercher dans le texte de tous les onglets ouverts
+        if q.hasPrefix("/") {
+            let qq = String(q.dropFirst()).trimmingCharacters(in: .whitespaces)
+            if qq.count < 2 {
+                return [CmdItem(id: "find-hint", icon: .symbol("text.magnifyingglass"), title: T("Tape un mot pour le chercher dans tous tes onglets ouverts"),
+                                badge: "", section: T("Dans les pages"), run: {})]
+            }
+            return PageTexts.search(qq).prefix(8).map { h in
+                CmdItem(id: "find-" + h.tabId, icon: .tab(h.tabId), title: store.label(h.tabId), subtitle: h.snippet,
+                        badge: h.count > 1 ? T("{0} fois", h.count) : T("1 fois"), section: T("Dans les pages"),
+                        run: { ctl?.select(h.tabId); AppDelegate.shared.findInTab(qq) })
+            }
         }
         // « @ » : onglets ouverts seulement (tous les espaces, favoris et épinglés compris)
         if q.hasPrefix("@") {
@@ -317,7 +331,8 @@ struct CommandField: NSViewRepresentable {
         f.stringValue = initial
         DispatchQueue.main.async {
             f.window?.makeFirstResponder(f)
-            f.currentEditor()?.selectAll(nil)
+            // « / » déjà tapé : le curseur après, pour continuer la frappe
+            if initial == "/" { f.currentEditor()?.moveToEndOfDocument(nil) } else { f.currentEditor()?.selectAll(nil) }
             if !initial.isEmpty { text = initial }
         }
         return f

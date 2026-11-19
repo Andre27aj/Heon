@@ -17,6 +17,8 @@ final class TabRuntime {
     var playing = false
     var muted = false
     var crashed = false
+    var crash: CrashReport?           // rapport du dernier plantage de cet onglet
+    var isPDF = false                 // la page principale est un PDF (lecteur PDF de Héon)
     var secure = true
     var favicon: NSImage?
     var thumbnail: NSImage?
@@ -257,6 +259,7 @@ final class WebEngine: NSObject {
     func destroy(_ id: String) {
         guard let v = views.removeValue(forKey: id) else { return }
         ExtEvents.closed(id)
+        PDFReader.close(id)
         observers[id] = nil
         v.stopLoading()
         v.silence()
@@ -455,6 +458,11 @@ extension WebEngine: WKNavigationDelegate {
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse, decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
+        if response.isForMainFrame, let v = webView as? HeonWebView {
+            let pdf = response.response.mimeType == "application/pdf"
+            runtime(v.tabId).isPDF = pdf
+            if !pdf { PDFReader.left(v.tabId) }
+        }
         if let r = response.response as? HTTPURLResponse,
            let cd = r.value(forHTTPHeaderField: "Content-Disposition"), cd.lowercased().hasPrefix("attachment") {
             return decisionHandler(.download)
@@ -491,6 +499,8 @@ extension WebEngine: WKNavigationDelegate {
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         guard let v = webView as? HeonWebView, let url = v.url else { return }
         let id = v.tabId
+        PageTexts.capture(v)
+        if runtime(id).isPDF || (url.isFileURL && url.pathExtension.lowercased() == "pdf") { PDFReader.prepare(v) }
         Favicons.shared.fetch(for: v) { [weak self] link, image in
             guard let self else { return }
             if let image { self.runtime(id).favicon = image }
@@ -530,6 +540,7 @@ extension WebEngine: WKNavigationDelegate {
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         guard let v = webView as? HeonWebView else { return }
         runtime(v.tabId).crashed = true
+        runtime(v.tabId).crash = CrashReports.record(url: v.url, privateMode: v.privateMode)
         host?.tabDidUpdate(v.tabId)
     }
 
@@ -728,6 +739,13 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
         case "af:fill":
             guard !v.privateMode, let kind = args.first as? String, let id = args.dropFirst().first as? String else { return replyHandler(nil, nil) }
             Autofill.shared.fill(kind: kind, id: id, secure: Passwords.allowed(originString), host: origin.host) { replyHandler($0, nil) }
+        case "hide:add":
+            // masquer un élément : seulement depuis la page principale, pour son propre site
+            if frame.isMainFrame, args.count >= 2, let h = args[0] as? String, let sel = args[1] as? String,
+               h == URLs.hostOf(v.url?.absoluteString ?? "") || "www." + h == (v.url?.host ?? "") {
+                HiddenElements.add(host: h, selector: sel, label: args.count > 2 ? (args[2] as? String ?? "") : "", privateMode: v.privateMode)
+            }
+            replyHandler(nil, nil)
         case "af:captured":
             if !v.privateMode, let d = args.first as? [String: Any] {
                 Autofill.shared.captured(d, secure: Passwords.allowed(originString), window: v.window)

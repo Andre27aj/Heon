@@ -28,6 +28,7 @@ final class WindowModel {
     var overlay: Overlay = .none
     var findVisible = false
     var findText = ""
+    var commandPrefill = ""   // texte déjà tapé à l'ouverture de ⌘T (« / » : recherche dans tous les onglets)
     var sidebarPeek = false          // sidebar masquée mais affichée au bord gauche
     var toastItem: Toast?
     @ObservationIgnored var toastHandler: (() -> Void)?
@@ -344,6 +345,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
             panes[id] = p
             if p.superview !== webHost { webHost.addSubview(p) }
             if v.superview !== p.clip { v.removeFromSuperview(); p.setWeb(v) }
+            p.setPDF(PDFReader.readers[id])
             if changed { p.fadeIn() }
             engine.release(id)
             AutoPip.enter(v)
@@ -601,6 +603,14 @@ final class PaneView: NSView {
         clip.frame = bounds
         clip.subviews.first?.frame = clip.bounds
         layer?.shadowPath = CGPath(roundedRect: bounds, cornerWidth: rounded ? 10 : 0, cornerHeight: rounded ? 10 : 0, transform: nil)
+    }
+    /// Lecteur PDF de Héon au-dessus de la page (nil = la page web).
+    func setPDF(_ r: NSView?) {
+        for v in clip.subviews where v is PDFReaderView && v !== r { v.removeFromSuperview() }
+        guard let r, r.superview !== clip else { return }
+        r.frame = clip.bounds
+        r.autoresizingMask = [.width, .height]
+        clip.addSubview(r)
     }
     func setWeb(_ v: NSView) {
         clip.subviews.forEach { $0.removeFromSuperview() }

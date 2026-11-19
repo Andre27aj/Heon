@@ -224,7 +224,7 @@ struct AddonsConfig: Equatable {
     var raw: [String: Any]
 
     static let defaults: [String: Bool] = [
-        "adblock": true, "videoSpeed": true, "ytNoThumbs": false, "ytNoShorts": false, "voiranime": true, "driveMov": true, "ytAddons": true, "ytDislikes": true, "deArrow": true, "languageTool": true, "autoPip": true,
+        "adblock": true, "videoSpeed": true, "ytNoThumbs": false, "ytNoShorts": false, "voiranime": true, "driveMov": true, "ytAddons": true, "ytDislikes": true, "deArrow": true, "languageTool": true, "pdfReader": true, "autoPip": true,
         "httpsOnly": true, "cleanLinks": true, "phishing": true,
     ]
 
@@ -258,7 +258,7 @@ struct AddonsConfig: Equatable {
 
     /// Ce que reçoivent les pages (window.__HEON) : pas tout, juste ce qui sert.
     func pagePayload() -> [String: Any] {
-        ["enabled": enabled, "speeds": speeds, "boosts": boosts, "dark": ["all": darkAll, "sites": darkSites], "lang": I18n.lang, "selftest": ProcessInfo.processInfo.environment["HEON_SELFTEST"] != nil]
+        ["enabled": enabled, "speeds": speeds, "boosts": boosts, "dark": ["all": darkAll, "sites": darkSites], "lang": I18n.lang, "hidden": hiddenSelectors, "selftest": ProcessInfo.processInfo.environment["HEON_SELFTEST"] != nil]
     }
 
     func boost(for host: String) -> [String: Any]? {

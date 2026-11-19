@@ -3,6 +3,7 @@
 // copie de test avec un dossier de données vide. Résultat sur la sortie d'erreur, puis l'app quitte avec 0 (tout passe) ou 1.
 import AppKit
 import WebKit
+import PDFKit
 import HeonCore
 
 @MainActor
@@ -180,6 +181,71 @@ enum SelfTest {
         let item = ReadingList.shared.items.first
         check(item?.url == "https://heon.test/checkout" && item.flatMap { ReadingList.shared.offlineURL($0) } != nil, "liste de lecture + copie hors ligne",
               "\(ReadingList.shared.items.map(\.url))")
+
+        // 13a-1. Masquer un élément (⇧⌘H) : on pointe, on clique, il disparaît, et reste masqué au rechargement
+        let hideHTML = "<title>hide</title><div class='promo-encart' style='height:80px'>Abonne-toi à la lettre</div><p class='keep'>Le vrai contenu, zorglubique.</p>"
+        v.loadHTMLString(hideHTML, baseURL: URL(string: "https://heon.test/hide"))
+        await wait(1.2)
+        WebEngine.shared.emit(v, "hide:pick", [String: Any]())
+        await wait(0.3)
+        let probe = (try? await v.callAsyncJavaScript("""
+            const r = document.querySelector('.promo-encart').getBoundingClientRect();
+            const e = document.elementFromPoint(r.left + 10, r.top + 10);
+            return JSON.stringify([r.left, r.top, r.width, r.height, innerWidth, innerHeight, e ? e.tagName + '.' + e.className : null]);
+            """, contentWorld: .page)) as? String ?? "-"
+        _ = try? await v.callAsyncJavaScript("""
+            const r = document.querySelector('.promo-encart').getBoundingClientRect();
+            const o = { clientX: r.left + 10, clientY: r.top + 10, bubbles: true };
+            document.dispatchEvent(new MouseEvent('mousemove', o));
+            document.querySelector('.promo-encart').dispatchEvent(new MouseEvent('click', o));
+            """, contentWorld: .page)
+        await wait(0.6)
+        let saved = HiddenElements.list("heon.test").compactMap { $0["selector"] as? String }
+        v.loadHTMLString(hideHTML, baseURL: URL(string: "https://heon.test/hide"))
+        await wait(1.2)
+        let shown = (try? await v.callAsyncJavaScript("return getComputedStyle(document.querySelector('.promo-encart')).display + '/' + getComputedStyle(document.querySelector('.keep')).display", contentWorld: .page)) as? String ?? "-"
+        check(saved.count == 1 && shown == "none/block", "élément masqué pour de bon (⇧⌘H)", "gardé=\(saved) affichage=\(shown) sonde=\(probe)")
+        HiddenElements.remove(host: "heon.test", last: false)
+
+        // 13a-2. Recherche dans le texte de tous les onglets
+        let textHits = PageTexts.search("zorglubique").map(\.tabId)
+        check(textHits.contains(c.activeTab ?? "-"), "recherche dans le texte de tous les onglets", "\(textHits)")
+
+        // 13a-3. Lecteur PDF : un PDF local s'ouvre dans le lecteur, on surligne un mot, l'annotation est gardée
+        let pdfFile = FileManager.default.temporaryDirectory.appendingPathComponent("heon-test-\(UUID().uuidString.prefix(6)).pdf")
+        let tv = NSTextView(frame: NSRect(x: 0, y: 0, width: 400, height: 200))
+        tv.string = "Bonjour, ceci est un PDF de test pour Héon."
+        try? tv.dataWithPDF(inside: tv.bounds).write(to: pdfFile)
+        c.open(pdfFile.absoluteString)
+        var reader: PDFReaderView? = nil
+        for _ in 0..<20 { await wait(0.3); if let id = c.activeTab, let r = PDFReader.readers[id] { reader = r; break } }
+        var marks = 0
+        if let r = reader, let sel = r.pdf.document?.findString("Bonjour", withOptions: .caseInsensitive).first {
+            r.pdf.setCurrentSelection(sel, animate: false)
+            marks = r.mark(.highlight, .systemYellow)
+            r.saveNow()
+        }
+        let kept = PDFDocument(url: PDFReaderView.storeURL(for: pdfFile))?.page(at: 0)?.annotations.filter { $0.type == "Highlight" }.count ?? 0
+        check(reader != nil && marks > 0 && kept > 0, "lecteur PDF + surlignage gardé", "lecteur=\(reader != nil) marques=\(marks) gardées=\(kept)")
+        if let id = c.activeTab { c.close(id) }
+        try? FileManager.default.removeItem(at: pdfFile)
+        try? FileManager.default.removeItem(at: PDFReaderView.storeURL(for: pdfFile))
+
+        // 13a-4. Rapport de plantage (dans un onglet à part) : la page plante → rapport gardé, sans l'adresse complète
+        c.open("https://example.com/")
+        await wait(0.5)
+        if let cid = c.activeTab, let pv = c.activeWebView, cid != (v as HeonWebView).tabId {
+            pv.loadHTMLString("<title>crash</title>x", baseURL: URL(string: "https://heon.test/secret/path"))
+            await wait(1)
+            let before = CrashReports.all.count
+            // WebKit ne prévient pas d'un arrêt demandé par l'app : on appelle directement ce qu'il appelle lors d'un vrai plantage
+            WebEngine.shared.webViewWebContentProcessDidTerminate(pv)
+            await wait(1.5)
+            let r = WebEngine.shared.runtime(cid).crash
+            check(CrashReports.all.count == before + 1 && r?.site == "heon.test" && !(r?.text.contains("secret") ?? true), "rapport de plantage enregistré", r?.text ?? "aucun")
+            c.close(cid)
+            await wait(0.5)
+        }
 
         // 13b. IA via Codex : un faux `codex` vérifie les arguments, lit la demande sur stdin et écrit la réponse (-o)
         let stubDir = FileManager.default.temporaryDirectory.appendingPathComponent("heon-codex-stub-\(UUID().uuidString)")

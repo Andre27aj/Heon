@@ -29,6 +29,7 @@ const ipcRenderer = (() => {
       dark: dark === null ? !!(G.dark || {}).all : !!dark,
       lang: G.lang || 'fr',
       mediaHold: !!(window.__HEON_TAB || {}).hold,
+      hidden: best(G.hidden, h) || [],
     });
   };
   Object.defineProperty(window, '__heonEmit', {
@@ -123,6 +124,7 @@ const webFrame = {
     "Télécharger": "Download",
     "Lecteur de Drive": "Drive player",
     "Impossible de lire cette vidéo ici. Elle peut être téléchargée.": "This video can’t be played here. You can download it.",
+    "Clique sur ce qu’il faut masquer · ↑ élément plus grand · ↓ plus petit · Échap pour annuler": "Click what to hide · ↑ bigger element · ↓ smaller · Esc to cancel",
   };
   let LANG = cfg.lang === 'en' ? 'en' : 'fr';
   ipcRenderer.on('arco-addons:update', (_e, c) => c && c.lang && (LANG = c.lang === 'en' ? 'en' : 'fr'));
@@ -1513,6 +1515,124 @@ const webFrame = {
     );
 
   // =====================================================================
+  // 10d. Masquer un élément pour de bon (⇧⌘H) : on pointe, on clique, il disparaît sur ce site, aussi aux prochaines visites.
+  //      Gardé par site sous forme de sélecteurs CSS, remis par une feuille de style posée avant que la page s'affiche.
+  //      Seulement dans la page principale (pas dans les iframes).
+  if (window === window.top) modules.push(
+    (() => {
+      let applied = '';
+      let local = [];
+      const toCSS = (list) => (list.length ? list.join(',\n') + ' { display: none !important; }' : '');
+      const setHidden = (list) => {
+        const css = toCSS(list);
+        if (css === applied) return;
+        setCSS('heon-hidden', false);
+        applied = css;
+        if (css) setCSS('heon-hidden', true, css);
+      };
+      // classes et id générés (css-1x2y3z, sc-abc123, _a1b2c3…) : changent à chaque version du site, inutilisables
+      const random = (s) => /\d{4,}|[a-f0-9]{8,}|^(css|sc|jsx|svelte|emotion)-|^_[a-zA-Z0-9]{5,}$|__[a-zA-Z0-9]{5,}$/.test(s);
+      const part = (el) => {
+        if (el.id && !random(el.id) && document.querySelectorAll('#' + CSS.escape(el.id)).length === 1) return { p: '#' + CSS.escape(el.id), unique: true };
+        let p = el.tagName.toLowerCase();
+        const cls = [...el.classList].filter((c) => !random(c) && c.length < 40).slice(0, 3);
+        if (cls.length) p += cls.map((c) => '.' + CSS.escape(c)).join('');
+        return { p, unique: false };
+      };
+      const count = (sel) => { try { return document.querySelectorAll(sel).length; } catch (_) { return 0; } };
+      function selectorFor(el) {
+        const parts = [];
+        let e = el;
+        while (e && e.nodeType === 1 && e !== document.documentElement && e !== document.body) {
+          const { p, unique } = part(e);
+          if (unique) { parts.unshift(p); break; }
+          let q = p;
+          const par = e.parentElement;
+          if (par && [...par.children].filter((x) => x.matches(p)).length > 1) {
+            q += ':nth-of-type(' + ([...par.children].filter((x) => x.tagName === e.tagName).indexOf(e) + 1) + ')';
+          }
+          parts.unshift(q);
+          if (count(parts.join(' > ')) === 1) break;
+          e = par;
+        }
+        if (e === document.body) parts.unshift('body');
+        return parts.join(' > ');
+      }
+      const labelOf = (el) => {
+        const t = (el.getAttribute('aria-label') || el.innerText || el.getAttribute('alt') || '').replace(/\s+/g, ' ').trim();
+        return (t ? t.slice(0, 60) : '<' + el.tagName.toLowerCase() + '>');
+      };
+
+      let picking = false;
+      function pick() {
+        if (picking || !document.body) return;
+        picking = true;
+        const hostEl = document.createElement('heon-picker');
+        hostEl.style.cssText = 'all: initial; position: fixed; inset: 0; z-index: 2147483647; pointer-events: none;';
+        const root = hostEl.attachShadow({ mode: 'closed' });
+        const box = mk('div', { class: 'box' });
+        const tip = mk('div', { class: 'tip' });
+        const bar = mk('div', { class: 'bar', text: T('Clique sur ce qu’il faut masquer · ↑ élément plus grand · ↓ plus petit · Échap pour annuler') });
+        root.append(styleTag(`
+          .box { position: fixed; border: 2px solid #8b7cf6; background: rgba(139,124,246,.18); border-radius: 4px; transition: all .06s; pointer-events: none; }
+          .tip { position: fixed; font: 600 11px -apple-system, system-ui; color: #fff; background: #8b7cf6; padding: 2px 6px; border-radius: 4px; pointer-events: none; white-space: nowrap; }
+          .bar { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); font: 13px -apple-system, system-ui; color: #fff;
+                 background: rgba(30,30,36,.92); padding: 9px 14px; border-radius: 10px; box-shadow: 0 6px 24px rgba(0,0,0,.3); pointer-events: none; }`), box, tip, bar);
+        document.documentElement.appendChild(hostEl);
+        let cur = null;
+        const trail = [];
+        const show = (el) => {
+          cur = el;
+          if (!el) { box.style.display = tip.style.display = 'none'; return; }
+          const r = el.getBoundingClientRect();
+          Object.assign(box.style, { display: 'block', left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px' });
+          tip.textContent = el.tagName.toLowerCase() + (el.id ? '#' + el.id : '') + '  ' + Math.round(r.width) + '×' + Math.round(r.height);
+          Object.assign(tip.style, { display: 'block', left: Math.max(4, r.left) + 'px', top: Math.max(4, r.top - 22) + 'px' });
+        };
+        const ok = (el) => el && el !== document.documentElement && el !== document.body && el !== hostEl;
+        const onMove = (e) => {
+          const el = document.elementFromPoint(e.clientX, e.clientY);
+          if (ok(el) && el !== cur) { trail.length = 0; show(el); }
+        };
+        const stop = (e) => { e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation(); };
+        const finish = () => {
+          picking = false;
+          removeEventListener('mousemove', onMove, true);
+          for (const t of ['mousedown', 'mouseup', 'click', 'pointerdown', 'pointerup']) removeEventListener(t, block, true);
+          removeEventListener('keydown', onKey, true);
+          hostEl.remove();
+        };
+        const block = (e) => {
+          stop(e);
+          if (e.type !== 'click' || !cur) return;
+          const sel = selectorFor(cur);
+          const label = labelOf(cur);
+          finish();
+          if (!sel) return;
+          local = local.concat([sel]);
+          setHidden(local);
+          ipcRenderer.send('hide:add', host, sel, label);
+        };
+        const onKey = (e) => {
+          if (e.key === 'Escape') { stop(e); finish(); }
+          else if (e.key === 'ArrowUp' && cur && ok(cur.parentElement)) { stop(e); trail.push(cur); show(cur.parentElement); }
+          else if (e.key === 'ArrowDown' && trail.length) { stop(e); show(trail.pop()); }
+        };
+        addEventListener('mousemove', onMove, true);
+        for (const t of ['mousedown', 'mouseup', 'click', 'pointerdown', 'pointerup']) addEventListener(t, block, true);
+        addEventListener('keydown', onKey, true);
+      }
+      ipcRenderer.on('hide:pick', () => pick());
+      if (cfg.selftest) window.__heonHide = { selectorFor, count: () => local.length, pickActive: () => picking };
+      return {
+        apply(c) {
+          local = (c.hidden || []).slice();
+          setHidden(local);
+        },
+      };
+    })(),
+  );
+
   // 10c. LanguageTool : orthographe et grammaire dans les champs de texte. Pastille en bas à droite
   //      du champ (nombre de fautes) ; clic = liste des fautes et suggestions. Jamais dans les mots de
   //      passe, cartes, champs de recherche ou éditeurs de code ; jamais en navigation privée (Héon refuse).

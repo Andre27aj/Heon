@@ -141,6 +141,15 @@ struct SadTab: View {
                 Text(T("Cette page a planté")).font(.title2.weight(.semibold))
                 Text(T("Le reste de Héon continue de tourner. Tu peux la recharger.")).foregroundStyle(.secondary)
                 Button(T("Recharger")) { ctl?.reload() }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+                if let r = ctl?.activeTab.flatMap({ WebEngine.shared.runtime($0).crash }) {
+                    HStack(spacing: 10) {
+                        Button(T("Copier le rapport")) { CrashReports.copy(r); ctl?.model.toast = T("Rapport copié"); AppDelegate.shared.clearToastLater(2) }
+                        Button(T("Signaler sur GitHub…")) { CrashReports.report(r) }
+                    }
+                    .buttonStyle(.link).font(.callout)
+                    Text(T("Le rapport ne contient que le site, la version de Héon et de macOS, et la mémoire utilisée. Rien n’est envoyé sans toi."))
+                        .font(.caption).foregroundStyle(.tertiary).multilineTextAlignment(.center).frame(maxWidth: 380)
+                }
             }
         }
     }
