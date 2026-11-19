@@ -115,6 +115,8 @@ final class WebEngine: NSObject {
         c.preferences.isFraudulentWebsiteWarningEnabled = Store.shared.addons.on("phishing")
         c.preferences.javaScriptCanOpenWindowsAutomatically = false
         c.preferences.setValue(true, forKey: "developerExtrasEnabled")
+        // ⌫ hors d'un champ = « page précédente » dans WebKit (Safari l'a retiré) : quittait les jeux comme Tusmo, Wordle…
+        if c.preferences.responds(to: Selector(("_setBackspaceKeyNavigationEnabled:"))) { c.preferences.setValue(false, forKey: "backspaceKeyNavigationEnabled") }
         c.defaultWebpagePreferences.preferredContentMode = .desktop
         c.defaultWebpagePreferences.allowsContentJavaScript = true
         c.mediaTypesRequiringUserActionForPlayback = []

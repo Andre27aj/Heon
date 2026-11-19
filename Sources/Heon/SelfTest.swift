@@ -260,6 +260,22 @@ enum SelfTest {
         if let o = c.activeTab { c.close(o) }
         await wait(0.3)
 
+        // 13a-4c. ⌫ dans une page sans champ (jeu type Tusmo) : on reste sur la page, pas de retour en arrière
+        c.open(page("<title>bk1</title>x")); await wait(0.6)
+        if let bv = c.activeWebView {
+            bv.load(URLRequest(url: URL(string: page("<title>bk2</title><p>jeu</p>"))!)); await wait(0.8)
+            c.window?.makeFirstResponder(bv)
+            for t: NSEvent.EventType in [.keyDown, .keyUp] {
+                if let e = NSEvent.keyEvent(with: t, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: c.window?.windowNumber ?? 0,
+                                            context: nil, characters: "\u{7f}", charactersIgnoringModifiers: "\u{7f}", isARepeat: false, keyCode: 51) {
+                    t == .keyDown ? bv.keyDown(with: e) : bv.keyUp(with: e)
+                }
+            }
+            await wait(1)
+            check(bv.title == "bk2" && bv.canGoBack, "⌫ dans un jeu ne revient pas en arrière", "titre=\(bv.title ?? "")")
+            if let id = c.activeTab { c.close(id) }
+        }
+
         // 13a-5. Plein écran d'une page (vidéo) : son propre bureau, la fenêtre de Héon masquée pendant ce temps
         c.open(page("<title>fs</title><div id=v style='width:300px;height:200px;background:red'></div>")); await wait(0.8)
         if let pv = c.activeWebView, let hw = c.window {
