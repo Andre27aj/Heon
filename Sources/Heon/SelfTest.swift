@@ -203,6 +203,26 @@ enum SelfTest {
         unsetenv("HEON_CODEX_PATH")
         try? FileManager.default.removeItem(at: stubDir)
 
+        // 13c. Connexion OpenRouter : l'adresse de retour n'est prise que dans l'onglet de la connexion, venant d'openrouter.ai
+        OpenRouter.start(in: c)
+        let orTab = c.activeTab ?? ""
+        let back = URL(string: OpenRouter.callback.absoluteString + "?code=test")!
+        let otherTab = OpenRouter.intercept(back, mainFrame: true, tabId: "autre-onglet", from: URL(string: "https://openrouter.ai/auth"))
+        let wrongSite = OpenRouter.intercept(back, mainFrame: true, tabId: orTab, from: URL(string: "https://exemple.test/"))
+        let afterwards = OpenRouter.intercept(back, mainFrame: true, tabId: orTab, from: URL(string: "https://openrouter.ai/auth"))
+        check(OpenRouter.authURL(challenge: "x")?.host == "openrouter.ai" && !otherTab && wrongSite && !afterwards && !OpenRouter.waiting,
+              "connexion OpenRouter : retour accepté seulement depuis son onglet", "autre=\(otherTab) site=\(wrongSite) après=\(afterwards)")
+        c.close(orTab)
+
+        // 13d. IA locale (Ollama, si présent sur ce Mac) : une vraie réponse
+        if !(await LocalAI.models(.ollama)).isEmpty {
+            let keep = (s.settings.aiEnabled, s.settings.aiProvider, s.settings.aiLocalApp)
+            s.mutate { $0.settings.aiEnabled = true; $0.settings.aiProvider = "local"; $0.settings.aiLocalApp = "ollama" }
+            let local = (try? await AI.shared.complete(system: "Answer with exactly one word.", user: "Reply with the word pong.")) ?? "(erreur)"
+            soft(local.lowercased().contains("pong"), "IA locale (Ollama) répond", local)
+            s.mutate { $0.settings.aiEnabled = keep.0; $0.settings.aiProvider = keep.1; $0.settings.aiLocalApp = keep.2 }
+        }
+
         // 14. LanguageTool (réseau) : une faute dans un champ est signalée
         v.loadHTMLString("<title>lt</title><textarea name=msg></textarea>", baseURL: URL(string: "https://heon.test/lt"))
         await wait(1.2)

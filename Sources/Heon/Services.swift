@@ -558,19 +558,30 @@ final class SyncService {
 final class AI {
     static let shared = AI()
     let model = "claude-opus-5-5"
-    var usesCodex: Bool { Store.shared.settings.aiProvider == "codex" }
-    var label: String { usesCodex ? "Codex" : "Claude" }
+    var provider: String { Store.shared.settings.aiProvider }
+    var usesCodex: Bool { provider == "codex" }
+    var label: String { ["codex": "Codex", "openrouter": "OpenRouter", "local": T("IA locale")][provider] ?? "Claude" }
     var hasKey: Bool { Keychain.get("Heon AI") != nil }
-    var available: Bool { Store.shared.settings.aiEnabled && (usesCodex ? Codex.binary != nil : hasKey) }
+    var available: Bool {
+        guard Store.shared.settings.aiEnabled else { return false }
+        switch provider {
+        case "codex": return Codex.binary != nil
+        case "openrouter": return OpenRouter.hasKey
+        case "local": return true
+        default: return hasKey
+        }
+    }
     func setKey(_ k: String) { Keychain.set("Heon AI", k.trimmingCharacters(in: .whitespacesAndNewlines)) }
 
     enum AIError: LocalizedError {
-        case noKey, noCodex, codex(String), http(Int, String), refused, empty
+        case noKey, noCodex, codex(String), http(Int, String), refused, empty, noLocal(String), noOpenRouter
         var errorDescription: String? {
             switch self {
             case .noKey: return T("Pas de clé API (Réglages › IA)")
             case .noCodex: return T("Codex n’est pas installé (Réglages › IA)")
             case .codex(let m): return T("Codex : {0}", m)
+            case .noLocal(let app): return T("{0} ne répond pas sur ce Mac (est-il lancé, avec un modèle installé ?)", app)
+            case .noOpenRouter: return T("Pas connecté à OpenRouter (Réglages › IA)")
             case .http(let c, let m): return T("Erreur {0} de l’API : {1}", c, m)
             case .refused: return T("La demande a été refusée par le modèle.")
             case .empty: return T("Réponse vide")
@@ -580,9 +591,23 @@ final class AI {
 
     /// Un appel à l'API Messages (HTTP direct : pas de SDK officiel en Swift).
     func complete(system: String, user: String, effort: String = "low", maxTokens: Int = 16000) async throws -> String {
-        if usesCodex {
-            guard Store.shared.settings.aiEnabled else { throw AIError.noKey }
+        let st = Store.shared.settings
+        switch provider {
+        case "codex":
+            guard st.aiEnabled else { throw AIError.noKey }
             return try await Codex.run(prompt: "<instructions>\n\(system)\n</instructions>\n\n\(user)", effort: effort)
+        case "openrouter":
+            guard st.aiEnabled, let key = OpenRouter.key else { throw AIError.noOpenRouter }
+            return try await chatCompletions(base: OpenRouter.api, key: key, model: st.aiOpenRouterModel, system: system, user: user, maxTokens: min(maxTokens, 8000))
+        case "local":
+            guard st.aiEnabled else { throw AIError.noKey }
+            let app = LocalAI.App(rawValue: st.aiLocalApp) ?? .ollama
+            var model = st.aiLocalModel
+            if model.isEmpty { model = await LocalAI.models(app).first ?? "" }
+            guard !model.isEmpty else { throw AIError.noLocal(app.name) }
+            do { return try await chatCompletions(base: app.base, key: nil, model: model, system: system, user: user, maxTokens: min(maxTokens, 4000)) }
+            catch let e as URLError { _ = e; throw AIError.noLocal(app.name) }
+        default: break
         }
         guard available, let key = Keychain.get("Heon AI") else { throw AIError.noKey }
         var req = URLRequest(url: URL(string: "https://api.anthropic.com/v1/messages")!)
@@ -605,6 +630,32 @@ final class AI {
         guard code == 200 else { throw AIError.http(code, ((j["error"] as? [String: Any])?["message"] as? String) ?? "") }
         if j["stop_reason"] as? String == "refusal" { throw AIError.refused }
         let text = (j["content"] as? [[String: Any]] ?? []).filter { $0["type"] as? String == "text" }.compactMap { $0["text"] as? String }.joined()
+        if text.isEmpty { throw AIError.empty }
+        return text
+    }
+
+    /// Format « chat/completions » (OpenRouter, Ollama, LM Studio).
+    func chatCompletions(base: URL, key: String?, model: String, system: String, user: String, maxTokens: Int) async throws -> String {
+        var req = URLRequest(url: base.appendingPathComponent("chat/completions"))
+        req.httpMethod = "POST"
+        req.timeoutInterval = 300
+        req.setValue("application/json", forHTTPHeaderField: "content-type")
+        if let key { req.setValue("Bearer " + key, forHTTPHeaderField: "authorization") }
+        // OpenRouter : nom de l'app sur openrouter.ai/activity
+        if base.host == OpenRouter.api.host { req.setValue("Héon", forHTTPHeaderField: "X-Title") }
+        let body: [String: Any] = ["model": model, "max_tokens": maxTokens, "stream": false,
+                                   "messages": [["role": "system", "content": system], ["role": "user", "content": user]]]
+        req.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let (d, r) = try await URLSession.shared.data(for: req)
+        let code = (r as? HTTPURLResponse)?.statusCode ?? 0
+        let j = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] ?? [:]
+        guard code == 200 else {
+            if code == 401, base.host == OpenRouter.api.host { OpenRouter.signOut() }
+            throw AIError.http(code, ((j["error"] as? [String: Any])?["message"] as? String) ?? (j["error"] as? String) ?? "")
+        }
+        let msg = ((j["choices"] as? [[String: Any]])?.first?["message"] as? [String: Any])?["content"] as? String ?? ""
+        // modèles « qui réfléchissent » en local : on retire le bloc <think>
+        let text = msg.replacingOccurrences(of: "(?s)<think>.*?</think>", with: "", options: .regularExpression).trimmingCharacters(in: .whitespacesAndNewlines)
         if text.isEmpty { throw AIError.empty }
         return text
     }
@@ -779,6 +830,113 @@ enum Codex {
     static func login() async -> Bool {
         guard let (code, _) = try? await exec(["login"], timeout: 600) else { return false }
         return code == 0
+    }
+}
+
+// MARK: - OpenRouter : connexion avec ton compte (OAuth PKCE documenté par OpenRouter, sans secret de notre côté).
+// Idée et déroulé repris de Search (github.com/driceroland/Search, AISignIn.swift, licence MIT © Office Commun).
+// Tu te connectes sur openrouter.ai dans un onglet ; OpenRouter renvoie l'onglet vers l'adresse de retour avec un code
+// à usage unique, échangé ici contre une clé à toi (facturée sur tes crédits, plafonnable sur openrouter.ai), gardée
+// dans le trousseau. L'adresse de retour n'est jamais chargée : Héon la prend au passage, seulement dans l'onglet ouvert
+// pour la connexion, venant d'openrouter.ai, pendant 10 minutes au plus. Le vérificateur ne vit qu'en mémoire.
+@MainActor
+enum OpenRouter {
+    nonisolated static let api = URL(string: "https://openrouter.ai/api/v1/")!
+    static let site = URL(string: "https://openrouter.ai/")!
+    static let callback = URL(string: "https://github.com/Andre27aj/heon-versions/openrouter-callback")!
+    static let models: [(String, String)] = [
+        ("anthropic/claude-sonnet-5.5", "Claude Sonnet 5.5"), ("anthropic/claude-opus-5.5", "Claude Opus 5.5"),
+        ("anthropic/claude-haiku-5.5", "Claude Haiku 5.5"), ("google/gemini-3.8-flash", "Gemini 3.8 Flash"),
+        ("openai/gpt-5.6-terra", "GPT-5.6 Terra"),
+    ]
+    nonisolated private static let account = "Heon OpenRouter"
+    nonisolated static var key: String? { Keychain.get(account) }
+    nonisolated static var hasKey: Bool { key != nil }
+    nonisolated static func signOut() { Keychain.set(account, nil) }
+
+    private struct Flow { let tab: String; let verifier: String; let started: Date }
+    private static var flow: Flow?
+    static var ended: ((Bool, String?) -> Void)?
+    static var waiting: Bool { flow.map { Date().timeIntervalSince($0.started) < 600 } ?? false }
+
+    static func b64url(_ d: Data) -> String {
+        d.base64EncodedString().replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
+    }
+    static func authURL(challenge: String) -> URL? {
+        var p = URLComponents(url: site.appendingPathComponent("auth"), resolvingAgainstBaseURL: false)
+        p?.queryItems = [URLQueryItem(name: "callback_url", value: callback.absoluteString),
+                         URLQueryItem(name: "code_challenge", value: challenge),
+                         URLQueryItem(name: "code_challenge_method", value: "S256")]
+        return p?.url
+    }
+
+    static func start(in c: BrowserWindowController) {
+        var bytes = [UInt8](repeating: 0, count: 32)
+        guard SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) == errSecSuccess else { return }
+        let verifier = b64url(Data(bytes))
+        let challenge = b64url(Data(SHA256.hash(data: Data(verifier.utf8))))
+        guard let url = authURL(challenge: challenge) else { return }
+        c.open(url.absoluteString)
+        guard let id = c.activeTab else { return }
+        flow = Flow(tab: id, verifier: verifier, started: Date())
+        c.window?.makeKeyAndOrderFront(nil)
+    }
+
+    /// L'adresse de retour, sur le point d'être chargée dans l'onglet `tabId` : prise (true) si c'est celle de la connexion en cours.
+    static func intercept(_ url: URL, mainFrame: Bool, tabId: String, from page: URL?) -> Bool {
+        guard url.scheme == "https", url.host == callback.host, url.path == callback.path, mainFrame,
+              let f = flow, f.tab == tabId else { return false }
+        flow = nil
+        let code = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "code" }?.value ?? ""
+        guard Date().timeIntervalSince(f.started) < 600 else { finish(false, T("La connexion a pris trop de temps, réessaie."), tabId); return true }
+        guard page?.host?.lowercased().hasSuffix("openrouter.ai") == true, !code.isEmpty, code.count < 1024 else {
+            finish(false, T("La connexion n’est pas revenue d’OpenRouter."), tabId); return true
+        }
+        Task { @MainActor in
+            do { Keychain.set(account, try await exchange(code: code, verifier: f.verifier)); finish(true, nil, tabId) }
+            catch { finish(false, error.localizedDescription, tabId) }
+        }
+        return true
+    }
+
+    static func exchange(code: String, verifier: String) async throws -> String {
+        var req = URLRequest(url: api.appendingPathComponent("auth/keys"))
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "content-type")
+        req.httpBody = try JSONSerialization.data(withJSONObject: ["code": code, "code_verifier": verifier, "code_challenge_method": "S256"])
+        let (d, r) = try await URLSession.shared.data(for: req)
+        let status = (r as? HTTPURLResponse)?.statusCode ?? 0
+        guard (200..<300).contains(status), let k = ((try? JSONSerialization.jsonObject(with: d)) as? [String: Any])?["key"] as? String,
+              !k.isEmpty, k.count < 400 else { throw AI.AIError.http(status, String(decoding: d.prefix(200), as: UTF8.self)) }
+        return k
+    }
+
+    private static func finish(_ ok: Bool, _ why: String?, _ tabId: String) {
+        let c = AppDelegate.shared.main
+        if ok { c.close(tabId) }
+        c.model.toast = ok ? T("Connecté à OpenRouter") : "⚠️ " + (why ?? T("La connexion n’a pas marché"))
+        AppDelegate.shared.clearToastLater(3)
+        ended?(ok, why)
+    }
+}
+
+// MARK: - IA locale : Ollama ou LM Studio sur ce Mac (rien ne quitte le Mac, pas de compte). Idée reprise de Search.
+enum LocalAI {
+    enum App: String, CaseIterable { case ollama, lmstudio
+        var name: String { self == .ollama ? "Ollama" : "LM Studio" }
+        var base: URL { URL(string: self == .ollama ? "http://127.0.0.1:11434/v1/" : "http://127.0.0.1:1234/v1/")! }
+        var site: URL { URL(string: self == .ollama ? "https://ollama.com/download" : "https://lmstudio.ai")! }
+    }
+    /// Les modèles installés (les modèles « cloud » d'Ollama, qui tournent sur ollama.com, sont écartés).
+    static func models(_ app: App) async -> [String] {
+        let url = app == .ollama ? URL(string: "http://127.0.0.1:11434/api/tags")! : app.base.appendingPathComponent("models")
+        var req = URLRequest(url: url); req.timeoutInterval = 3
+        guard let (d, _) = try? await URLSession.shared.data(for: req),
+              let j = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] else { return [] }
+        if app == .ollama {
+            return (j["models"] as? [[String: Any]] ?? []).filter { ($0["remote_host"] as? String) == nil && !(($0["name"] as? String) ?? "").hasSuffix("-cloud") && !(($0["name"] as? String) ?? "").contains(":cloud") }.compactMap { $0["name"] as? String }
+        }
+        return (j["data"] as? [[String: Any]] ?? []).compactMap { $0["id"] as? String }.filter { !$0.contains("embed") }
     }
 }
 

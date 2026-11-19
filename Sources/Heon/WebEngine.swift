@@ -386,6 +386,8 @@ extension WebEngine: WKNavigationDelegate {
             return
         }
         if scheme == "heon" { decisionHandler(.cancel, preferences); AppDelegate.shared.handleHeonURL(url); return }
+        // retour de la connexion OpenRouter (jamais chargé)
+        if OpenRouter.intercept(url, mainFrame: mainFrame, tabId: v.tabId, from: v.url) { decisionHandler(.cancel, preferences); return }
 
         // autre app (mailto:, zoommtg:, spotify:…) : on demande d'abord
         if !["http", "https", "about", "data", "blob", "file", "javascript", "webkit-extension", "safari-web-extension"].contains(scheme) {

@@ -133,10 +133,13 @@ struct SettingsView: View {
     @State private var aiKey = ""
     @State private var codexStatus: String? = nil
     @State private var codexBusy = false
+    @State private var openRouterSigned = false
+    @State private var openRouterWaiting = false
+    @State private var localModels: [String]? = nil
     @State private var syncPass = ""
 
     enum Pane: CaseIterable { case general, tabs, links, calendar, sync, ai, data }
-    @State private var pane = Pane.general
+    @State private var pane = ProcessInfo.processInfo.environment["HEON_AI_PROVIDER"] == nil ? Pane.general : Pane.ai
     private func info(_ p: Pane) -> (title: String, icon: String) {
         switch p {
         case .general: return (T("Général"), "gearshape")
@@ -276,9 +279,12 @@ struct SettingsView: View {
                 }
                 Section(title: T("Modèle"), icon: "cpu") {
                     Picker(T("Fournisseur"), selection: bind(\.aiProvider)) {
-                        Text(T("Claude (clé API)")).tag("claude")
-                        Text(T("Codex (abonnement ChatGPT)")).tag("codex")
-                    }.pickerStyle(.segmented)
+                        Text("OpenRouter").tag("openrouter")
+                        Text(T("Sur ce Mac")).tag("local")
+                        Text("Codex").tag("codex")
+                        Text(T("Clé Claude")).tag("claude")
+                    }.pickerStyle(.segmented).labelsHidden()
+                    Text(providerHint(store.state.settings.aiProvider)).font(.caption).foregroundStyle(.secondary)
                 }
                 if store.state.settings.aiProvider == "codex" {
                     Section(title: T("Compte ChatGPT (via Codex)"), icon: "person.crop.circle") {
@@ -305,6 +311,55 @@ struct SettingsView: View {
                             .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
                     }
                     .task { codexStatus = await Codex.status() }
+                } else if store.state.settings.aiProvider == "openrouter" {
+                    Section(title: T("Compte OpenRouter"), icon: "person.crop.circle") {
+                        let ok = openRouterSigned
+                        HStack(spacing: 8) {
+                            Image(systemName: ok ? "checkmark.seal.fill" : "exclamationmark.circle").foregroundStyle(ok ? AnyShapeStyle(.tint) : AnyShapeStyle(.orange))
+                            Text(ok ? T("Connecté — clé gardée dans le trousseau") : openRouterWaiting ? T("En attente de la connexion sur openrouter.ai…") : T("Pas encore connecté")).font(.system(size: 13, weight: .medium))
+                        }
+                        HStack {
+                            Button(ok ? T("Se reconnecter…") : T("Se connecter avec OpenRouter…")) {
+                                openRouterWaiting = true
+                                OpenRouter.ended = { k, _ in openRouterWaiting = false; openRouterSigned = k || OpenRouter.hasKey }
+                                OpenRouter.start(in: AppDelegate.shared.main)
+                            }
+                            if ok { Button(T("Se déconnecter")) { OpenRouter.signOut(); openRouterSigned = false } }
+                            Spacer()
+                        }
+                        Picker(T("Modèle"), selection: bind(\.aiOpenRouterModel)) {
+                            ForEach(OpenRouter.models, id: \.0) { Text($0.1).tag($0.0) }
+                        }
+                        Text(T("Tu te connectes sur openrouter.ai avec ton compte (Google, GitHub ou e-mail) : pas de clé à copier. Tu as ainsi Claude, Gemini ou GPT, payés sur tes crédits OpenRouter, avec un plafond que tu règles sur openrouter.ai."))
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    .onAppear { openRouterSigned = OpenRouter.hasKey }
+                } else if store.state.settings.aiProvider == "local" {
+                    Section(title: T("Modèle sur ce Mac"), icon: "desktopcomputer") {
+                        Picker(T("Application"), selection: bind(\.aiLocalApp)) {
+                            ForEach(LocalAI.App.allCases, id: \.rawValue) { Text($0.name).tag($0.rawValue) }
+                        }.pickerStyle(.segmented)
+                        let app = LocalAI.App(rawValue: store.state.settings.aiLocalApp) ?? .ollama
+                        if let list = localModels, !list.isEmpty {
+                            Picker(T("Modèle"), selection: bind(\.aiLocalModel)) {
+                                Text(T("Le premier installé")).tag("")
+                                ForEach(list, id: \.self) { Text($0).tag($0) }
+                            }
+                        } else {
+                            HStack(spacing: 8) {
+                                Image(systemName: "exclamationmark.circle").foregroundStyle(.orange)
+                                Text(localModels == nil ? T("Recherche…") : T("{0} ne répond pas, ou n’a aucun modèle installé.", app.name)).font(.system(size: 13, weight: .medium))
+                            }
+                            HStack {
+                                Button(T("Télécharger {0}…", app.name)) { NSWorkspace.shared.open(app.site) }
+                                Button(T("Vérifier à nouveau")) { Task { localModels = await LocalAI.models(app) } }
+                                Spacer()
+                            }
+                        }
+                        Text(T("Gratuit et sans compte : le modèle tourne sur ton Mac et rien ne le quitte. Les réponses sont plus lentes et moins fines qu’avec Claude."))
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    .task(id: store.state.settings.aiLocalApp) { localModels = nil; localModels = await LocalAI.models(LocalAI.App(rawValue: store.state.settings.aiLocalApp) ?? .ollama) }
                 } else {
                     Section(title: T("Compte Claude (API)"), icon: "key") {
                         HStack(spacing: 8) {
@@ -337,6 +392,14 @@ struct SettingsView: View {
         }
     }
 
+    func providerHint(_ p: String) -> String {
+        switch p {
+        case "openrouter": return T("Ton compte OpenRouter : Claude et d’autres modèles, sans clé à coller.")
+        case "local": return T("Un modèle sur ton Mac avec Ollama ou LM Studio : gratuit, rien ne sort.")
+        case "codex": return T("Ton abonnement ChatGPT, via l’outil Codex d’OpenAI.")
+        default: return T("Une clé de l’API Claude, facturée à l’usage.")
+        }
+    }
     func codexLabel(_ s: String) -> String {
         if s.localizedCaseInsensitiveContains("chatgpt") { return T("Connecté avec ton compte ChatGPT") }
         if s.localizedCaseInsensitiveContains("api key") { return T("Connecté avec une clé API OpenAI (facturée à l’usage)") }

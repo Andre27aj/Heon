@@ -36,6 +36,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WebHost, NSMenuDelegat
         if let p = ProcessInfo.processInfo.environment["HEON_SHOW_PANEL"] {
             let kinds: [String: PanelKind] = ["settings": .settings, "addons": .addons, "autofill": .autofill, "library": .library]
             if let k = kinds[p] { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { Panels.show(k) } }
+            if let ai = ProcessInfo.processInfo.environment["HEON_AI_PROVIDER"] { Store.shared.mutate { $0.settings.aiProvider = ai } }
         }
         I18n.setup(pref: Prefs.lang, dictionaryURL: Paths.resource("en.json"))
         NSApp.setActivationPolicy(.regular)
