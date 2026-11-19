@@ -664,5 +664,12 @@
  "Ton compte OpenRouter : Claude et d’autres modèles, sans clé à coller.": "Your OpenRouter account: Claude and other models, no key to paste.",
  "Un modèle sur ton Mac avec Ollama ou LM Studio : gratuit, rien ne sort.": "A model on your Mac with Ollama or LM Studio: free, nothing leaves.",
  "Ton abonnement ChatGPT, via l’outil Codex d’OpenAI.": "Your ChatGPT subscription, through OpenAI’s Codex tool.",
- "Une clé de l’API Claude, facturée à l’usage.": "A Claude API key, pay as you go."
+ "Une clé de l’API Claude, facturée à l’usage.": "A Claude API key, pay as you go.",
+ "Importer": "Import",
+ "Depuis Arc…": "From Arc…",
+ "Depuis un autre navigateur…": "From Another Browser…",
+ "Rechercher…": "Find…",
+ "Remplissage automatique": "AutoFill",
+ "Développeur": "Developer",
+ "Afficher tout l’historique": "Show All History"
 }

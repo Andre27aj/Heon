@@ -840,19 +840,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WebHost, NSMenuDelegat
             return i
         }
         let sep = { NSMenuItem.separator() }
+        func sub(_ title: String, _ items: [NSMenuItem]) -> NSMenuItem {
+            let i = NSMenuItem(title: title, action: nil, keyEquivalent: ""); let s = NSMenu(title: title)
+            items.forEach { s.addItem($0) }; i.submenu = s; return i
+        }
+        // rangé comme Safari / Chrome : chaque commande là où on la cherche dans un « vrai » navigateur
         section("Héon") {[
             plain(T("À propos de Héon"), #selector(NSApplication.orderFrontStandardAboutPanel(_:))),
             plain(T("Rechercher les mises à jour…"), #selector(checkUpdates), target: self),
             sep(),
             item(T("Réglages…"), "CmdOrCtrl+,", "settings", #selector(openSettings)),
             item(T("Addons et sécurité…"), "CmdOrCtrl+Shift+A", "addons", #selector(openAddons)),
-            item(T("Mots de passe…"), "Alt+CmdOrCtrl+P", "passwords", #selector(openPasswords)),
-            item(T("Adresses et cartes…"), nil, "autofill", #selector(openAutofill)),
-            item(T("Extensions…"), nil, "extensions", #selector(openExtensions)),
-            item(T("Raccourcis clavier…"), nil, "shortcuts", #selector(openShortcuts)),
             sep(),
-            item(T("Importer depuis Arc…"), nil, "import-arc", #selector(importArc)),
-            item(T("Importer depuis un autre navigateur…"), nil, "import-browser", #selector(importBrowser)),
+            item(T("Effacer les données de navigation…"), "Shift+CmdOrCtrl+Backspace", "clear-data", #selector(openClearData)),
             plain(T("Faire de Héon le navigateur par défaut"), #selector(makeDefaultBrowser), target: self),
             sep(),
             { let i = NSMenuItem(title: T("Services"), action: nil, keyEquivalent: ""); i.submenu = NSMenu(); NSApp.servicesMenu = i.submenu; return i }(),
@@ -867,24 +867,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WebHost, NSMenuDelegat
             item(T("Nouvel onglet"), "CmdOrCtrl+T", "new-tab", #selector(newTab)),
             item(T("Nouvelle fenêtre"), "CmdOrCtrl+N", "new-window", #selector(newWindowAction)),
             item(T("Fenêtre de navigation privée"), "CmdOrCtrl+Shift+N", "new-private-window", #selector(newPrivateWindow)),
-            item(T("Ouvrir une adresse…"), "CmdOrCtrl+L", "location", #selector(editURL)),
-            item(T("Ouvrir le lien dans la fenêtre principale"), "CmdOrCtrl+O", "open-in-main", #selector(openInMain)),
-            item(T("Ouvrir un fichier…"), "CmdOrCtrl+Shift+O", "open-file", #selector(openFile)),
-            { let i = NSMenuItem(title: T("Ouvrir la page dans"), action: nil, keyEquivalent: ""); let s = NSMenu()
-              s.delegate = OpenWithMenuDelegate.shared; i.submenu = s; return i }(),
-            sep(),
             item(T("Nouvel espace"), "Ctrl+CmdOrCtrl+N", "new-space", #selector(newSpace)),
             item(T("Nouvel espace privé"), "CmdOrCtrl+Shift+P", "new-private", #selector(newPrivateSpace)),
             item(T("Nouveau dossier"), "CmdOrCtrl+Alt+N", "new-folder", #selector(newFolder)),
             sep(),
-            item(T("Rouvrir l’onglet fermé"), "CmdOrCtrl+Shift+T", "reopen", #selector(reopenTab)),
+            item(T("Ouvrir une adresse…"), "CmdOrCtrl+L", "location", #selector(editURL)),
+            item(T("Ouvrir un fichier…"), "CmdOrCtrl+Shift+O", "open-file", #selector(openFile)),
+            item(T("Ouvrir le lien dans la fenêtre principale"), "CmdOrCtrl+O", "open-in-main", #selector(openInMain)),
+            { let i = NSMenuItem(title: T("Ouvrir la page dans"), action: nil, keyEquivalent: ""); let s = NSMenu()
+              s.delegate = OpenWithMenuDelegate.shared; i.submenu = s; return i }(),
+            sep(),
             item(T("Fermer l’onglet"), "CmdOrCtrl+W", "close-tab", #selector(closeTab)),
             plain(T("Fermer la fenêtre"), #selector(NSWindow.performClose(_:)), "w", [.command, .shift]),
             sep(),
-            item(T("Partager…"), nil, "share", #selector(share)),
             item(T("Enregistrer la page sous…"), "CmdOrCtrl+Shift+S", "save-page", #selector(savePage)),
-            item(T("Ajouter à la liste de lecture"), "CmdOrCtrl+Shift+D", "reading-add", #selector(addToReadingList)),
+            item(T("Capture d’écran…"), "Shift+CmdOrCtrl+2", "screenshot", #selector(screenshot)),
+            item(T("Partager…"), nil, "share", #selector(share)),
             item(T("QR code de la page"), nil, "qr-code", #selector(showQRCode)),
+            sep(),
+            sub(T("Importer"), [
+                item(T("Depuis Arc…"), nil, "import-arc", #selector(importArc)),
+                item(T("Depuis un autre navigateur…"), nil, "import-browser", #selector(importBrowser)),
+            ]),
+            sep(),
             item(T("Imprimer…"), "CmdOrCtrl+P", "print", #selector(print)),
         ]}
         section(T("Édition")) {[
@@ -896,63 +901,74 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WebHost, NSMenuDelegat
             plain(T("Coller"), #selector(NSText.paste(_:)), "v"),
             plain(T("Coller et adapter le style"), #selector(NSTextView.pasteAsPlainText(_:)), "v", [.command, .option, .shift]),
             plain(T("Tout sélectionner"), #selector(NSText.selectAll(_:)), "a"),
-            sep(),
-            item(T("Rechercher dans la page"), "CmdOrCtrl+F", "find", #selector(find)),
-            item(T("Résultat suivant"), "CmdOrCtrl+G", "find-next", #selector(findNext)),
-            item(T("Résultat précédent"), "CmdOrCtrl+Shift+G", "find-previous", #selector(findPrevious)),
-            item(T("Rechercher la sélection"), "CmdOrCtrl+E", "find-selection", #selector(useSelectionForFind)),
             item(T("Copier le lien"), "CmdOrCtrl+Shift+C", "copy-url", #selector(copyURL)),
             sep(),
-            { let i = NSMenuItem(title: T("Orthographe et grammaire"), action: nil, keyEquivalent: ""); let s = NSMenu()
-              s.addItem(plain(T("Afficher l’orthographe et la grammaire"), #selector(NSText.showGuessPanel(_:)), ":"))
-              s.addItem(plain(T("Vérifier le document maintenant"), #selector(NSText.checkSpelling(_:)), ";"))
-              s.addItem(.separator())
-              s.addItem(plain(T("Vérifier l’orthographe lors de la frappe"), #selector(NSTextView.toggleContinuousSpellChecking(_:))))
-              s.addItem(plain(T("Vérifier la grammaire avec l’orthographe"), #selector(NSTextView.toggleGrammarChecking(_:))))
-              s.addItem(plain(T("Corriger l’orthographe automatiquement"), #selector(NSTextView.toggleAutomaticSpellingCorrection(_:))))
-              i.submenu = s; return i }(),
-            { let i = NSMenuItem(title: T("Parole"), action: nil, keyEquivalent: ""); let s = NSMenu()
-              s.addItem(plain(T("Commencer la lecture"), #selector(NSTextView.startSpeaking(_:))))
-              s.addItem(plain(T("Arrêter la lecture"), #selector(NSTextView.stopSpeaking(_:))))
-              i.submenu = s; return i }(),
+            sub(T("Rechercher dans la page"), [
+                item(T("Rechercher…"), "CmdOrCtrl+F", "find", #selector(find)),
+                item(T("Résultat suivant"), "CmdOrCtrl+G", "find-next", #selector(findNext)),
+                item(T("Résultat précédent"), "CmdOrCtrl+Shift+G", "find-previous", #selector(findPrevious)),
+                item(T("Rechercher la sélection"), "CmdOrCtrl+E", "find-selection", #selector(useSelectionForFind)),
+            ]),
+            sub(T("Remplissage automatique"), [
+                item(T("Mots de passe…"), "Alt+CmdOrCtrl+P", "passwords", #selector(openPasswords)),
+                item(T("Adresses et cartes…"), nil, "autofill", #selector(openAutofill)),
+            ]),
+            sub(T("Orthographe et grammaire"), [
+                plain(T("Afficher l’orthographe et la grammaire"), #selector(NSText.showGuessPanel(_:)), ":"),
+                plain(T("Vérifier le document maintenant"), #selector(NSText.checkSpelling(_:)), ";"),
+                sep(),
+                plain(T("Vérifier l’orthographe lors de la frappe"), #selector(NSTextView.toggleContinuousSpellChecking(_:))),
+                plain(T("Vérifier la grammaire avec l’orthographe"), #selector(NSTextView.toggleGrammarChecking(_:))),
+                plain(T("Corriger l’orthographe automatiquement"), #selector(NSTextView.toggleAutomaticSpellingCorrection(_:))),
+            ]),
+            sub(T("Parole"), [
+                plain(T("Commencer la lecture"), #selector(NSTextView.startSpeaking(_:))),
+                plain(T("Arrêter la lecture"), #selector(NSTextView.stopSpeaking(_:))),
+            ]),
             sep(),
             plain(T("Emoji et symboles"), #selector(NSApplication.orderFrontCharacterPalette(_:)), " ", [.command, .control]),
         ]}
         section(T("Présentation")) {[
             item(T("Afficher/masquer la sidebar"), "CmdOrCtrl+S", "toggle-sidebar", #selector(toggleSidebar)),
             item(T("Split view"), "Ctrl+Shift+=", "split", #selector(splitAction)),
-            item(T("Mode lecture"), "Alt+CmdOrCtrl+R", "reader", #selector(toggleReader)),
-            item(T("Mode sombre pour ce site"), "Alt+CmdOrCtrl+D", "dark-site", #selector(toggleDarkSite)),
-            item(T("Capture d’écran…"), "Shift+CmdOrCtrl+2", "screenshot", #selector(screenshot)),
-            item(T("Traduire la page"), "Alt+CmdOrCtrl+T", "translate", #selector(translate)),
             sep(),
             item(T("Recharger"), "CmdOrCtrl+R", "reload", #selector(reload)),
             item(T("Recharger sans cache"), "CmdOrCtrl+Shift+R", "hard-reload", #selector(hardReload)),
             item(T("Arrêter le chargement"), "CmdOrCtrl+.", "stop", #selector(stopLoading)),
             sep(),
+            item(T("Taille réelle"), "CmdOrCtrl+0", "zoom-reset", #selector(zoomReset)),
             item(T("Zoom avant"), "CmdOrCtrl+=", "zoom-in", #selector(zoomIn)),
             item(T("Zoom arrière"), "CmdOrCtrl+-", "zoom-out", #selector(zoomOut)),
-            item(T("Taille réelle"), "CmdOrCtrl+0", "zoom-reset", #selector(zoomReset)),
+            sep(),
+            item(T("Mode lecture"), "Alt+CmdOrCtrl+R", "reader", #selector(toggleReader)),
+            item(T("Mode sombre pour ce site"), "Alt+CmdOrCtrl+D", "dark-site", #selector(toggleDarkSite)),
+            item(T("Traduire la page"), "Alt+CmdOrCtrl+T", "translate", #selector(translate)),
+            sep(),
+            sub(T("Développeur"), [
+                item(T("Outils de développement"), "Alt+CmdOrCtrl+I", "devtools", #selector(devTools)),
+                item(T("Code source de la page"), "Alt+CmdOrCtrl+U", "view-source", #selector(viewSource)),
+            ]),
             sep(),
             plain(T("Plein écran"), #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control]),
-            item(T("Outils de développement"), "Alt+CmdOrCtrl+I", "devtools", #selector(devTools)),
-            item(T("Code source de la page"), "Alt+CmdOrCtrl+U", "view-source", #selector(viewSource)),
         ]}
         section(T("Historique")) {[
             item(T("Précédent"), "CmdOrCtrl+[", "back", #selector(goBack)),
             item(T("Suivant"), "CmdOrCtrl+]", "forward", #selector(goForward)),
             sep(),
-            item(T("Bibliothèque (archive, historique, captures)"), "CmdOrCtrl+Y", "archive", #selector(openLibrary)),
+            item(T("Rouvrir l’onglet fermé"), "CmdOrCtrl+Shift+T", "reopen", #selector(reopenTab)),
+            item(T("Afficher tout l’historique"), "CmdOrCtrl+Y", "archive", #selector(openLibrary)),
+            sep(),
             item(T("Liste de lecture"), "Alt+CmdOrCtrl+Y", "reading-list", #selector(openReadingList)),
-            item(T("Effacer les données de navigation…"), "Shift+CmdOrCtrl+Backspace", "clear-data", #selector(openClearData)),
-            item(T("Téléchargements"), "Alt+CmdOrCtrl+L", "downloads", #selector(openDownloads)),
+            item(T("Ajouter à la liste de lecture"), "CmdOrCtrl+Shift+D", "reading-add", #selector(addToReadingList)),
         ]}
         section(T("Onglets")) {[
-            item(T("Épingler / désépingler"), "CmdOrCtrl+D", "pin", #selector(togglePin)),
             item(T("Onglet suivant"), "Alt+CmdOrCtrl+Down", "next-tab", #selector(nextTab)),
             item(T("Onglet précédent"), "Alt+CmdOrCtrl+Up", "prev-tab", #selector(prevTab)),
+            sep(),
+            item(T("Épingler / désépingler"), "CmdOrCtrl+D", "pin", #selector(togglePin)),
             item(T("Dupliquer l’onglet"), nil, "duplicate-tab", #selector(duplicateTab)),
             item(T("Couper / réactiver le son de l’onglet"), "Ctrl+M", "mute-tab", #selector(toggleMuteTab)),
+            sep(),
             item(T("Toujours couper le son de ce site"), nil, "mute-site", #selector(toggleMuteSite)),
             item(T("Note pour ce site"), nil, "site-note", #selector(siteNote)),
             sep(),
@@ -964,6 +980,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WebHost, NSMenuDelegat
         wm.addItem(plain(T("Réduire"), #selector(NSWindow.performMiniaturize(_:)), "m"))
         wm.addItem(plain(T("Zoom"), #selector(NSWindow.performZoom(_:))))
         wm.addItem(.separator())
+        shortcuts.section = T("Fenêtre")
+        wm.addItem(item(T("Téléchargements"), "Alt+CmdOrCtrl+L", "downloads", #selector(openDownloads)))
+        wm.addItem(item(T("Extensions…"), nil, "extensions", #selector(openExtensions)))
+        wm.addItem(.separator())
         wm.addItem(plain(T("Tout ramener au premier plan"), #selector(NSApplication.arrangeInFront(_:))))
         win.submenu = wm
         m.addItem(win)
@@ -971,6 +991,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WebHost, NSMenuDelegat
         let help = NSMenuItem(title: T("Aide"), action: nil, keyEquivalent: "")
         let hm = NSMenu(title: T("Aide"))
         hm.addItem(plain(T("Bienvenue dans Héon"), #selector(showWelcome), target: self))
+        shortcuts.section = T("Aide")
+        hm.addItem(item(T("Raccourcis clavier…"), nil, "shortcuts", #selector(openShortcuts)))
         help.submenu = hm
         m.addItem(help)
         NSApp.helpMenu = hm

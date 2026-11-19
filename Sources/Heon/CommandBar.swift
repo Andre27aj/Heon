@@ -40,7 +40,11 @@ struct CommandBar: View {
                              placeholder: mode == "split" ? T("Onglet ou URL à ouvrir à côté…") : mode == "edit" ? T("Aller à…") : T("Rechercher ou saisir une URL…"),
                              initial: mode == "edit" ? (store.tab(model.activeId)?.url ?? "") : "",
                              onMove: { d in let n = max(1, items.count); selected = (selected + d + n) % n },
-                             onEnter: { _ in run(items) },
+                             onEnter: { flags in
+                                 // ⌘↩ : demander à l'IA, quel que soit le choix sélectionné
+                                 if flags.contains(.command), let ai = items.firstIndex(where: { $0.id == "ai" }) { selected = ai }
+                                 run(items)
+                             },
                              onEscape: { close() },
                              onTyped: { typed, deleting in
                                 selected = 0
@@ -171,7 +175,7 @@ struct CommandBar: View {
         if q.isEmpty {
             var out = store.state.allTabIds.filter { $0 != act && store.tab($0) != nil }
                 .sorted { (store.tab($0)?.lastActive ?? 0) > (store.tab($1)?.lastActive ?? 0) }
-                .prefix(6).map { tabItem($0, section: T("Récents")) }
+                .prefix(5).map { tabItem($0, section: T("Récents")) }
             if m == "new" {
                 for var a in actions where AppDelegate.shared.featuredActions.contains(a.id) { a.section = T("Actions"); out.append(a) }
             }
@@ -190,10 +194,14 @@ struct CommandBar: View {
             let sc = max(Search.score(q, store.label(id)), Search.score(q, t.url) * 0.85)
             if sc > 0 { cands.append((sc + 6, tabItem(id))) }
         }
+        let now = Double(nowMs())
         for e in store.history where !openUrls.contains(e.url) {
             let sc = max(Search.score(q, e.title), Search.score(q, e.url) * 0.9)
             if sc > 0 {
-                cands.append((sc + min(5, log2(1 + Double(e.visits))), CmdItem(id: "h-" + e.url, icon: .url(e.favicon.isEmpty ? URLs.faviconFor(e.url) : e.favicon),
+                // visité récemment > visité souvent : +6 aujourd'hui, ~+3 il y a 3 jours, presque rien après 2 semaines
+                let days = max(0, now - Double(e.last)) / 86_400_000
+                let boost = 6 * exp(-days / 4) + min(3, log2(1 + Double(e.visits)))
+                cands.append((sc + boost, CmdItem(id: "h-" + e.url, icon: .url(e.favicon.isEmpty ? URLs.faviconFor(e.url) : e.favicon),
                     title: e.title.nilIfEmpty ?? e.url, subtitle: URLs.hostOf(e.url), badge: T("Historique"), url: e.url, run: openWith(e.url))))
             }
         }
@@ -214,13 +222,13 @@ struct CommandBar: View {
             let key = c.item.url.map { Search.dedupKey(url: $0, title: c.item.title, rules: store.rules) } ?? (c.item.badge + "|" + c.item.title + "|" + c.item.subtitle)
             if !seen.insert(key).inserted { continue }
             picked.append(c)
-            if picked.count >= 9 { break }
+            if picked.count >= 5 { break }
         }
         var out: [CmdItem] = []
         if u.search, let f = picked.first, f.s >= 27, f.item.badge != T("Historique") { out.append(picked.removeFirst().item) }
         out.append(top)
         if u.search {
-            for s in suggestions {
+            for s in suggestions.prefix(3) {
                 guard let su = URLs.toUrl(s, engine: store.settings.searchEngine) else { continue }
                 out.append(CmdItem(id: "sug-" + s, icon: .symbol("magnifyingglass"), title: s, badge: "", run: openWith(su.url)))
             }
@@ -232,8 +240,9 @@ struct CommandBar: View {
                                 run: { if m == "split" { ctl?.openBeside(c.url) } else { ctl?.open(c.url) } })
             out = [first] + out.filter { $0.url != c.url }
         }
+        // l'IA juste sous le premier choix (⌘↩ y va directement)
         if AI.shared.available && m == "new" {
-            out.append(CmdItem(id: "ai", icon: .symbol("sparkles"), title: T("Demander à l’IA : {0}", q), badge: AI.shared.label, run: { AppDelegate.shared.askAI(q) }))
+            out.insert(CmdItem(id: "ai", icon: .symbol("sparkles"), title: T("Demander à l’IA : {0}", q), badge: "⌘↩", run: { AppDelegate.shared.askAI(q) }), at: min(1, out.count))
         }
         return out
     }
