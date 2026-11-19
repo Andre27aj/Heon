@@ -251,6 +251,10 @@ final class WebEngine: NSObject {
             v.observe(\.themeColor, options: .new) { wv, _ in r.themeColor = wv.themeColor },
             v.observe(\.cameraCaptureState, options: .new) { wv, _ in r.camera = wv.cameraCaptureState == .active },
             v.observe(\.microphoneCaptureState, options: .new) { wv, _ in r.microphone = wv.microphoneCaptureState == .active },
+            v.observe(\.fullscreenState, options: .new) { wv, _ in
+                let st = wv.fullscreenState
+                DispatchQueue.main.async { MainActor.assumeIsolated { FullscreenSpace.changed(id, st) } }
+            },
         ]
         startMediaTimer()
     }
@@ -259,6 +263,7 @@ final class WebEngine: NSObject {
     func destroy(_ id: String) {
         guard let v = views.removeValue(forKey: id) else { return }
         ExtEvents.closed(id)
+        MainActor.assumeIsolated { FullscreenSpace.changed(id, .notInFullscreen) }
         PDFReader.close(id)
         observers[id] = nil
         v.stopLoading()
@@ -759,6 +764,31 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
             }
         default:
             replyHandler(nil, nil)
+        }
+    }
+}
+
+/// Plein écran d'une page (vidéo YouTube, lecteur…) : WebKit l'ouvre dans son propre bureau (Space). La fenêtre
+/// de Héon restée sur le bureau d'origine est masquée le temps du plein écran : ⌘Tab ramène sur la vidéo, pas sur elle.
+@MainActor
+enum FullscreenSpace {
+    private static var hidden: [String: NSWindow] = [:]
+    static func changed(_ id: String, _ state: WKWebView.FullscreenState) {
+        switch state {
+        case .inFullscreen:
+            guard hidden[id] == nil,
+                  let w = AppDelegate.shared.windows.first(where: { $0.isShowing(id) })?.window,
+                  w.isVisible, !w.styleMask.contains(.fullScreen) else { return }
+            hidden[id] = w
+            w.orderOut(nil)
+        case .exitingFullscreen:
+            // de retour à temps pour l'animation de sortie (la page revient à sa place dans la fenêtre)
+            hidden[id]?.orderFront(nil)
+        case .notInFullscreen:
+            if let w = hidden.removeValue(forKey: id) { w.makeKeyAndOrderFront(nil) }
+            // ce qui a changé pendant le plein écran (onglet, titre…) est remis en place
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { AppDelegate.shared.windows.forEach { $0.refresh() } }
+        default: break
         }
     }
 }

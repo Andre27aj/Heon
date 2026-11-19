@@ -775,10 +775,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WebHost, NSMenuDelegat
             if let a = c.activeTab { c.snap(a) }
             c.model.switcherIds = ids
             c.model.switcherIndex = 0
-            c.model.overlay = .switcher
+            withAnimation(.easeOut(duration: 0.14)) { c.model.overlay = .switcher }
         }
+        let opening = c.model.switcherIndex == 0
         let n = c.model.switcherIds.count
-        c.model.switcherIndex = (c.model.switcherIndex + d + n) % n
+        withAnimation(.snappy(duration: 0.16)) { c.model.switcherIndex = (c.model.switcherIndex + d + n) % n }
         // l'onglet sur lequel on s'arrête (pas ceux qu'on survole en passant) est préparé en arrière-plan :
         // ouvert aussitôt au relâchement, et rendormi tout seul s'il n'est pas choisi
         let target = c.model.switcherIds[c.model.switcherIndex]
@@ -789,18 +790,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WebHost, NSMenuDelegat
             self.engine.warm(target, force: true, closeAfter: 15)
         }
         switcherWarm = w
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: w)
+        // premier cran (l'onglet d'avant, le choix le plus courant) : préparé tout de suite ; ensuite dès qu'on s'arrête
+        DispatchQueue.main.asyncAfter(deadline: .now() + (opening ? 0 : 0.15), execute: w)
     }
     func switcherCommit() {
         let c = main
         guard c.model.overlay == .switcher else { return }
         let ids = c.model.switcherIds
         let i = c.model.switcherIndex
-        c.model.overlay = .none
+        withAnimation(.easeOut(duration: 0.12)) { c.model.overlay = .none }
         if ids.indices.contains(i) { c.select(ids[i]) }
     }
     private var switcherWarm: DispatchWorkItem?
-    func switcherCancel() { if main.model.overlay == .switcher { main.model.overlay = .none } }
+    func switcherCancel() { if main.model.overlay == .switcher { withAnimation(.easeOut(duration: 0.12)) { main.model.overlay = .none } } }
 
     private func installKeyMonitor() {
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .flagsChanged]) { [weak self] e in

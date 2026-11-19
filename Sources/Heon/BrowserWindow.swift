@@ -82,6 +82,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     private var panes: [String: PaneView] = [:]
     let glow = GlowView()
     private var shown: [String] = []
+    func isShowing(_ id: String) -> Bool { shown.contains(id) }
+    func showsPlaceholder(_ id: String) -> Bool { panes[id]?.placeholderShown ?? false }
     private var thumbTimer: Timer?
     private var mouseMonitor: Any?
     private var signature = ""
@@ -329,24 +331,35 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
             if store.settings.splitView, let s = store.state.split, s.a == a || s.b == a, store.tab(s.a) != nil, store.tab(s.b) != nil { ids = [s.a, s.b] } else { ids = [a] }
         }
         // onglets qu'on quitte : image dans l'image automatique pour une vidéo en cours
+        let changed = shown != ids
+        // fondu enchaîné : l'ancienne page reste dessous le temps que la nouvelle apparaisse (pas de flash blanc)
+        let crossfade = changed && !ids.isEmpty && shown.count == 1 && ids.count == 1 && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         for old in shown where !ids.contains(old) {
             if let v = engine.existing(old), v.window === window {
                 AutoPip.leave(v)
                 snap(old)
             }
-            panes[old]?.removeFromSuperview()
+            if crossfade, let p = panes[old] {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak p] in
+                    // la page a pu être réaffichée entre-temps (dans un nouveau cadre) : on ne retire que ce cadre
+                    p?.removeFromSuperview()
+                }
+            } else { panes[old]?.removeFromSuperview() }
             panes[old] = nil
         }
-        let changed = shown != ids
         shown = ids
         for id in ids {
+            let fresh = engine.existing(id) == nil
             guard let v = engine.view(for: id) else { continue }
             let p = panes[id] ?? PaneView()
             panes[id] = p
             if p.superview !== webHost { webHost.addSubview(p) }
-            if v.superview !== p.clip { v.removeFromSuperview(); p.setWeb(v) }
+            // en plein écran, la page est dans la fenêtre de WebKit (qui la remet à sa place en sortant) : on n'y touche pas
+            if v.superview !== p.clip, v.fullscreenState == .notInFullscreen { v.removeFromSuperview(); p.setWeb(v) }
             p.setPDF(PDFReader.readers[id])
-            if changed { p.fadeIn() }
+            // page qui se réveille : son dernier aperçu reste affiché jusqu'à ce qu'elle soit dessinée
+            if changed, fresh || (v.isLoading && v.estimatedProgress < 0.6), let img = engine.runtime(id).thumbnail { p.showPlaceholder(img, until: v) }
+            if changed { p.fadeIn(from: crossfade ? 0 : 0.4) }
             engine.release(id)
             AutoPip.enter(v)
         }
@@ -478,7 +491,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     func snap(_ id: String) {
         guard let v = engine.existing(id), v.window != nil, v.bounds.width > 10 else { return }
         let c = WKSnapshotConfiguration()
-        c.snapshotWidth = 400
+        // assez grand pour servir d'image d'attente au réveil de l'onglet (et pour les aperçus de ⌃Tab)
+        c.snapshotWidth = NSNumber(value: Double(min(v.bounds.width, 1200)))
         v.takeSnapshot(with: c) { img, _ in if let img { self.engine.runtime(id).thumbnail = img } }
     }
     private func snapVisible() { shown.forEach(snap) }
@@ -623,13 +637,46 @@ final class PaneView: NSView {
         clip.layer?.borderWidth = focused ? 2 : 0.5
         clip.layer?.borderColor = (focused ? NSColor.labelColor.withAlphaComponent(0.55) : NSColor.black.withAlphaComponent(0.16)).cgColor
     }
+    /// Image d'attente (dernier aperçu) au-dessus d'une page qui se recharge, retirée en fondu une fois la page dessinée.
+    private var placeholder: NSView?
+    private var placeholderObs: [NSKeyValueObservation] = []
+    var placeholderShown: Bool { placeholder != nil }
+    func showPlaceholder(_ img: NSImage, until v: WKWebView) {
+        hidePlaceholder(animated: false)
+        let ph = NSView(frame: clip.bounds)
+        ph.wantsLayer = true
+        ph.layer?.contents = img
+        ph.layer?.contentsGravity = .resizeAspectFill
+        ph.layer?.backgroundColor = NSColor.white.cgColor
+        ph.autoresizingMask = [.width, .height]
+        clip.addSubview(ph)
+        placeholder = ph
+        let check: (WKWebView) -> Void = { [weak self, weak ph] wv in
+            guard wv.estimatedProgress >= 0.7 || !wv.isLoading else { return }
+            // petit délai : laisser WebKit peindre la première image
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { if let self, self.placeholder === ph { self.hidePlaceholder(animated: true) } }
+        }
+        placeholderObs = [v.observe(\.estimatedProgress) { wv, _ in DispatchQueue.main.async { check(wv) } },
+                          v.observe(\.isLoading) { wv, _ in DispatchQueue.main.async { check(wv) } }]
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self, weak ph] in if let self, self.placeholder === ph { self.hidePlaceholder(animated: true) } }
+    }
+    func hidePlaceholder(animated: Bool) {
+        placeholderObs = []
+        guard let ph = placeholder else { return }
+        placeholder = nil
+        guard animated, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { ph.removeFromSuperview(); return }
+        NSAnimationContext.runAnimationGroup({ ctx in
+            ctx.duration = 0.18
+            ph.animator().alphaValue = 0
+        }, completionHandler: { ph.removeFromSuperview() })
+    }
     /// Changement d'onglet : la page apparaît en fondu.
-    func fadeIn() {
+    func fadeIn(from: Double = 0.4) {
         guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
         let a = CABasicAnimation(keyPath: "opacity")
-        a.fromValue = 0.4
+        a.fromValue = from
         a.toValue = 1
-        a.duration = 0.2
+        a.duration = from == 0 ? 0.16 : 0.2
         a.timingFunction = CAMediaTimingFunction(name: .easeOut)
         clip.layer?.add(a, forKey: "fade")
     }

@@ -247,6 +247,35 @@ enum SelfTest {
             await wait(0.5)
         }
 
+        // 13a-4b. Onglet qui se réveille : son dernier aperçu est affiché jusqu'à ce que la page soit dessinée
+        c.open("https://example.com/?a"); await wait(1.5)
+        let wakeId = c.activeTab ?? ""
+        c.snap(wakeId); await wait(0.6)
+        c.open(page("<title>other</title>")); await wait(0.6)
+        WebEngine.shared.destroy(wakeId)
+        c.select(wakeId); await wait(0.05)
+        let ph = c.showsPlaceholder(wakeId)
+        for _ in 0..<40 where c.showsPlaceholder(wakeId) { await wait(0.1) }
+        check(ph && !c.showsPlaceholder(wakeId), "réveil d'onglet : aperçu affiché puis retiré", "affiché=\(ph) aperçu=\(WebEngine.shared.runtime(wakeId).thumbnail != nil)")
+        if let o = c.activeTab { c.close(o) }
+        await wait(0.3)
+
+        // 13a-5. Plein écran d'une page (vidéo) : son propre bureau, la fenêtre de Héon masquée pendant ce temps
+        c.open(page("<title>fs</title><div id=v style='width:300px;height:200px;background:red'></div>")); await wait(0.8)
+        if let pv = c.activeWebView, let hw = c.window {
+            NSApp.activate(ignoringOtherApps: true); hw.orderFrontRegardless(); await wait(0.8)
+            _ = try? await pv.callAsyncJavaScript("try { await document.getElementById('v').requestFullscreen(); return 'ok' } catch (e) { return String(e) }", contentWorld: .page)
+            for _ in 0..<30 where pv.fullscreenState != .inFullscreen { await wait(0.2) }
+            await wait(0.3)
+            let inSpace = pv.window?.styleMask.contains(.fullScreen) ?? false, mainHidden = !hw.isVisible
+            _ = try? await pv.evaluateJavaScript("document.exitFullscreen(); 1")
+            for _ in 0..<30 where pv.fullscreenState != .notInFullscreen { await wait(0.2) }
+            for _ in 0..<20 where pv.window !== hw { await wait(0.2) }
+            check(inSpace && mainHidden && hw.isVisible && pv.window === hw, "plein écran vidéo : bureau à part, fenêtre masquée puis rendue",
+                  "space=\(inSpace) masquée=\(mainHidden) rendue=\(hw.isVisible) état=\(pv.fullscreenState.rawValue) fenêtre=\(pv.window.map { String(describing: type(of: $0)) } ?? "aucune")")
+            if let id = c.activeTab { c.close(id) }
+        }
+
         // 13b. IA via Codex : un faux `codex` vérifie les arguments, lit la demande sur stdin et écrit la réponse (-o)
         let stubDir = FileManager.default.temporaryDirectory.appendingPathComponent("heon-codex-stub-\(UUID().uuidString)")
         try? FileManager.default.createDirectory(at: stubDir, withIntermediateDirectories: true)
