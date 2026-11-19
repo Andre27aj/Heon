@@ -112,8 +112,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         w.delegate = self
         w.controller = self
         // au lancement, aucune page n'est ouverte : on choisit dans la sidebar (comme avant)
-        // onglets récents : du plus récemment utilisé au plus ancien
-        recentOrder = store.state.allTabIds.sorted { (store.tab($0)?.lastActive ?? 0) > (store.tab($1)?.lastActive ?? 0) }
+        // onglets récents (⌃Tab) : seulement ceux ouverts depuis le lancement, remplis à chaque sélection
+        recentOrder = []
         build()
         restoreFrame()
         thumbTimer = Timer.scheduledTimer(withTimeInterval: 6, repeats: true) { [weak self] _ in self?.snapVisible() }

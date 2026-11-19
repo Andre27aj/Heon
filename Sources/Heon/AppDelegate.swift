@@ -68,14 +68,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WebHost, NSMenuDelegat
         for u in pendingURLs { open(external: u) }
         pendingURLs = []
         startTimers()
-        // les 4 onglets utilisés le plus récemment se préparent en silence : le premier clic les affiche aussitôt
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [self] in
-            let sid = main.model.spaceId
-            engine.warmFrequentSites(spaceId: sid)
-            let ids = (store.state.spaceTabIds(sid) + store.state.favorites).filter { store.tab($0) != nil }
-                .sorted { (store.tab($0)?.lastActive ?? 0) > (store.tab($1)?.lastActive ?? 0) }.prefix(4)
-            for (i, id) in ids.enumerated() { DispatchQueue.main.asyncAfter(deadline: .now() + Double(i) * 0.4) { self.engine.warm(id, force: true, closeAfter: 120) } }
-        }
+        // au lancement, aucune page ne se charge toute seule : seulement les connexions (DNS + TLS) vers les sites
+        // les plus visités, ouvertes d'avance par une page invisible (presque rien en mémoire, rien d'affiché)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [self] in engine.warmFrequentSites(spaceId: main.model.spaceId) }
         Migration.runIfNeeded()
         LiveFolders.shared.start()
         LiveCalendar.shared.start()
@@ -773,9 +768,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WebHost, NSMenuDelegat
     func switcherStep(_ d: Int) {
         let c = main
         if c.model.overlay != .switcher {
+            // seulement les onglets vraiment ouverts depuis le lancement (pas tous ceux des espaces)
             var ids: [String] = []
-            let byUse = store.state.allTabIds.sorted { (store.tab($0)?.lastActive ?? 0) > (store.tab($1)?.lastActive ?? 0) }
-            for id in [c.activeTab].compactMap({ $0 }) + c.recentOrder + byUse where store.tab(id) != nil && !ids.contains(id) { ids.append(id) }
+            for id in [c.activeTab].compactMap({ $0 }) + c.recentOrder where store.tab(id) != nil && !ids.contains(id) { ids.append(id) }
             guard ids.count > 1 else { return }
             if let a = c.activeTab { c.snap(a) }
             c.model.switcherIds = ids
