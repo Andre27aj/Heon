@@ -762,6 +762,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WebHost, NSMenuDelegat
                     }
                     let g = DispatchGroup()
                     for ck in left { g.enter(); ds.httpCookieStore.delete(ck) { g.leave() } }
+                    // cookies repris de l'ancienne version : aussi gardés par le stockage de l'app, qui les réécrivait ensuite
+                    for ck in HTTPCookieStorage.shared.cookies ?? [] {
+                        let d = ck.domain.hasPrefix(".") ? String(ck.domain.dropFirst()) : ck.domain
+                        if URLs.hostMatches(host, d) || URLs.hostMatches(d, host) { HTTPCookieStorage.shared.deleteCookie(ck) }
+                    }
                     g.notify(queue: .main) {
                         self.main.model.toast = T("Données de {0} effacées", host)
                         self.clearToastLater()
