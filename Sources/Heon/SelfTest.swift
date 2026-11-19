@@ -227,6 +227,16 @@ enum SelfTest {
         }
         let kept = PDFDocument(url: PDFReaderView.storeURL(for: pdfFile))?.page(at: 0)?.annotations.filter { $0.type == "Highlight" }.count ?? 0
         check(reader != nil && marks > 0 && kept > 0, "lecteur PDF + surlignage gardé", "lecteur=\(reader != nil) marques=\(marks) gardées=\(kept)")
+        // rotation gardée, et le PDF téléchargé est un vrai PDF lisible (pas une page web réimprimée)
+        var rot = -1, exportOK = false
+        if let r = reader {
+            r.rotate(90, all: false); r.saveNow()
+            rot = PDFDocument(url: PDFReaderView.storeURL(for: pdfFile))?.page(at: 0)?.rotation ?? -1
+            if let d = r.exportData(), let back = PDFDocument(data: d) {
+                exportOK = d.starts(with: Data("%PDF".utf8)) && back.page(at: 0)?.rotation == 90 && (back.string ?? "").contains("Bonjour")
+            }
+        }
+        check(rot == 90 && exportOK, "PDF : rotation gardée et téléchargement lisible", "rotation=\(rot) export=\(exportOK)")
         if let id = c.activeTab { c.close(id) }
         try? FileManager.default.removeItem(at: pdfFile)
         try? FileManager.default.removeItem(at: PDFReaderView.storeURL(for: pdfFile))

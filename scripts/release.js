@@ -18,6 +18,18 @@ const ROOT = path.resolve(__dirname, '..');
 const PUBLIC_REPO = 'Andre27aj/heon-versions';
 const KEY = path.join(os.homedir(), '.config', 'heon', 'release-key.pem');
 const OUT = path.join(ROOT, 'dist-public.noindex'); // .noindex : jamais indexé par Spotlight / Alfred
+// signature Apple facultative : ~/.config/heon/apple.env (voir build/apple.env.example)
+function appleEnv() {
+  const f = process.env.HEON_APPLE_ENV || path.join(os.homedir(), '.config', 'heon', 'apple.env');
+  if (!fs.existsSync(f)) return {};
+  const out = {};
+  for (const line of fs.readFileSync(f, 'utf8').split('\n')) {
+    const m = line.match(/^\s*(HEON_[A-Z_]+)=["']?(.*?)["']?\s*$/);
+    if (m) out[m[1]] = m[2].replace(/\$HOME/g, os.homedir());
+  }
+  return out;
+}
+const APPLE = appleEnv();
 const sh = (cmd, args, opts = {}) => execFileSync(cmd, args, { cwd: ROOT, stdio: 'inherit', ...opts });
 const shOut = (cmd, args) => execFileSync(cmd, args, { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
 const step = (s) => console.log(`\n▸ ${s}`);
@@ -55,7 +67,7 @@ function main() {
   pkg.version = version;
   fs.writeFileSync(pkgFile, JSON.stringify(pkg, null, 2) + '\n');
 
-  step('Compilation de la version publique (signature anonyme)');
+  step(APPLE.HEON_DEVID ? 'Compilation de la version publique (Developer ID)' : 'Compilation de la version publique (signature anonyme)');
   fs.rmSync(OUT, { recursive: true, force: true });
   sh('scripts/build.sh', ['--public', OUT], { env: { ...process.env, HEON_REPO: PUBLIC_REPO } });
   const appName = 'Heon.app';
@@ -66,7 +78,10 @@ function main() {
   } catch (e) {
     info = String(e.stderr || '');
   }
-  if (/@|Authority=/.test(info)) throw new Error('La signature contient une identité : arrêt.');
+  if (APPLE.HEON_DEVID) {
+    // mode Apple choisi : seule l'identité Developer ID est permise (jamais un certificat personnel ni un e-mail)
+    if (/@/.test(info) || !info.includes(`Authority=${APPLE.HEON_DEVID}`)) throw new Error('Signature inattendue (pas le Developer ID) : arrêt.');
+  } else if (/@|Authority=/.test(info)) throw new Error('La signature contient une identité : arrêt.');
   const build = JSON.parse(fs.readFileSync(path.join(app, 'Contents', 'Resources', 'arco-build.json'), 'utf8'));
   if (build.source || build.channel !== 'github') throw new Error('arco-build.json contient un chemin local : arrêt.');
   if (/\/Users\//.test(fs.readFileSync(path.join(app, 'Contents', 'MacOS', 'Heon')).toString('latin1')))
@@ -85,6 +100,15 @@ function main() {
     console.log('  ✓ démarre correctement');
   }
 
+  if (APPLE.HEON_DEVID && APPLE.HEON_NOTARY) {
+    step('Notarisation Apple (quelques minutes)');
+    const nz = path.join(OUT, 'notarize.zip');
+    sh('/usr/bin/ditto', ['-c', '-k', '--keepParent', app, nz]);
+    sh('/usr/bin/xcrun', ['notarytool', 'submit', nz, '--keychain-profile', APPLE.HEON_NOTARY, '--wait']);
+    sh('/usr/bin/xcrun', ['stapler', 'staple', app]);
+    fs.rmSync(nz, { force: true });
+  }
+
   step('Archives');
   const zip = path.join(OUT, `${base}.zip`);
   sh('/usr/bin/ditto', ['-c', '-k', '--sequesterRsrc', '--keepParent', app, zip]);
@@ -98,6 +122,12 @@ function main() {
   const dmg = path.join(OUT, `Heon-${arch}.dmg`);
   sh('/usr/bin/hdiutil', ['create', '-volname', 'Héon', '-srcfolder', stage, '-ov', '-format', 'UDZO', dmg]);
   fs.rmSync(stage, { recursive: true, force: true });
+  if (APPLE.HEON_DEVID && APPLE.HEON_NOTARY) {
+    // l'image disque aussi : ouverte sans alerte depuis le téléchargement
+    sh('/usr/bin/codesign', ['--force', '--sign', APPLE.HEON_DEVID, '--timestamp', dmg]);
+    sh('/usr/bin/xcrun', ['notarytool', 'submit', dmg, '--keychain-profile', APPLE.HEON_NOTARY, '--wait']);
+    sh('/usr/bin/xcrun', ['stapler', 'staple', dmg]);
+  }
 
   step('Publication sur GitHub (installeurs seulement)');
   const notes =

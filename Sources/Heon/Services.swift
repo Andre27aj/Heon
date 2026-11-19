@@ -1009,7 +1009,10 @@ final class Updater {
         let cand = dir.appendingPathComponent("Heon.app")
         guard let info = Self.info(cand), info.builtAt > own.builtAt, cand.standardized != Bundle.main.bundleURL.standardized else { return nil }
         let mine = Self.authority(Bundle.main.bundleURL)
-        if mine != nil && (Self.authority(cand) != mine || !Self.verifyCode(cand)) { return nil }
+        // même signataire, ou passage à la signature Developer ID (compte Apple) : vérifiée par macOS
+        let theirs = Self.authority(cand)
+        let devID = theirs?.hasPrefix("Authority=Developer ID Application:") ?? false
+        if mine != nil && ((theirs != mine && !devID) || !Self.verifyCode(cand)) { return nil }
         return (info.version, cand)
     }
 

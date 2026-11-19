@@ -75,6 +75,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WebHost, NSMenuDelegat
         LiveFolders.shared.start()
         LiveCalendar.shared.start()
         SyncService.shared.start()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { Passkeys.askOnceIfNeeded() }
         Updater.shared.start()
         NSApp.servicesProvider = self
     }
@@ -304,6 +305,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WebHost, NSMenuDelegat
     /// ⇧⌘S : enregistrer la page (PDF paginé, PDF continu, image, archive web, HTML, texte).
     @objc func savePage() {
         guard let v = main.activeWebView, let w = main.window else { return }
+        // PDF : le fichier lui-même (avec les annotations du lecteur), pas une réimpression de la page
+        if let r = PDFReader.readers[v.tabId] { MainActor.assumeIsolated { r.saveCopy() }; return }
+        if engine.runtime(v.tabId).isPDF || v.url?.pathExtension.lowercased() == "pdf", let src = v.url {
+            let panel = NSSavePanel()
+            panel.allowedContentTypes = [.pdf]
+            let n = src.lastPathComponent.removingPercentEncoding ?? src.lastPathComponent
+            panel.nameFieldStringValue = n.lowercased().hasSuffix(".pdf") ? n : "document.pdf"
+            panel.directoryURL = Paths.downloads
+            let store = v.configuration.websiteDataStore
+            panel.beginSheetModal(for: w) { resp in
+                guard resp == .OK, let url = panel.url else { return }
+                Task { @MainActor in
+                    let d = await PDFReader.fetch(src, store: store)
+                    let ok = d.map { (try? $0.write(to: url, options: .atomic)) != nil } ?? false
+                    self.main.model.toast = ok ? T("Enregistré : {0}", url.lastPathComponent) : T("Enregistrement impossible")
+                    self.clearToastLater()
+                }
+            }
+            return
+        }
         let formats: [(String, UTType)] = [
             (T("PDF (pages, comme à l’impression)"), .pdf),
             (T("PDF (une seule longue page)"), .pdf),

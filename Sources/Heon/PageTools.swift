@@ -1,3 +1,4 @@
+import AuthenticationServices
 import AppKit
 import PDFKit
 import WebKit
@@ -112,6 +113,9 @@ final class PDFReaderView: NSView {
     private var saveWork: DispatchWorkItem?
     private var pdfLeading: NSLayoutConstraint?
     var onWebView: (() -> Void)?
+    /// Le fichier tel que reçu du site (sert de secours si la copie réécrite par PDFKit est illisible).
+    var original: Data?
+    private let pageLabel = NSTextField(labelWithString: "")
 
     static func storeURL(for url: URL) -> URL {
         let h = SHA256.hash(data: Data(url.absoluteString.utf8)).prefix(12).map { String(format: "%02x", $0) }.joined()
@@ -150,8 +154,15 @@ final class PDFReaderView: NSView {
         bar.addArrangedSubview(button("note.text.badge.plus", T("Ajouter une note"), #selector(addNote)))
         bar.addArrangedSubview(button("eraser", T("Effacer les annotations de la sélection (ou la dernière)"), #selector(erase)))
         bar.addArrangedSubview(NSBox.separator())
+        bar.addArrangedSubview(button("rotate.left", T("Pivoter la page à gauche (⌥ : toutes les pages)"), #selector(rotateLeft)))
+        bar.addArrangedSubview(button("rotate.right", T("Pivoter la page à droite (⌥ : toutes les pages)"), #selector(rotateRight)))
+        bar.addArrangedSubview(NSBox.separator())
         bar.addArrangedSubview(button("minus.magnifyingglass", T("Zoom arrière"), #selector(zoomOut)))
         bar.addArrangedSubview(button("plus.magnifyingglass", T("Zoom avant"), #selector(zoomIn)))
+        bar.addArrangedSubview(button("arrow.left.and.right", T("Ajuster à la largeur"), #selector(fitWidth)))
+        pageLabel.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+        pageLabel.textColor = .secondaryLabelColor
+        bar.addArrangedSubview(pageLabel)
         let spacer = NSView(); spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
         bar.addArrangedSubview(spacer)
         search.placeholderString = T("Rechercher dans le PDF")
@@ -159,7 +170,7 @@ final class PDFReaderView: NSView {
         search.sendsWholeSearchString = true
         search.widthAnchor.constraint(equalToConstant: 200).isActive = true
         bar.addArrangedSubview(search)
-        bar.addArrangedSubview(button("square.and.arrow.down", T("Enregistrer une copie annotée…"), #selector(saveCopy)))
+        bar.addArrangedSubview(button("square.and.arrow.down", T("Télécharger le PDF (avec tes annotations)…"), #selector(saveCopy)))
         bar.addArrangedSubview(button("globe", T("Revenir à l’affichage web"), #selector(webView)))
 
         let line = NSBox(); line.boxType = .separator
@@ -173,6 +184,12 @@ final class PDFReaderView: NSView {
         ])
         pdfLeading = pdf.leadingAnchor.constraint(equalTo: leadingAnchor)
         pdfLeading?.isActive = true
+        NotificationCenter.default.addObserver(self, selector: #selector(pageChanged), name: .PDFViewPageChanged, object: pdf)
+        pageChanged()
+    }
+    @objc func pageChanged() {
+        guard let doc = pdf.document, let p = pdf.currentPage else { pageLabel.stringValue = ""; return }
+        pageLabel.stringValue = "\(doc.index(for: p) + 1) / \(doc.pageCount)"
     }
     required init?(coder: NSCoder) { fatalError() }
 
@@ -183,6 +200,18 @@ final class PDFReaderView: NSView {
         pdfLeading?.isActive = true
     }
     @objc func zoomIn() { pdf.autoScales = false; pdf.zoomIn(nil) }
+    @objc func fitWidth() { pdf.autoScales = true }
+    @objc func rotateLeft() { rotate(-90) }
+    @objc func rotateRight() { rotate(90) }
+    /// Pivote la page affichée (⌥ : tout le document) ; gardé avec les annotations.
+    func rotate(_ by: Int, all: Bool = NSEvent.modifierFlags.contains(.option)) {
+        guard let doc = pdf.document, let cur = pdf.currentPage else { return }
+        let pages = all ? (0..<doc.pageCount).compactMap { doc.page(at: $0) } : [cur]
+        for p in pages { p.rotation = ((p.rotation + by) % 360 + 360) % 360 }
+        pdf.layoutDocumentView()
+        pdf.go(to: cur)
+        changed()
+    }
     @objc func zoomOut() { pdf.autoScales = false; pdf.zoomOut(nil) }
     @objc func webView() { onWebView?() }
 
@@ -263,18 +292,34 @@ final class PDFReaderView: NSView {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.8, execute: w)
     }
     func saveNow() {
-        guard !privateMode, let doc = pdf.document else { return }
+        guard !privateMode, let d = exportData() else { return }
         let to = Self.storeURL(for: source)
         try? FileManager.default.createDirectory(at: to.deletingLastPathComponent(), withIntermediateDirectories: true)
-        doc.write(to: to)
+        try? d.write(to: to, options: .atomic)
+    }
+    /// Le PDF à enregistrer : réécrit par PDFKit (annotations, rotation) puis relu pour vérifier qu'il est sain ;
+    /// sinon le fichier d'origine, intact.
+    func exportData() -> Data? {
+        guard let doc = pdf.document else { return original }
+        if let d = doc.dataRepresentation(), d.starts(with: Data("%PDF".utf8)), let back = PDFDocument(data: d), back.pageCount == doc.pageCount { return d }
+        return original
+    }
+    var fileName: String {
+        let n = source.lastPathComponent.removingPercentEncoding ?? source.lastPathComponent
+        return n.lowercased().hasSuffix(".pdf") ? n : (n.isEmpty ? "document" : n) + ".pdf"
     }
     @objc func saveCopy() {
-        guard let doc = pdf.document else { return }
         let p = NSSavePanel()
         p.allowedContentTypes = [.pdf]
-        p.nameFieldStringValue = source.lastPathComponent.hasSuffix(".pdf") ? source.lastPathComponent : "document.pdf"
-        guard let w = window else { if p.runModal() == .OK, let u = p.url { doc.write(to: u) }; return }
-        p.beginSheetModal(for: w) { r in if r == .OK, let u = p.url { doc.write(to: u) } }
+        p.nameFieldStringValue = fileName
+        p.directoryURL = Paths.downloads
+        let done = { [weak self] (u: URL) in
+            guard let self else { return }
+            let ok = self.exportData().map { (try? $0.write(to: u, options: .atomic)) != nil } ?? false
+            AppDelegate.shared.focused?.model.show(ok ? T("Enregistré : {0}", u.lastPathComponent) : T("Enregistrement impossible"), seconds: 2.4)
+        }
+        guard let w = window else { if p.runModal() == .OK, let u = p.url { done(u) }; return }
+        p.beginSheetModal(for: w) { r in if r == .OK, let u = p.url { done(u) } }
     }
 
     // ---------- recherche ----------
@@ -309,9 +354,14 @@ enum PDFReader {
             defer { loading.remove(id) }
             let saved = PDFReaderView.storeURL(for: url)
             var doc: PDFDocument? = priv ? nil : PDFDocument(url: saved)
-            if doc == nil { doc = await fetch(url, store: v.configuration.websiteDataStore).flatMap(PDFDocument.init(data:)) }
+            var original: Data?
+            if doc == nil {
+                original = await fetch(url, store: v.configuration.websiteDataStore)
+                doc = original.flatMap(PDFDocument.init(data:))
+            }
             guard let doc, WebEngine.shared.existing(id)?.url == url else { return }
             let r = PDFReaderView(tabId: id, source: url, document: doc, privateMode: priv)
+            r.original = original ?? (try? Data(contentsOf: saved))
             r.onWebView = { webOnly.insert(id); close(id) }
             readers[id] = r
             AppDelegate.shared.windows.forEach { $0.refresh() }
@@ -329,7 +379,7 @@ enum PDFReader {
         AppDelegate.shared.windows.forEach { $0.refresh() }
     }
     /// Le PDF lui-même : fichier local, ou téléchargé avec les cookies du site (documents derrière une connexion).
-    private static func fetch(_ url: URL, store: WKWebsiteDataStore) async -> Data? {
+    static func fetch(_ url: URL, store: WKWebsiteDataStore) async -> Data? {
         if url.isFileURL { return try? Data(contentsOf: url) }
         guard url.scheme == "https" || url.scheme == "http" else { return nil }
         let cookies = await store.httpCookieStore.allCookies().filter { c in
@@ -389,5 +439,35 @@ enum PageTexts {
             out.append(Hit(tabId: id, snippet: snip, count: ranges.count))
         }
         return out.sorted { $0.count > $1.count }
+    }
+}
+
+// MARK: - Passkeys (WebAuthn) — seulement dans une version signée par un compte Apple qui a reçu l'autorisation
+// « Web Browser Public Key Credential » (profil intégré à l'app, voir build/apple.env.example).
+enum Passkeys {
+    /// Le profil Apple (avec l'autorisation des passkeys) est intégré à cette version de Héon.
+    static var supported: Bool {
+        FileManager.default.fileExists(atPath: Bundle.main.bundleURL.appendingPathComponent("Contents/embedded.provisionprofile").path)
+    }
+    private static let manager = ASAuthorizationWebBrowserPublicKeyCredentialManager()
+    static var state: ASAuthorizationWebBrowserPublicKeyCredentialManager.AuthorizationState { manager.authorizationStateForPlatformCredentials }
+    static var label: String {
+        guard supported else { return T("Pas disponibles dans cette version (signature Apple nécessaire)") }
+        switch state {
+        case .authorized: return T("Activées")
+        case .denied: return T("Refusées : Réglages Système › Confidentialité et sécurité › Passkeys")
+        default: return T("Pas encore autorisées")
+        }
+    }
+    /// Demande à macOS l'accès aux passkeys de l'utilisateur (une seule fois : macOS retient la réponse).
+    static func request(_ done: @escaping (Bool) -> Void = { _ in }) {
+        guard supported else { done(false); return }
+        manager.requestAuthorizationForPublicKeyCredentials { st in DispatchQueue.main.async { done(st == .authorized) } }
+    }
+    /// Au lancement : premier démarrage d'une version qui les permet → macOS pose la question.
+    static func askOnceIfNeeded() {
+        guard supported, state == .notDetermined, !UserDefaults.standard.bool(forKey: "passkeysAsked") else { return }
+        UserDefaults.standard.set(true, forKey: "passkeysAsked")
+        request()
     }
 }

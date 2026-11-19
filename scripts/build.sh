@@ -14,6 +14,10 @@ OUT="$ROOT/dist.noindex/mac-arm64"
 if [[ "${1:-}" == "--public" ]]; then PUBLIC=1; OUT="${2:?dossier de sortie}"; fi
 REPO="${HEON_REPO:-Andre27aj/heon-versions}"
 IDENTITY="${HEON_IDENTITY:-105B4E78D5324F6117C36F7BBACF6C57B2C33910}"
+# signature Apple facultative (Developer ID, notarisation, passkeys) : ~/.config/heon/apple.env (voir build/apple.env.example)
+APPLE_ENV="${HEON_APPLE_ENV:-$HOME/.config/heon/apple.env}"
+HEON_DEVID=""; HEON_TEAM_ID=""; HEON_PROFILE=""
+if [[ -z "${HEON_NO_APPLE:-}" && -f "$APPLE_ENV" ]]; then source "$APPLE_ENV"; fi
 VERSION="$(/usr/bin/python3 -c 'import json;print(json.load(open("package.json"))["version"])')"
 APP="$OUT/Heon.app"
 
@@ -112,7 +116,24 @@ PLIST
 
 echo "▸ Signature"
 if [[ $PUBLIC == 1 ]]; then SIGN=-; else SIGN="$IDENTITY"; fi
-codesign --force --sign "$SIGN" --options runtime --entitlements build/entitlements.native.plist "$APP/Contents/Resources/heon"
-codesign --force --sign "$SIGN" --options runtime --entitlements build/entitlements.native.plist "$APP"
+ENT=build/entitlements.native.plist
+TS=()
+if [[ -n "$HEON_DEVID" ]]; then
+  # Developer ID (compte Apple) : signature horodatée, prête pour la notarisation
+  SIGN="$HEON_DEVID"; TS=(--timestamp)
+  echo "  Developer ID : $HEON_DEVID"
+  if [[ -n "$HEON_PROFILE" && -f "$HEON_PROFILE" && -n "$HEON_TEAM_ID" ]]; then
+    # profil avec l'autorisation des passkeys (accordée par Apple aux navigateurs)
+    cp "$HEON_PROFILE" "$APP/Contents/embedded.provisionprofile"
+    ENT="$(mktemp -d)/entitlements.plist"
+    cp build/entitlements.native.plist "$ENT"
+    /usr/libexec/PlistBuddy -c "Add :com.apple.application-identifier string $HEON_TEAM_ID.com.andre.arco" \
+      -c "Add :com.apple.developer.team-identifier string $HEON_TEAM_ID" \
+      -c "Add :com.apple.developer.web-browser.public-key-credential bool true" "$ENT"
+    echo "  passkeys : profil intégré"
+  fi
+fi
+codesign --force --sign "$SIGN" ${TS[@]+"${TS[@]}"} --options runtime --entitlements build/entitlements.native.plist "$APP/Contents/Resources/heon"
+codesign --force --sign "$SIGN" ${TS[@]+"${TS[@]}"} --options runtime --entitlements "$ENT" "$APP"
 codesign --verify --deep --strict "$APP"
 echo "✓ $APP ($(du -sh "$APP" | cut -f1))"

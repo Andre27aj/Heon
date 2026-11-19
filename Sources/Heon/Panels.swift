@@ -544,6 +544,17 @@ struct PasswordsView: View {
                     Button(T("Exporter pour l’app Mots de passe d’Apple…")) { exportCSV() }
                 }.fixedSize()
             }.padding(12)
+            HStack(spacing: 8) {
+                Image(systemName: "person.badge.key").foregroundStyle(.secondary)
+                Text(T("Passkeys")).fontWeight(.medium)
+                Text(Passkeys.label).foregroundStyle(.secondary).font(.caption).lineLimit(2)
+                Spacer()
+                if Passkeys.supported && Passkeys.state != .authorized {
+                    Button(T("Autoriser…")) { Passkeys.request { _ in tick += 1 } }
+                }
+            }
+            .id(tick)
+            .padding(.horizontal, 12).padding(.bottom, 8)
             List {
                 ForEach(list, id: \.id) { e in
                     HStack {

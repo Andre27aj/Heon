@@ -715,5 +715,15 @@
  "Mis de côté": "Set aside",
  "Rouvrir les {0} onglets": "Reopen {0} tabs",
  "Mettre de côté": "Set aside",
- "Tout désélectionner (Échap)": "Deselect all (Esc)"
+ "Tout désélectionner (Échap)": "Deselect all (Esc)",
+ "Pas disponibles dans cette version (signature Apple nécessaire)": "Not available in this version (Apple signing required)",
+ "Activées": "On",
+ "Refusées : Réglages Système › Confidentialité et sécurité › Passkeys": "Denied: System Settings › Privacy & Security › Passkeys",
+ "Pas encore autorisées": "Not authorized yet",
+ "Passkeys": "Passkeys",
+ "Autoriser…": "Allow…",
+ "Pivoter la page à gauche (⌥ : toutes les pages)": "Rotate page left (⌥: all pages)",
+ "Pivoter la page à droite (⌥ : toutes les pages)": "Rotate page right (⌥: all pages)",
+ "Ajuster à la largeur": "Fit width",
+ "Télécharger le PDF (avec tes annotations)…": "Download PDF (with your annotations)…"
 }
