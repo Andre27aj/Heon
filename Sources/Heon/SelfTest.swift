@@ -260,6 +260,22 @@ enum SelfTest {
         if let o = c.activeTab { c.close(o) }
         await wait(0.3)
 
+        // 13a-4d. « Effacer les données du site » : aussi les cookies en double (même nom, domaine avec ou sans point)
+        c.open("https://example.com/?ck"); await wait(1.2)
+        if let ds = c.activeWebView?.configuration.websiteDataStore {
+            for d in ["example.com", ".example.com"] {
+                if let ck = HTTPCookie(properties: [.domain: d, .path: "/", .name: "jeton", .value: "vieux-" + d, .secure: "TRUE", .expires: Date().addingTimeInterval(86400)]) {
+                    await withCheckedContinuation { (k: CheckedContinuation<Void, Never>) in ds.httpCookieStore.setCookie(ck) { k.resume() } }
+                }
+            }
+            AppDelegate.shared.clearSiteData("example.com"); await wait(2)
+            let left = await withCheckedContinuation { (k: CheckedContinuation<Int, Never>) in
+                ds.httpCookieStore.getAllCookies { k.resume(returning: $0.filter { $0.domain.contains("example.com") }.count) }
+            }
+            check(left == 0, "effacer les données du site retire tous ses cookies", "restants=\(left)")
+            if let id = c.activeTab { c.close(id) }
+        }
+
         // 13a-4c. ⌫ dans une page sans champ (jeu type Tusmo) : on reste sur la page, pas de retour en arrière
         c.open(page("<title>bk1</title>x")); await wait(0.6)
         if let bv = c.activeWebView {

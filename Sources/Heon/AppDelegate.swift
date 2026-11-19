@@ -753,9 +753,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WebHost, NSMenuDelegat
         ds.fetchDataRecords(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes()) { recs in
             let mine = recs.filter { URLs.hostMatches($0.displayName, host) || URLs.hostMatches(host, $0.displayName) }
             ds.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), for: mine) {
-                self.main.model.toast = T("Données de {0} effacées", host)
-                self.clearToastLater()
-                self.main.reload()
+                // WebKit laisse parfois un ancien cookie du même nom (ex. jeton de vérification Anubis d'une autre version) :
+                // le site lit le vieux et refuse tout (403). On supprime donc aussi chaque cookie du site, un par un.
+                ds.httpCookieStore.getAllCookies { cookies in
+                    let left = cookies.filter { ck in
+                        let d = ck.domain.hasPrefix(".") ? String(ck.domain.dropFirst()) : ck.domain
+                        return URLs.hostMatches(host, d) || URLs.hostMatches(d, host)
+                    }
+                    let g = DispatchGroup()
+                    for ck in left { g.enter(); ds.httpCookieStore.delete(ck) { g.leave() } }
+                    g.notify(queue: .main) {
+                        self.main.model.toast = T("Données de {0} effacées", host)
+                        self.clearToastLater()
+                        self.main.reload()
+                    }
+                }
             }
         }
     }
