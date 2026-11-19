@@ -279,8 +279,8 @@ struct SettingsView: View {
                 }
                 Section(title: T("Modèle"), icon: "cpu") {
                     Picker(T("Fournisseur"), selection: bind(\.aiProvider)) {
-                        Text("OpenRouter").tag("openrouter")
                         Text(T("Sur ce Mac")).tag("local")
+                        Text("OpenRouter").tag("openrouter")
                         Text("Codex").tag("codex")
                         Text(T("Clé Claude")).tag("claude")
                     }.pickerStyle(.segmented).labelsHidden()
