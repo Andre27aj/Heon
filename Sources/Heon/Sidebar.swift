@@ -154,6 +154,14 @@ enum DragPayload {
         return p
     }
     static func folder(_ id: String) -> NSItemProvider { NSItemProvider(object: "heon-folder:\(id)" as NSString) }
+    /// Onglet glissé faisant partie d'une sélection : toute la sélection part avec lui (dans l'ordre de la sidebar).
+    static func group(_ id: String) -> [String] {
+        guard let c = AppDelegate.shared.focused, c.model.selection.count > 1, c.model.selection.contains(id) else { return [id] }
+        let order = Store.shared.state.visibleOrder()
+        let ids = c.model.selection.filter { Store.shared.tab($0) != nil }.sorted { (order.firstIndex(of: $0) ?? .max) < (order.firstIndex(of: $1) ?? .max) }
+        c.model.selection = []
+        return ids
+    }
     static func read(_ info: DropInfo, _ done: @escaping (String) -> Void) {
         AppDelegate.shared.focused?.model.draggingTab = nil
         guard let p = info.itemProviders(for: [.text]).first else { return }
@@ -212,13 +220,14 @@ struct RowDrop: DropDelegate {
             withAnimation(.spring(duration: 0.3)) {
                 if where_ == 0, let f = intoFolder {
                     let sid = store.state.folderSpace(f)
-                    if s.hasPrefix("heon-tab:") { store.mutate { $0.moveTab(String(s.dropFirst(9)), to: Target(zone: .pinned, spaceId: sid, folderId: f)) } }
+                    if s.hasPrefix("heon-tab:") { let g = DragPayload.group(String(s.dropFirst(9))); store.mutate { $0.moveTabs(g, to: Target(zone: .pinned, spaceId: sid, folderId: f)) } }
                     if s.hasPrefix("heon-folder:") { store.mutate { _ = $0.moveFolder(String(s.dropFirst(12)), to: Target(zone: .pinned, spaceId: sid, folderId: f)) } }
                     return
                 }
                 let idx = target.index + (where_ == 1 ? 1 : 0)
                 if s.hasPrefix("heon-tab:") {
-                    store.mutate { $0.moveTab(String(s.dropFirst(9)), to: Target(zone: target.zone, spaceId: target.spaceId, folderId: target.folderId, index: idx)) }
+                    let g = DragPayload.group(String(s.dropFirst(9)))
+                    store.mutate { $0.moveTabs(g, to: Target(zone: target.zone, spaceId: target.spaceId, folderId: target.folderId, index: idx)) }
                 } else if s.hasPrefix("heon-folder:"), target.zone == .pinned {
                     store.mutate { _ = $0.moveFolder(String(s.dropFirst(12)), to: Target(zone: .pinned, spaceId: target.spaceId, folderId: target.folderId, index: idx)) }
                 } else if let u = URLs.toUrl(s), !u.search {
@@ -247,8 +256,8 @@ struct ZoneDrop: DropDelegate {
         DragPayload.read(info) { s in
             withAnimation(.spring(duration: 0.3)) {
                 if s.hasPrefix("heon-tab:") {
-                    let id = String(s.dropFirst(9))
-                    Store.shared.mutate { $0.moveTab(id, to: Target(zone: zone, spaceId: spaceId, index: zone == .today ? 0 : nil)) }
+                    let g = DragPayload.group(String(s.dropFirst(9)))
+                    Store.shared.mutate { $0.moveTabs(g, to: Target(zone: zone, spaceId: spaceId, index: zone == .today ? 0 : nil)) }
                     if let sid = spaceId, zone == .today, sid != AppDelegate.shared.focused?.model.spaceId, let sp = Store.shared.space(sid) {
                         AppDelegate.shared.focused?.model.show(T("Déplacé vers {0}", sp.name), seconds: 1.8)
                     }
@@ -288,6 +297,10 @@ struct SidebarView: View {
                 .padding(.bottom, 12)
             }
             .contextMenu { BackgroundMenu() }
+            if model.selection.count > 1 {
+                SelectionBar(theme: theme).padding(.bottom, 6)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
             SidebarFooter(theme: theme)
         }
         .padding(.horizontal, 8)
@@ -613,6 +626,7 @@ struct SpaceContent: View {
 
             NewTabRow(theme: theme)
             TodayList(space: space, theme: theme)
+            StashList(space: space, theme: theme)
             Color.clear.frame(height: 60)
                 .contentShape(Rectangle())
                 .background(RoundedRectangle(cornerRadius: 8).fill(hotToday ? theme.hover : .clear))
@@ -655,6 +669,104 @@ struct TodayList: View {
             TabRow(id: id, zone: .today, spaceId: space.id, folderId: nil, index: i, depth: (g?.isEmpty ?? true) ? 0 : 1, theme: theme)
                 .transition(.opacity.combined(with: .move(edge: .top)))
         }
+    }
+}
+
+/// Onglets mis de côté (de cet espace) : un clic les rouvre tous.
+struct StashList: View {
+    @Environment(Store.self) var store
+    @Environment(\.controller) var ctl
+    let space: Space
+    let theme: SpaceTheme
+    @State private var open = true
+    var body: some View {
+        let list = store.state.stashes.filter { $0.spaceId == space.id || (store.space($0.spaceId) == nil && space.id == store.state.spaces.first?.id) }
+        if !list.isEmpty {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Image(systemName: "chevron.right").font(.system(size: 9, weight: .bold)).rotationEffect(.degrees(open ? 90 : 0))
+                    Text(T("Mis de côté")).font(.system(size: 11, weight: .semibold))
+                    Text("\(list.count)").font(.system(size: 11)).foregroundStyle(theme.dim)
+                    Spacer()
+                }
+                .foregroundStyle(theme.dim)
+                .padding(.horizontal, 10).frame(height: 24)
+                .contentShape(Rectangle())
+                .onTapGesture { withAnimation(.easeOut(duration: 0.15)) { open.toggle() } }
+                if open { ForEach(list) { st in StashRow(stash: st, theme: theme) } }
+            }
+            .padding(.top, 8)
+        }
+    }
+}
+
+struct StashRow: View {
+    @Environment(Store.self) var store
+    @Environment(\.controller) var ctl
+    let stash: Stash
+    let theme: SpaceTheme
+    @State private var hover = false
+    var body: some View {
+        HStack(spacing: 9) {
+            Image(systemName: "tray.full").font(.system(size: 12)).frame(width: 16)
+            Text(stash.name).lineLimit(1)
+            Spacer(minLength: 4)
+            Text(hover ? T("Rouvrir") : "\(stash.items.count)").font(.system(size: 11)).foregroundStyle(theme.dim)
+        }
+        .padding(.leading, 10).padding(.trailing, 8).frame(height: 32)
+        .background(RoundedRectangle(cornerRadius: 8).fill(hover ? theme.hover : .clear))
+        .contentShape(Rectangle())
+        .onHover { h in withAnimation(.easeOut(duration: 0.1)) { hover = h } }
+        .onTapGesture { ctl?.restoreStash(stash.id) }
+        .help(stash.items.map(\.title).prefix(8).joined(separator: "\n"))
+        .contextMenu {
+            Button(T("Rouvrir les {0} onglets", stash.items.count)) { ctl?.restoreStash(stash.id) }
+            Button(T("Copier les {0} liens", stash.items.count)) {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(stash.items.map(\.url).joined(separator: "\n"), forType: .string)
+            }
+            Divider()
+            Button(T("Supprimer"), role: .destructive) { withAnimation { store.mutate { s in s.stashes.removeAll { $0.id == stash.id } } } }
+        }
+    }
+}
+
+/// Plusieurs onglets sélectionnés (⌘ clic / ⇧ clic) : les actions à portée de main.
+struct SelectionBar: View {
+    @Environment(WindowModel.self) var model
+    @Environment(Store.self) var store
+    @Environment(\.controller) var ctl
+    let theme: SpaceTheme
+    var body: some View {
+        let ids = Array(model.selection)
+        HStack(spacing: 2) {
+            Text(T("{0} onglets", ids.count)).font(.system(size: 12, weight: .semibold)).padding(.leading, 8)
+            Spacer(minLength: 4)
+            bar("pin", T("Épingler")) {
+                store.mutate { s in for id in ids where s.locate(id)?.zone == .today { s.moveTab(id, to: Target(zone: .pinned, spaceId: s.spaceOf(id))) } }
+                model.selection = []
+            }
+            bar("folder.badge.plus", T("Nouveau dossier avec ces onglets")) {
+                let sid = model.spaceId
+                store.mutate { s in
+                    let f = Folder(name: T("Nouveau dossier"))
+                    guard let si = s.spaceIndex(sid) else { return }
+                    s.spaces[si].pinned.insert(.folder(f), at: 0)
+                    for id in ids { s.moveTab(id, to: Target(zone: .pinned, spaceId: sid, folderId: f.id)) }
+                }
+                model.selection = []
+            }
+            bar("tray.and.arrow.down", T("Mettre de côté")) { ctl?.stashMany(ids) }
+            bar("xmark.bin", T("Fermer")) { ctl?.closeMany(ids) }
+            bar("xmark", T("Tout désélectionner (Échap)")) { model.selection = [] }
+        }
+        .frame(height: 34)
+        .background(RoundedRectangle(cornerRadius: 10).fill(theme.hover))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(theme.line))
+    }
+    private func bar(_ icon: String, _ help: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) { Image(systemName: icon).font(.system(size: 12, weight: .medium)).frame(width: 28, height: 28).contentShape(Rectangle()) }
+            .buttonStyle(.plain).help(help)
     }
 }
 
@@ -1056,6 +1168,7 @@ struct MultiTabMenu: View {
             ctl?.model.selection = []
         }
         Button(T("Ajouter aux favoris")) { store.mutate { s in for id in ids { s.moveTab(id, to: Target(zone: .fav)) } }; ctl?.model.selection = [] }
+        Button(T("Mettre de côté les {0} onglets", n)) { ctl?.stashMany(ids) }
         if !others.isEmpty {
             Menu(T("Déplacer vers")) {
                 ForEach(others) { sp in Button((sp.emoji.isEmpty ? "" : sp.emoji + "  ") + sp.name) { AppDelegate.shared.moveTabs(ids, to: sp.id) } }

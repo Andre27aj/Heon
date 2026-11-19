@@ -60,6 +60,12 @@ public enum SyncMerge {
         for a in other.archive where seen.insert("\(a.url)|\(a.archivedAt)").inserted { out.archive.append(a) }
         out.archive.sort { $0.archivedAt > $1.archivedAt }
         if out.archive.count > 2000 { out.archive = Array(out.archive.prefix(2000)) }
+        // onglets mis de côté : union (un groupe rouvert d'un côté depuis la base disparaît aussi de l'autre)
+        let baseStashes = Set(base?.stashes.map(\.id) ?? [])
+        let outStashes = Set(out.stashes.map(\.id)), otherStashes = Set(other.stashes.map(\.id))
+        out.stashes.removeAll { baseStashes.contains($0.id) && !otherStashes.contains($0.id) }
+        for st in other.stashes where !outStashes.contains(st.id) && !baseStashes.contains(st.id) { out.stashes.append(st) }
+        out.stashes.sort { $0.createdAt > $1.createdAt }
         // ce Mac garde ses réglages d'affichage
         out.settings.sidebarWidth = local.settings.sidebarWidth
         out.settings.sidebarVisible = local.settings.sidebarVisible

@@ -850,6 +850,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WebHost, NSMenuDelegat
             }
             // Échap ferme la barre de commande
             if e.keyCode == 53, let c = self.focused, e.window === c.window, c.model.overlay != .none { c.model.overlay = .none; return nil }
+            if e.keyCode == 53, let c = self.focused, e.window === c.window, c.model.selection.count > 1 { withAnimation(.easeOut(duration: 0.15)) { c.model.selection = [] }; return nil }
             return e
         }
     }

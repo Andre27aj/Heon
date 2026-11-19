@@ -276,6 +276,30 @@ enum SelfTest {
             if let id = c.activeTab { c.close(id) }
         }
 
+        // 13a-4e. Plusieurs onglets sélectionnés : mis de côté puis rouverts ; glissés ensemble
+        c.open(page("<title>g1</title>")); await wait(0.4)
+        let g1 = c.activeTab ?? ""
+        c.open(page("<title>g2</title>")); await wait(0.4)
+        let g2 = c.activeTab ?? ""
+        c.model.selection = [g1, g2]
+        let barShown = c.model.selection.count > 1
+        c.stashMany([g1, g2]); await wait(0.5)
+        let stashed = s.tab(g1) == nil && s.tab(g2) == nil && s.state.stashes.first?.items.count == 2 && WebEngine.shared.existing(g2) == nil
+        let stId = s.state.stashes.first?.id ?? ""
+        c.restoreStash(stId); await wait(0.8)
+        let sid = c.model.spaceId
+        let stBack = s.state.space(sid)?.today.prefix(2).compactMap { s.tab($0)?.url } ?? []
+        let restored = stBack.count == 2 && stBack.contains { $0.contains("g1") } && stBack.contains { $0.contains("g2") } && !s.state.stashes.contains { $0.id == stId }
+        let stIds = Array(s.state.space(sid)?.today.prefix(2) ?? [])
+        c.model.selection = Set(stIds)
+        let grp = DragPayload.group(stIds[1])
+        s.mutate { $0.moveTabs(grp, to: Target(zone: .pinned, spaceId: sid, index: 0)) }
+        let pinnedNow = tabIds(in: s.state.space(sid)?.pinned ?? []).prefix(2)
+        check(barShown && stashed && restored && Array(pinnedNow) == stIds, "onglets mis de côté, rouverts et glissés ensemble",
+              "côté=\(stashed) rouverts=\(restored) glissés=\(Array(pinnedNow) == stIds)")
+        for id in stIds { c.close(id); s.mutate { $0.removeTab(id) } }
+        await wait(0.3)
+
         // 13a-4c. ⌫ dans une page sans champ (jeu type Tusmo) : on reste sur la page, pas de retour en arrière
         c.open(page("<title>bk1</title>x")); await wait(0.6)
         if let bv = c.activeWebView {

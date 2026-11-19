@@ -220,6 +220,46 @@ extension BrowserState {
         if let s = split, s.a == tabId || s.b == tabId { split = nil }
     }
 
+    /// Déplace plusieurs onglets ensemble (glisser une sélection) : le premier va à la cible, les autres juste après, dans l'ordre.
+    public mutating func moveTabs(_ ids: [String], to target: Target) {
+        guard let first = ids.first else { return }
+        moveTab(first, to: target)
+        var prev = first
+        for id in ids.dropFirst() {
+            if target.index != nil, let l = locate(prev) {
+                moveTab(id, to: Target(zone: l.zone, spaceId: l.spaceId, folderId: l.folderId, index: l.index + 1))
+            } else { moveTab(id, to: Target(zone: target.zone, spaceId: target.spaceId, folderId: target.folderId)) }
+            prev = id
+        }
+    }
+
+    /// Met des onglets de côté (dans l'ordre donné) : ils quittent la sidebar, le groupe est gardé en tête de liste.
+    @discardableResult
+    public mutating func stash(_ ids: [String], name: String, spaceId: String) -> Stash? {
+        let items = ids.compactMap { id in tabs[id].map { ArchiveEntry(url: $0.url, title: $0.customTitle ?? $0.title, favicon: $0.favicon, space: spaceId) } }
+        guard !items.isEmpty else { return nil }
+        let st = Stash(name: name, spaceId: spaceId, items: items)
+        for id in ids { removeTab(id) }
+        stashes.insert(st, at: 0)
+        return st
+    }
+    /// Rouvre un groupe mis de côté dans les onglets du jour de son espace (ou de `fallbackSpace`), dans le même ordre.
+    @discardableResult
+    public mutating func restoreStash(_ stashId: String, fallbackSpace: String) -> [String] {
+        guard let i = stashes.firstIndex(where: { $0.id == stashId }) else { return [] }
+        let st = stashes.remove(at: i)
+        let si = spaceIndex(st.spaceId).flatMap { spaces[$0].isPrivate ? nil : $0 } ?? spaceIndex(fallbackSpace) ?? 0
+        var ids: [String] = []
+        for it in st.items {
+            var t = Tab(url: it.url, title: it.title)
+            t.favicon = it.favicon
+            tabs[t.id] = t
+            ids.append(t.id)
+        }
+        spaces[si].today.insert(contentsOf: ids, at: 0)
+        return ids
+    }
+
     /// Nettoie un état chargé depuis le disque (références cassées, champs manquants).
     public static func migrate(_ input: BrowserState?) -> BrowserState {
         guard var s = input, !s.spaces.isEmpty else { return BrowserState() }

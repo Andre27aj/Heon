@@ -708,5 +708,12 @@
  "{0} fois": "{0} times",
  "1 fois": "once",
  "Lecteur PDF de Héon": "Héon PDF reader",
- "Les PDF s’ouvrent dans le lecteur de Héon : miniatures, recherche, surlignage, soulignement, notes. Tes annotations sont gardées sur ce Mac (pas en navigation privée).": "PDFs open in Héon’s reader: thumbnails, search, highlighting, underlining, notes. Your annotations are kept on this Mac (not in private browsing)."
+ "Les PDF s’ouvrent dans le lecteur de Héon : miniatures, recherche, surlignage, soulignement, notes. Tes annotations sont gardées sur ce Mac (pas en navigation privée).": "PDFs open in Héon’s reader: thumbnails, search, highlighting, underlining, notes. Your annotations are kept on this Mac (not in private browsing).",
+ "{0} et {1} autres": "{0} and {1} more",
+ "{0} onglets mis de côté": "{0} tabs set aside",
+ "Mettre de côté les {0} onglets": "Set aside {0} tabs",
+ "Mis de côté": "Set aside",
+ "Rouvrir les {0} onglets": "Reopen {0} tabs",
+ "Mettre de côté": "Set aside",
+ "Tout désélectionner (Échap)": "Deselect all (Esc)"
 }

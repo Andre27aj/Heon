@@ -338,4 +338,39 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(Accel.parse("Shift+CmdOrCtrl+Backspace")?.label, "⇧⌘⌫")
         XCTAssertEqual(Accel.parse("CmdOrCtrl+Plus")?.key, "+")
     }
+
+    func testStash() {
+        var s = mkState(["https://a", "https://b", "https://c"])
+        let sp = s.spaces[0].id
+        let ids = Array(s.spaces[0].today.prefix(2))
+        let st = s.stash(ids, name: "De côté", spaceId: sp)
+        XCTAssertNotNil(st)
+        XCTAssertEqual(s.spaces[0].today.count, 1)
+        XCTAssertEqual(s.stashes.first?.items.map(\.url), ["https://a", "https://b"])
+        // aller-retour sur disque
+        let back = try! JSONDecoder().decode(BrowserState.self, from: JSONEncoder().encode(s))
+        XCTAssertEqual(back.stashes, s.stashes)
+        // synchro : un groupe mis de côté sur l'autre Mac arrive ici ; rouvert ici, il ne revient pas
+        var base = s; base.modifiedAt = 1
+        var local = base, remote = base
+        local.modifiedAt = 2; remote.modifiedAt = 3
+        _ = remote.stash([remote.spaces[0].today[0]], name: "Autre", spaceId: sp)
+        let reopened = local.restoreStash(st!.id, fallbackSpace: sp)
+        XCTAssertEqual(reopened.count, 2)
+        XCTAssertEqual(local.spaces[0].today.prefix(2).compactMap { local.tabs[$0]?.url }, ["https://a", "https://b"])
+        let m = SyncMerge.merge(local: local, remote: remote, base: base)
+        XCTAssertEqual(m.stashes.map(\.name), ["Autre"])
+    }
+
+    func testMoveTabsTogether() {
+        var s = mkState(["https://a", "https://b", "https://c", "https://d"])
+        let sp = s.spaces[0].id
+        let t = s.spaces[0].today
+        // b et d glissés ensemble en tête des épinglés, puis a et c avant b dans le même conteneur
+        s.moveTabs([t[1], t[3]], to: Target(zone: .pinned, spaceId: sp, index: 0))
+        XCTAssertEqual(tabIds(in: s.spaces[0].pinned), [t[1], t[3]])
+        XCTAssertEqual(s.spaces[0].today, [t[0], t[2]])
+        s.moveTabs([t[2], t[0]], to: Target(zone: .pinned, spaceId: sp, index: 1))
+        XCTAssertEqual(tabIds(in: s.spaces[0].pinned), [t[1], t[2], t[0], t[3]])
+    }
 }

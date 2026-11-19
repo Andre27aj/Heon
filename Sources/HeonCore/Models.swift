@@ -258,6 +258,18 @@ public struct Settings: Codable, Equatable {
     }
 }
 
+/// Groupe d'onglets mis de côté (retirés de la sidebar, rouverts d'un clic).
+public struct Stash: Codable, Equatable, Hashable, Identifiable {
+    public var id: String
+    public var name: String
+    public var createdAt: Millis
+    public var spaceId: String
+    public var items: [ArchiveEntry]
+    public init(name: String, spaceId: String, items: [ArchiveEntry]) {
+        id = uid("st_"); self.name = name; createdAt = nowMs(); self.spaceId = spaceId; self.items = items
+    }
+}
+
 public struct BrowserState: Codable, Equatable {
     public var version = 1
     public var spaces: [Space]
@@ -266,6 +278,7 @@ public struct BrowserState: Codable, Equatable {
     public var activeSpaceId: String
     public var activeTabBySpace: [String: String?] = [:]
     public var archive: [ArchiveEntry] = []
+    public var stashes: [Stash] = []
     public var split: Split? = nil
     public var settings = Settings()
     public var onboarded = false
@@ -276,7 +289,7 @@ public struct BrowserState: Codable, Equatable {
         let s = Space(name: T("Perso"), emoji: "🏠", color: "#B9A9F0")
         spaces = [s]; activeSpaceId = s.id
     }
-    enum K: String, CodingKey { case version, spaces, favorites, tabs, activeSpaceId, activeTabBySpace, archive, split, settings, onboarded, importedArc, modifiedAt }
+    enum K: String, CodingKey { case version, spaces, favorites, tabs, activeSpaceId, activeTabBySpace, archive, stashes, split, settings, onboarded, importedArc, modifiedAt }
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: K.self)
         version = c.v(.version, 1)
@@ -286,6 +299,7 @@ public struct BrowserState: Codable, Equatable {
         activeSpaceId = c.v(.activeSpaceId, "")
         activeTabBySpace = c.v(.activeTabBySpace, [String: String?]())
         archive = (c.o(.archive) as Lossy<ArchiveEntry>?)?.items ?? []
+        stashes = (c.o(.stashes) as Lossy<Stash>?)?.items ?? []
         split = c.o(.split)
         settings = c.v(.settings, Settings())
         onboarded = c.v(.onboarded, false); importedArc = c.v(.importedArc, false)
@@ -301,6 +315,7 @@ public struct BrowserState: Codable, Equatable {
             if let v { try nested.encode(v, forKey: AnyKey(k)) } else { try nested.encodeNil(forKey: AnyKey(k)) }
         }
         try c.encode(archive, forKey: .archive)
+        try c.encode(stashes, forKey: .stashes)
         if let split { try c.encode(split, forKey: .split) } else { try c.encodeNil(forKey: .split) }
         try c.encode(settings, forKey: .settings); try c.encode(onboarded, forKey: .onboarded)
         try c.encode(importedArc, forKey: .importedArc); try c.encode(modifiedAt, forKey: .modifiedAt)

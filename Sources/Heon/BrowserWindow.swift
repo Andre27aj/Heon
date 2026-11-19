@@ -478,6 +478,37 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     }
     /// Après une fermeture (comme la version Electron) : l'onglet déjà ouvert utilisé le plus récemment
     /// dans l'espace (ou les favoris) ; s'il n'y en a pas, aucun : page vide. Jamais un onglet en veille.
+    /// Met des onglets de côté : ils quittent la sidebar (pages refermées) et restent dans « Mis de côté », rouvrables d'un clic.
+    func stashMany(_ ids: [String]) {
+        let order = store.state.visibleOrder()
+        let sorted = ids.filter { store.tab($0) != nil }.sorted { (order.firstIndex(of: $0) ?? .max) < (order.firstIndex(of: $1) ?? .max) }
+        guard !sorted.isEmpty else { return }
+        if let s = store.state.split, sorted.contains(s.a) || sorted.contains(s.b) { store.mutate { $0.split = nil } }
+        let wasActive = activeTab.map { sorted.contains($0) } ?? false
+        let first = store.tab(sorted[0])
+        let host = URLs.hostOf(first?.url ?? "").replacingOccurrences(of: "www.", with: "")
+        let name = sorted.count == 1 ? (first?.customTitle ?? first?.title ?? host)
+            : T("{0} et {1} autres", host.isEmpty ? (first?.title ?? "") : host, sorted.count - 1)
+        let sid = store.state.spaceOf(sorted[0]) ?? model.spaceId
+        for id in sorted {
+            panes[id]?.removeFromSuperview(); panes[id] = nil
+            engine.forget(id)
+            recentOrder.removeAll { $0 == id }
+        }
+        var st: Stash?
+        withAnimation(.spring(duration: 0.3)) { store.mutate { st = $0.stash(sorted, name: name, spaceId: sid) } }
+        model.selection = []
+        if wasActive { selectNeighbor(of: sorted[0]) }
+        guard let st else { return }
+        model.show(T("{0} onglets mis de côté", sorted.count), action: T("Annuler"), seconds: 5) { [weak self] in self?.restoreStash(st.id) }
+    }
+    /// Rouvre un groupe mis de côté (dans les onglets du jour) et affiche son premier onglet.
+    func restoreStash(_ id: String) {
+        var ids: [String] = []
+        withAnimation(.spring(duration: 0.3)) { store.mutate { ids = $0.restoreStash(id, fallbackSpace: model.spaceId) } }
+        if let f = ids.first { select(f) }
+    }
+
     private func selectNeighbor(of id: String) {
         let pool = (store.state.spaceTabIds(model.spaceId) + store.state.favorites).filter {
             $0 != id && store.tab($0) != nil && engine.existing($0) != nil
