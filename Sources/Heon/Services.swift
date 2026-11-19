@@ -558,16 +558,19 @@ final class SyncService {
 final class AI {
     static let shared = AI()
     let model = "claude-opus-5-5"
-    var label: String { "Claude" }
+    var usesCodex: Bool { Store.shared.settings.aiProvider == "codex" }
+    var label: String { usesCodex ? "Codex" : "Claude" }
     var hasKey: Bool { Keychain.get("Heon AI") != nil }
-    var available: Bool { Store.shared.settings.aiEnabled && hasKey }
+    var available: Bool { Store.shared.settings.aiEnabled && (usesCodex ? Codex.binary != nil : hasKey) }
     func setKey(_ k: String) { Keychain.set("Heon AI", k.trimmingCharacters(in: .whitespacesAndNewlines)) }
 
     enum AIError: LocalizedError {
-        case noKey, http(Int, String), refused, empty
+        case noKey, noCodex, codex(String), http(Int, String), refused, empty
         var errorDescription: String? {
             switch self {
             case .noKey: return T("Pas de clé API (Réglages › IA)")
+            case .noCodex: return T("Codex n’est pas installé (Réglages › IA)")
+            case .codex(let m): return T("Codex : {0}", m)
             case .http(let c, let m): return T("Erreur {0} de l’API : {1}", c, m)
             case .refused: return T("La demande a été refusée par le modèle.")
             case .empty: return T("Réponse vide")
@@ -577,6 +580,10 @@ final class AI {
 
     /// Un appel à l'API Messages (HTTP direct : pas de SDK officiel en Swift).
     func complete(system: String, user: String, effort: String = "low", maxTokens: Int = 16000) async throws -> String {
+        if usesCodex {
+            guard Store.shared.settings.aiEnabled else { throw AIError.noKey }
+            return try await Codex.run(prompt: "<instructions>\n\(system)\n</instructions>\n\n\(user)", effort: effort)
+        }
         guard available, let key = Keychain.get("Heon AI") else { throw AIError.noKey }
         var req = URLRequest(url: URL(string: "https://api.anthropic.com/v1/messages")!)
         req.httpMethod = "POST"
@@ -687,6 +694,91 @@ final class AI {
             } catch { c.model.toast = "⚠️ " + error.localizedDescription }
             AppDelegate.shared.clearToastLater(3)
         }
+    }
+}
+
+// MARK: - Codex : Héon lance le CLI officiel d'OpenAI installé par l'utilisateur.
+// Codex utilise son propre compte (abonnement ChatGPT via « codex login », ou clé OpenAI) : Héon ne voit jamais le jeton.
+enum Codex {
+    /// Le binaire `codex` : les apps lancées depuis le Finder n'ont pas le PATH du terminal, on regarde les emplacements connus.
+    static var binary: URL? {
+        let fm = FileManager.default, home = fm.homeDirectoryForCurrentUser.path
+        var spots = [ProcessInfo.processInfo.environment["HEON_CODEX_PATH"], "/opt/homebrew/bin/codex", "/usr/local/bin/codex",
+                     home + "/.local/bin/codex", home + "/.bun/bin/codex", home + "/.volta/bin/codex",
+                     "/Applications/Codex.app/Contents/Resources/codex"].compactMap { $0 }
+        let nvm = home + "/.nvm/versions/node"
+        for v in ((try? fm.contentsOfDirectory(atPath: nvm)) ?? []).sorted().reversed() { spots.append("\(nvm)/\(v)/bin/codex") }
+        return spots.first { fm.isExecutableFile(atPath: $0) }.map { URL(fileURLWithPath: $0) }
+    }
+
+    private static func process(_ args: [String], bin: URL) -> Process {
+        let p = Process()
+        p.executableURL = bin
+        p.arguments = args
+        var env = ProcessInfo.processInfo.environment
+        // le CLI npm est un script node : son dossier (qui contient node pour nvm) passe en tête du PATH
+        env["PATH"] = ([bin.resolvingSymlinksInPath().deletingLastPathComponent().path, bin.deletingLastPathComponent().path,
+                        "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"]).joined(separator: ":")
+        env["NO_COLOR"] = "1"
+        p.environment = env
+        return p
+    }
+
+    /// Lance un processus et renvoie (code, sortie standard + erreurs).
+    private static func exec(_ args: [String], stdin: String? = nil, timeout: TimeInterval = 300) async throws -> (Int32, String) {
+        guard let bin = binary else { throw AI.AIError.noCodex }
+        let p = process(args, bin: bin)
+        let out = Pipe(), input = Pipe()
+        p.standardOutput = out; p.standardError = out; p.standardInput = input
+        let buffer = OutputBuffer()
+        out.fileHandleForReading.readabilityHandler = { h in buffer.append(h.availableData) }
+        return try await withCheckedThrowingContinuation { cont in
+            p.terminationHandler = { p in
+                out.fileHandleForReading.readabilityHandler = nil
+                buffer.append(out.fileHandleForReading.readDataToEndOfFile())
+                cont.resume(returning: (p.terminationStatus, buffer.text))
+            }
+            do { try p.run() } catch { cont.resume(throwing: error); return }
+            if let stdin { input.fileHandleForWriting.write(Data(stdin.utf8)) }
+            try? input.fileHandleForWriting.close()
+            DispatchQueue.global().asyncAfter(deadline: .now() + timeout) { if p.isRunning { p.terminate() } }
+        }
+    }
+    private final class OutputBuffer: @unchecked Sendable {
+        private var d = Data(); private let lock = NSLock()
+        func append(_ x: Data) { lock.lock(); d.append(x); lock.unlock() }
+        var text: String { lock.lock(); defer { lock.unlock() }; return String(decoding: d, as: UTF8.self) }
+    }
+
+    /// Une réponse, sans outils utiles : dossier vide, bac à sable en lecture seule, session non enregistrée, config de l'utilisateur ignorée.
+    static func run(prompt: String, effort: String) async throws -> String {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("heon-codex-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let last = dir.appendingPathComponent("answer.txt")
+        let (code, log) = try await exec(["exec", "--ephemeral", "--skip-git-repo-check", "--ignore-user-config", "--ignore-rules",
+                                          "--sandbox", "read-only", "--color", "never", "-C", dir.path,
+                                          "-c", "model_reasoning_effort=\"\(effort == "low" ? "low" : "medium")\"",
+                                          "-o", last.path, "-"], stdin: prompt)
+        let answer = (try? String(contentsOf: last, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if code != 0 || answer.isEmpty {
+            let line = log.split(separator: "\n").last(where: { $0.localizedCaseInsensitiveContains("error") }).map(String.init)
+            if code == 0 { throw AI.AIError.empty }
+            throw AI.AIError.codex(line ?? T("échec (code {0})", Int(code)))
+        }
+        return answer
+    }
+
+    /// « Logged in using ChatGPT », « API key configured… », ou « Not logged in ».
+    static func status() async -> String? {
+        guard binary != nil, let (_, s) = try? await exec(["login", "status"], timeout: 20) else { return nil }
+        return s.split(separator: "\n").first.map(String.init)
+    }
+
+    /// `codex login` ouvre le navigateur sur la page de connexion ChatGPT et attend le retour en local.
+    static func login() async -> Bool {
+        guard let (code, _) = try? await exec(["login"], timeout: 600) else { return false }
+        return code == 0
     }
 }
 

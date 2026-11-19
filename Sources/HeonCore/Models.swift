@@ -226,6 +226,7 @@ public struct Settings: Codable, Equatable {
     public var shortcutTips = true
     public var calendarURL = ""                   // lien ICS privé (agenda en direct)
     public var aiEnabled = false                  // fonctions IA (clé API dans le trousseau)
+    public var aiProvider = "claude"              // claude (clé API) | codex (CLI Codex : abonnement ChatGPT ou clé OpenAI)
     public var syncEnabled = false                // synchro iCloud chiffrée
     public var blockerLists: [String]? = nil      // listes du bloqueur cochées (nil = choix par défaut)
     public var glow = true                        // lueur de chargement
@@ -234,7 +235,7 @@ public struct Settings: Codable, Equatable {
     public init() {}
     enum K: String, CodingKey {
         case searchEngine, archiveAfterHours, sidebarVisible, sidebarWidth, sleepAfterMinutes, siteZoom, linkRules, externalLinks
-        case keepAlive, sounds, shortcutTips, calendarURL, aiEnabled, syncEnabled, blockerLists, glow, splitView, searchSuggestions
+        case keepAlive, sounds, shortcutTips, calendarURL, aiEnabled, aiProvider, syncEnabled, blockerLists, glow, splitView, searchSuggestions
     }
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: K.self)
@@ -249,7 +250,7 @@ public struct Settings: Codable, Equatable {
         externalLinks = c.v(.externalLinks, def.externalLinks)
         keepAlive = c.v(.keepAlive, [String]())
         sounds = c.v(.sounds, true); shortcutTips = c.v(.shortcutTips, true)
-        calendarURL = c.v(.calendarURL, ""); aiEnabled = c.v(.aiEnabled, false); syncEnabled = c.v(.syncEnabled, false)
+        calendarURL = c.v(.calendarURL, ""); aiEnabled = c.v(.aiEnabled, false); aiProvider = c.v(.aiProvider, "claude"); syncEnabled = c.v(.syncEnabled, false)
         blockerLists = c.o(.blockerLists); glow = c.v(.glow, true); splitView = c.v(.splitView, true); searchSuggestions = c.v(.searchSuggestions, true)
     }
 }

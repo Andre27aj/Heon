@@ -621,5 +621,22 @@
  "Épingler l’onglet": "Pin tab",
  "⇧⌘D sur une page pour la garder à lire plus tard (avec une copie lisible hors ligne).": "⇧⌘D on a page to keep it for later (with an offline copy).",
  "⌃⌘Espace pour choisir un emoji": "⌃⌘Space to pick an emoji",
- "⌘T pour ouvrir un onglet ou chercher": "⌘T to open a tab or search"
+ "⌘T pour ouvrir un onglet ou chercher": "⌘T to open a tab or search",
+ "Codex n’est pas installé (Réglages › IA)": "Codex isn’t installed (Settings › AI)",
+ "Codex : {0}": "Codex: {0}",
+ "échec (code {0})": "failed (code {0})",
+ "Modèle": "Model",
+ "Fournisseur": "Provider",
+ "Claude (clé API)": "Claude (API key)",
+ "Codex (abonnement ChatGPT)": "Codex (ChatGPT subscription)",
+ "Compte ChatGPT (via Codex)": "ChatGPT account (via Codex)",
+ "Codex n’est pas installé sur ce Mac": "Codex isn’t installed on this Mac",
+ "Vérification…": "Checking…",
+ "Changer de compte…": "Switch account…",
+ "Se connecter avec ChatGPT…": "Sign in with ChatGPT…",
+ "Installer Codex…": "Install Codex…",
+ "Vérifier à nouveau": "Check again",
+ "Héon passe par Codex, l’outil officiel d’OpenAI : les demandes sont comptées sur ton abonnement ChatGPT (Plus, Pro…) et Héon ne voit jamais ton identifiant. Codex s’installe avec « npm i -g @openai/codex » ou « brew install codex ».": "Héon goes through Codex, OpenAI’s official tool: requests count against your ChatGPT subscription (Plus, Pro…) and Héon never sees your credentials. Install Codex with “npm i -g @openai/codex” or “brew install codex”.",
+ "Connecté avec ton compte ChatGPT": "Signed in with your ChatGPT account",
+ "Connecté avec une clé API OpenAI (facturée à l’usage)": "Signed in with an OpenAI API key (pay as you go)"
 }

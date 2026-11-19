@@ -181,6 +181,28 @@ enum SelfTest {
         check(item?.url == "https://heon.test/checkout" && item.flatMap { ReadingList.shared.offlineURL($0) } != nil, "liste de lecture + copie hors ligne",
               "\(ReadingList.shared.items.map(\.url))")
 
+        // 13b. IA via Codex : un faux `codex` vérifie les arguments, lit la demande sur stdin et écrit la réponse (-o)
+        let stubDir = FileManager.default.temporaryDirectory.appendingPathComponent("heon-codex-stub-\(UUID().uuidString)")
+        try? FileManager.default.createDirectory(at: stubDir, withIntermediateDirectories: true)
+        let stub = stubDir.appendingPathComponent("codex")
+        try? """
+        #!/bin/sh
+        if [ "$1" = login ]; then echo "Logged in using ChatGPT"; exit 0; fi
+        case " $* " in *" --ephemeral "*" --sandbox read-only "*) ;; *) echo "error: bad args $*" >&2; exit 3;; esac
+        out=""; prev=""; for a in "$@"; do [ "$prev" = "-o" ] && out="$a"; prev="$a"; done
+        input=$(cat); case "$input" in *"<instructions>"*) printf 'pong' > "$out";; *) exit 4;; esac
+        """.write(to: stub, atomically: true, encoding: .utf8)
+        chmod(stub.path, 0o755)
+        setenv("HEON_CODEX_PATH", stub.path, 1)
+        let aiBefore = (s.settings.aiEnabled, s.settings.aiProvider)
+        s.mutate { $0.settings.aiEnabled = true; $0.settings.aiProvider = "codex" }
+        let codexAnswer = (try? await AI.shared.complete(system: "Reply pong", user: "ping")) ?? "(erreur)"
+        let codexState = await Codex.status() ?? ""
+        check(codexAnswer == "pong" && codexState.contains("ChatGPT"), "IA via Codex (abonnement ChatGPT)", "réponse=\(codexAnswer) statut=\(codexState)")
+        s.mutate { $0.settings.aiEnabled = aiBefore.0; $0.settings.aiProvider = aiBefore.1 }
+        unsetenv("HEON_CODEX_PATH")
+        try? FileManager.default.removeItem(at: stubDir)
+
         // 14. LanguageTool (réseau) : une faute dans un champ est signalée
         v.loadHTMLString("<title>lt</title><textarea name=msg></textarea>", baseURL: URL(string: "https://heon.test/lt"))
         await wait(1.2)

@@ -131,6 +131,8 @@ struct SettingsView: View {
     @State private var keepAliveText = ""
     @State private var calendar = ""
     @State private var aiKey = ""
+    @State private var codexStatus: String? = nil
+    @State private var codexBusy = false
     @State private var syncPass = ""
 
     enum Pane: CaseIterable { case general, tabs, links, calendar, sync, ai, data }
@@ -272,20 +274,53 @@ struct SettingsView: View {
                     Text(T("Ranger et renommer les onglets, résumer une page, poser une question dans ⌘T. Rien n’est envoyé tant que ce n’est pas activé, et seulement quand tu le demandes.")).font(.caption).foregroundStyle(.secondary)
                     Toggle(T("Activer les fonctions IA"), isOn: bind(\.aiEnabled))
                 }
-                Section(title: T("Compte Claude (API)"), icon: "key") {
-                    HStack(spacing: 8) {
-                        Image(systemName: AI.shared.hasKey ? "checkmark.seal.fill" : "exclamationmark.circle").foregroundStyle(AI.shared.hasKey ? AnyShapeStyle(.tint) : AnyShapeStyle(.orange))
-                        Text(AI.shared.hasKey ? T("Connecté — clé gardée dans le trousseau") : T("Pas encore connecté")).font(.system(size: 13, weight: .medium))
+                Section(title: T("Modèle"), icon: "cpu") {
+                    Picker(T("Fournisseur"), selection: bind(\.aiProvider)) {
+                        Text(T("Claude (clé API)")).tag("claude")
+                        Text(T("Codex (abonnement ChatGPT)")).tag("codex")
+                    }.pickerStyle(.segmented)
+                }
+                if store.state.settings.aiProvider == "codex" {
+                    Section(title: T("Compte ChatGPT (via Codex)"), icon: "person.crop.circle") {
+                        let installed = Codex.binary != nil
+                        let ok = codexStatus.map { !$0.localizedCaseInsensitiveContains("not logged") } ?? false
+                        HStack(spacing: 8) {
+                            Image(systemName: ok ? "checkmark.seal.fill" : "exclamationmark.circle").foregroundStyle(ok ? AnyShapeStyle(.tint) : AnyShapeStyle(.orange))
+                            Text(!installed ? T("Codex n’est pas installé sur ce Mac") : codexStatus.map(codexLabel) ?? T("Vérification…")).font(.system(size: 13, weight: .medium))
+                            if codexBusy { ProgressView().controlSize(.small) }
+                        }
+                        HStack {
+                            if installed {
+                                Button(ok ? T("Changer de compte…") : T("Se connecter avec ChatGPT…")) {
+                                    codexBusy = true
+                                    Task { _ = await Codex.login(); codexStatus = await Codex.status(); codexBusy = false }
+                                }.disabled(codexBusy)
+                            } else {
+                                Button(T("Installer Codex…")) { NSWorkspace.shared.open(URL(string: "https://developers.openai.com/codex/cli")!) }
+                                Button(T("Vérifier à nouveau")) { Task { codexStatus = await Codex.status() } }
+                            }
+                            Spacer()
+                        }
+                        Text(T("Héon passe par Codex, l’outil officiel d’OpenAI : les demandes sont comptées sur ton abonnement ChatGPT (Plus, Pro…) et Héon ne voit jamais ton identifiant. Codex s’installe avec « npm i -g @openai/codex » ou « brew install codex »."))
+                            .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
                     }
-                    HStack {
-                        SecureField(AI.shared.hasKey ? T("Coller une autre clé pour la remplacer") : "sk-ant-…", text: $aiKey)
-                        Button(T("Enregistrer")) { AI.shared.setKey(aiKey); aiKey = "" }.disabled(aiKey.count < 20)
+                    .task { codexStatus = await Codex.status() }
+                } else {
+                    Section(title: T("Compte Claude (API)"), icon: "key") {
+                        HStack(spacing: 8) {
+                            Image(systemName: AI.shared.hasKey ? "checkmark.seal.fill" : "exclamationmark.circle").foregroundStyle(AI.shared.hasKey ? AnyShapeStyle(.tint) : AnyShapeStyle(.orange))
+                            Text(AI.shared.hasKey ? T("Connecté — clé gardée dans le trousseau") : T("Pas encore connecté")).font(.system(size: 13, weight: .medium))
+                        }
+                        HStack {
+                            SecureField(AI.shared.hasKey ? T("Coller une autre clé pour la remplacer") : "sk-ant-…", text: $aiKey)
+                            Button(T("Enregistrer")) { AI.shared.setKey(aiKey); aiKey = "" }.disabled(aiKey.count < 20)
+                        }
+                        HStack {
+                            Button(T("Créer une clé sur la console Anthropic…")) { NSWorkspace.shared.open(URL(string: "https://console.anthropic.com/settings/keys")!) }
+                            Spacer()
+                        }
+                        Text(T("Anthropic n’autorise pas les applications tierces à utiliser un abonnement Claude Pro ou Max : l’IA de Héon passe donc par une clé de l’API Claude, facturée à l’usage.")).font(.caption).foregroundStyle(.secondary)
                     }
-                    HStack {
-                        Button(T("Créer une clé sur la console Anthropic…")) { NSWorkspace.shared.open(URL(string: "https://console.anthropic.com/settings/keys")!) }
-                        Spacer()
-                    }
-                    Text(T("Anthropic n’autorise pas les applications tierces à utiliser un abonnement Claude Pro ou Max : l’IA de Héon passe donc par une clé de l’API Claude, facturée à l’usage.")).font(.caption).foregroundStyle(.secondary)
                 }
         case .data:
                 Section(title: T("Données"), icon: "externaldrive") {
@@ -302,6 +337,12 @@ struct SettingsView: View {
         }
     }
 
+    func codexLabel(_ s: String) -> String {
+        if s.localizedCaseInsensitiveContains("chatgpt") { return T("Connecté avec ton compte ChatGPT") }
+        if s.localizedCaseInsensitiveContains("api key") { return T("Connecté avec une clé API OpenAI (facturée à l’usage)") }
+        if s.localizedCaseInsensitiveContains("not logged") { return T("Pas encore connecté") }
+        return s
+    }
     func bind<T>(_ kp: WritableKeyPath<HeonCore.Settings, T>) -> Binding<T> {
         Binding(get: { store.state.settings[keyPath: kp] }, set: { v in store.mutate { $0.settings[keyPath: kp] = v } })
     }
