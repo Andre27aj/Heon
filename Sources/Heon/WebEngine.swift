@@ -94,7 +94,7 @@ final class WebEngine: NSObject {
 
     // ---------- profils ----------
     func dataStore(spaceId: String?) -> WKWebsiteDataStore {
-        guard let sp = Store.shared.space(spaceId) else { return .default() }
+        guard let sp = Store.shared.space(spaceId) else { return Profiles.dataStore }
         if sp.isPrivate {
             if let s = privateStores[sp.id] { return s }
             let s = WKWebsiteDataStore.nonPersistent()
@@ -102,7 +102,7 @@ final class WebEngine: NSObject {
             return s
         }
         if sp.isolated { return WKWebsiteDataStore(forIdentifier: stableUUID("heon-space-" + sp.id)) }
-        return .default()
+        return Profiles.dataStore
     }
     func dropPrivateStore(_ spaceId: String) { privateStores[spaceId] = nil }
 
@@ -125,6 +125,12 @@ final class WebEngine: NSObject {
         c.upgradeKnownHostsToHTTPS = true
         if #available(macOS 15.4, *) { Extensions.shared.attach(to: c) }
         installScripts(c.userContentController, hold: hold)
+        // notifications des sites (jamais en navigation privée)
+        let priv = spaceId.flatMap { Store.shared.space($0) }?.isPrivate ?? false
+        if !priv {
+            c.userContentController.addUserScript(WKUserScript(source: SiteNotifications.shim(granted: SiteNotifications.grantedOrigins, denied: SiteNotifications.deniedOrigins),
+                                                               injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .page))
+        }
         Blocker.shared.apply(to: c.userContentController)
         return c
     }
@@ -667,6 +673,12 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
             return replyHandler(nil, nil)
         }
         let args = body["args"] as? [Any] ?? []
+        // le canal « heonPage » est joignable par les scripts du site lui-même : seulement les notifications
+        // (sinon un site aurait pu lire les adresses enregistrées, demander des mots de passe…)
+        if message.world == WKContentWorld.page {
+            guard ch.hasPrefix("notify:") else { return replyHandler(nil, nil) }
+            return SiteNotifications.shared.handle(ch, args: args, view: v, origin: message.frameInfo.securityOrigin, reply: replyHandler)
+        }
         if Bridge.debug { Log.w("pont : \(ch) depuis \(message.frameInfo.securityOrigin.host)") }
         let frame = message.frameInfo
         let origin = frame.securityOrigin

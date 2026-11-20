@@ -491,3 +491,101 @@ enum Passkeys {
         request()
     }
 }
+
+// MARK: - Session : après un plantage (ou un arrêt forcé), proposer de rouvrir les onglets qui étaient ouverts
+// session.json : { "clean": false pendant que Héon tourne, true après « Quitter » ; "tabs": [ids, du plus récent] }
+enum Session {
+    private static let file = "session.json"
+    private struct State: Codable { var clean: Bool; var tabs: [String]; var at: Millis }
+    private static var timer: Timer?
+    private static var last: [String] = []
+
+    /// Au lancement : les onglets de la session précédente si elle ne s'est pas terminée proprement.
+    static func start() -> [String] {
+        let prev = JSONFile.read(State.self, file)
+        let toRestore = (prev?.clean == false ? prev?.tabs : nil)?.filter { Store.shared.tab($0) != nil } ?? []
+        save(clean: false)
+        timer?.invalidate()
+        timer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { _ in
+            let now = current()
+            if now != last { save(clean: false) }
+        }
+        return toRestore
+    }
+    static func markClean() { timer?.invalidate(); save(clean: true) }
+
+    /// Onglets ouverts (vus depuis le lancement), du plus récent au plus ancien ; jamais ceux des espaces privés.
+    private static func current() -> [String] {
+        var out: [String] = []
+        for c in AppDelegate.shared.windows {
+            for id in [c.activeTab].compactMap({ $0 }) + c.recentOrder where !out.contains(id) && WebEngine.shared.existing(id) != nil {
+                if let sid = Store.shared.state.spaceOf(id), Store.shared.space(sid)?.isPrivate == true { continue }
+                out.append(id)
+            }
+        }
+        return Array(out.prefix(20))
+    }
+    private static func save(clean: Bool) {
+        last = current()
+        JSONFile.write(State(clean: clean, tabs: last, at: nowMs()), file)
+    }
+}
+
+// MARK: - Profils : des Héon séparés (onglets, espaces, historique, réglages, mots de passe, extensions, cookies).
+// profiles.json (dans le dossier principal) : [{ "id": "p_…", "name": "École", "emoji": "🎒" }] ; le profil « Principal »
+// est l'ancien dossier, intact. Le profil choisi est gardé dans les préférences ; en changer relance Héon.
+struct HeonProfile: Codable, Equatable { var id: String; var name: String; var emoji: String }
+
+enum Profiles {
+    static let base: URL = {
+        if let d = ProcessInfo.processInfo.environment["HEON_DATA_DIR"], !d.isEmpty { return URL(fileURLWithPath: d, isDirectory: true) }
+        return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Arco", isDirectory: true)
+    }()
+    private static var listFile: URL { base.appendingPathComponent("profiles.json") }
+    /// Profil actif ("" = Principal), lu une fois au lancement.
+    static let currentId: String = {
+        if ProcessInfo.processInfo.environment["HEON_DATA_DIR"] != nil { return "" }
+        let id = UserDefaults.standard.string(forKey: "heonProfile") ?? ""
+        return all.contains { $0.id == id } ? id : ""
+    }()
+    static var all: [HeonProfile] {
+        (try? Data(contentsOf: listFile)).flatMap { try? JSONDecoder().decode([HeonProfile].self, from: $0) } ?? []
+    }
+    static var current: HeonProfile? { all.first { $0.id == currentId } }
+    static var currentName: String { current.map { ($0.emoji.isEmpty ? "" : $0.emoji + " ") + $0.name } ?? T("Principal") }
+    /// Dossier de données d'un profil (Principal : le dossier d'origine).
+    static func dataDir(_ id: String) -> URL { id.isEmpty ? base : base.appendingPathComponent("Profiles/\(id)", isDirectory: true) }
+
+    /// Cookies et stockage des sites du profil (Principal : celui de toujours).
+    static var dataStore: WKWebsiteDataStore { currentId.isEmpty ? .default() : WKWebsiteDataStore(forIdentifier: stableUUID("heon-profile-" + currentId)) }
+
+    @discardableResult
+    static func create(name: String, emoji: String) -> HeonProfile {
+        let p = HeonProfile(id: "p_" + String(UUID().uuidString.lowercased().prefix(8)), name: name, emoji: emoji)
+        save(all + [p])
+        try? FileManager.default.createDirectory(at: dataDir(p.id), withIntermediateDirectories: true)
+        return p
+    }
+    /// Supprime un profil (pas celui en cours) : son dossier et ses données de sites.
+    static func delete(_ id: String) {
+        guard !id.isEmpty, id != currentId else { return }
+        save(all.filter { $0.id != id })
+        try? FileManager.default.removeItem(at: dataDir(id))
+        WKWebsiteDataStore.remove(forIdentifier: stableUUID("heon-profile-" + id)) { _ in }
+    }
+    private static func save(_ l: [HeonProfile]) {
+        try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+        try? JSONEncoder().encode(l).write(to: listFile, options: .atomic)
+    }
+    /// Passe à un autre profil : Héon se ferme proprement et se relance dans ce profil.
+    static func switchTo(_ id: String) {
+        guard id != currentId else { return }
+        UserDefaults.standard.set(id, forKey: "heonProfile")
+        UserDefaults.standard.synchronize()
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/sh")
+        p.arguments = ["-c", "sleep 1.2; /usr/bin/open \"$0\"", Bundle.main.bundlePath]
+        try? p.run()
+        NSApp.terminate(nil)
+    }
+}

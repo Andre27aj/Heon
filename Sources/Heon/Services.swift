@@ -195,7 +195,7 @@ enum Migration {
         let cookies = Paths.file("Cookies")
         guard FileManager.default.fileExists(atPath: cookies.path) else { return }
         Task.detached(priority: .utility) {
-            var n = await importCookies(db: cookies, into: .default())
+            var n = await importCookies(db: cookies, into: Profiles.dataStore)
             for sp in Store.shared.state.spaces where sp.isolated {
                 let db = Paths.file("Partitions/space-\(sp.id)/Cookies")
                 if FileManager.default.fileExists(atPath: db.path) {
@@ -441,7 +441,9 @@ final class SyncService {
     @ObservationIgnored private var timer: Timer?
     @ObservationIgnored private let pushLater = Debouncer(10)
     @ObservationIgnored private var merging = false
-    let folder = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Mobile Documents/com~apple~CloudDocs/Héon")
+    // chaque profil se synchronise à part (Principal : le dossier d'origine)
+    let folder = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Mobile Documents/com~apple~CloudDocs/Héon"
+        + (Profiles.currentId.isEmpty ? "" : "/" + Profiles.currentId))
     var iCloudAvailable: Bool { FileManager.default.fileExists(atPath: folder.deletingLastPathComponent().path) }
     var enabled: Bool { Store.shared.settings.syncEnabled && key != nil }
     private var key: SymmetricKey? { Keychain.get("Heon Sync").flatMap { Data(base64Encoded: $0) }.map { SymmetricKey(data: $0) } }

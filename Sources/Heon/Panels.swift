@@ -866,7 +866,7 @@ struct ClearDataView: View {
         var types = Set<String>()
         if cookies { types.formUnion(WKWebsiteDataStore.allWebsiteDataTypes().subtracting([WKWebsiteDataTypeDiskCache, WKWebsiteDataTypeMemoryCache])) }
         if cache { types.formUnion([WKWebsiteDataTypeDiskCache, WKWebsiteDataTypeMemoryCache, WKWebsiteDataTypeFetchCache]) }
-        let stores = [WKWebsiteDataStore.default()] + Store.shared.state.spaces.filter(\.isolated).map { WKWebsiteDataStore(forIdentifier: stableUUID("heon-space-" + $0.id)) }
+        let stores = [Profiles.dataStore] + Store.shared.state.spaces.filter(\.isolated).map { WKWebsiteDataStore(forIdentifier: stableUUID("heon-space-" + $0.id)) }
         let g = DispatchGroup()
         for s in stores where !types.isEmpty { g.enter(); s.removeData(ofTypes: types, modifiedSince: since) { g.leave() } }
         g.notify(queue: .main) { done = T("C’est effacé.") }

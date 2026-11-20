@@ -8,7 +8,8 @@ enum Paths {
     /// HEON_DATA_DIR permet de tester sur une copie.
     static let data: URL = {
         if let d = ProcessInfo.processInfo.environment["HEON_DATA_DIR"], !d.isEmpty { return URL(fileURLWithPath: d, isDirectory: true) }
-        return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Arco", isDirectory: true)
+        // profil choisi (Profils) : son propre dossier ; Principal : le dossier d'origine
+        return Profiles.dataDir(Profiles.currentId)
     }()
     static func file(_ name: String) -> URL { data.appendingPathComponent(name) }
     static var backgrounds: URL { file("backgrounds") }

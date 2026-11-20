@@ -323,6 +323,59 @@ enum SelfTest {
         for id in stIds { c.close(id); s.mutate { $0.removeTab(id) } }
         await wait(0.3)
 
+        // 13a-4f. Notifications des sites + le canal de la page ne donne accès à rien d'autre
+        Permissions.shared.set("https://heon.test", "notifications", true)
+        c.open("about:blank"); await wait(0.5)
+        if let nv = c.activeWebView {
+            nv.loadHTMLString("<title>notif</title>x", baseURL: URL(string: "https://heon.test/n"))
+            await wait(1)
+            let perm = (try? await nv.evaluateJavaScript("Notification.permission", in: nil, contentWorld: .page)) as? String ?? "?"
+            _ = try? await nv.evaluateJavaScript("new Notification('Nouveau message', { body: 'Salut' }); 1", in: nil, contentWorld: .page)
+            for _ in 0..<20 where SiteNotifications.shared.lastShown?.title != "Nouveau message" { await wait(0.1) }
+            let shown = SiteNotifications.shared.lastShown?.title == "Nouveau message" && SiteNotifications.shared.lastShown?.tabId == nv.tabId
+            check(perm == "granted" && shown, "notification d’un site → notification macOS", "permission=\(perm) affichée=\(shown)")
+            // un site qui appelle directement le canal de Héon : ni adresses, ni mots de passe
+            let leak = (try? await nv.callAsyncJavaScript("const r = await window.webkit.messageHandlers.heonPage.postMessage({ ch: 'af:query', args: [] }); const p = await window.webkit.messageHandlers.heonPage.postMessage({ ch: 'pw:query', args: [] }); return JSON.stringify([r, p])", contentWorld: .page)) as? String ?? "?"
+            check(leak == "[null,null]", "un site ne peut pas utiliser le canal interne de Héon", leak)
+            if let id = c.activeTab { c.close(id) }
+        }
+        Permissions.shared.set("https://heon.test", "notifications", nil)
+
+        // 13a-4g. Restauration après un plantage : une session qui ne s'est pas fermée proprement est proposée
+        c.open(page("<title>sess</title>")); await wait(0.5)
+        let sessTab = c.activeTab ?? ""
+        _ = Session.start()                       // lancement (session « en cours »)
+        let afterCrash = Session.start()          // relancé sans être passé par « Quitter »
+        Session.markClean()
+        let afterQuit = Session.start()
+        check(afterCrash.contains(sessTab) && afterQuit.isEmpty, "après un plantage, les onglets ouverts sont proposés", "plantage=\(afterCrash.count) quitter=\(afterQuit.count)")
+        if let id = c.activeTab { c.close(id) }
+
+        // 13a-4h. Aperçu avant impression : les pages, puis fermeture
+        c.open(page("<title>imp</title>" + String(repeating: "<p>Ligne de texte pour l’impression.</p>", count: 120))); await wait(0.8)
+        if let pv = c.activeWebView, let w = c.window {
+            PrintPreview.show(pv, in: w)
+            for _ in 0..<40 where PrintPreview.pageCount == nil { await wait(0.25) }
+            let pages = PrintPreview.pageCount ?? 0
+            check(pages >= 2, "aperçu avant impression (pages)", "pages=\(pages)")
+            PrintPreview.closeCurrent()
+            if let id = c.activeTab { c.close(id) }
+        }
+
+        // 13a-4i. Profils : dossier et cookies à part
+        let prof = Profiles.create(name: "Test", emoji: "🧪")
+        let profStore = WKWebsiteDataStore(forIdentifier: stableUUID("heon-profile-" + prof.id))
+        if let ck = HTTPCookie(properties: [.domain: "profil.test", .path: "/", .name: "p", .value: "1", .secure: "TRUE", .expires: Date().addingTimeInterval(600)]) {
+            await withCheckedContinuation { (k: CheckedContinuation<Void, Never>) in profStore.httpCookieStore.setCookie(ck) { k.resume() } }
+        }
+        let inMain = await withCheckedContinuation { (k: CheckedContinuation<Int, Never>) in
+            Profiles.dataStore.httpCookieStore.getAllCookies { k.resume(returning: $0.filter { $0.domain.contains("profil.test") }.count) }
+        }
+        let dirOK = FileManager.default.fileExists(atPath: Profiles.dataDir(prof.id).path) && Profiles.dataDir(prof.id) != Paths.data
+        Profiles.delete(prof.id)
+        check(dirOK && inMain == 0 && !Profiles.all.contains(prof) && !FileManager.default.fileExists(atPath: Profiles.dataDir(prof.id).path),
+              "profils : dossier et connexions séparés, suppression", "dossier=\(dirOK) cookie dans Principal=\(inMain)")
+
         // 13a-4c. ⌫ dans une page sans champ (jeu type Tusmo) : on reste sur la page, pas de retour en arrière
         c.open(page("<title>bk1</title>x")); await wait(0.6)
         if let bv = c.activeWebView {

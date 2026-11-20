@@ -25,7 +25,9 @@ final class Extensions: NSObject, WKWebExtensionControllerDelegate {
     @ObservationIgnored private var contexts: [String: WKWebExtensionContext] = [:]
 
     override init() {
-        let cfg = WKWebExtensionController.Configuration.default()
+        // chaque profil a ses extensions et leurs données
+        let cfg = Profiles.currentId.isEmpty ? WKWebExtensionController.Configuration.default()
+            : WKWebExtensionController.Configuration(identifier: stableUUID("heon-profile-ext-" + Profiles.currentId))
         controller = WKWebExtensionController(configuration: cfg)
         super.init()
         controller.delegate = self

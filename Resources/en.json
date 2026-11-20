@@ -725,5 +725,20 @@
  "Pivoter la page à gauche (⌥ : toutes les pages)": "Rotate page left (⌥: all pages)",
  "Pivoter la page à droite (⌥ : toutes les pages)": "Rotate page right (⌥: all pages)",
  "Ajuster à la largeur": "Fit width",
- "Télécharger le PDF (avec tes annotations)…": "Download PDF (with your annotations)…"
+ "Télécharger le PDF (avec tes annotations)…": "Download PDF (with your annotations)…",
+ "Portrait": "Portrait",
+ "Paysage": "Landscape",
+ "Échelle :": "Scale:",
+ "Préparation…": "Preparing…",
+ "Aperçu avant impression": "Print preview",
+ "Enregistrer en PDF…": "Save as PDF…",
+ "Aperçu impossible": "Preview unavailable",
+ "1 page": "1 page",
+ "{0} pages": "{0} pages",
+ "Héon s’est fermé brusquement. Rouvrir les {0} onglets ?": "Héon quit unexpectedly. Reopen the {0} tabs?",
+ "Héon IA": "Héon AI",
+ "IA · {0}": "AI · {0}",
+ "Nouvelle conversation": "New conversation",
+ "Fermer (Échap)": "Close (Esc)",
+ "Ouvrir dans un autre espace": "Open in another space"
 }

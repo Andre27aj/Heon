@@ -78,6 +78,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WebHost, NSMenuDelegat
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) { Passkeys.askOnceIfNeeded() }
         Updater.shared.start()
         NSApp.servicesProvider = self
+        offerRestore(Session.start())
+        // profil autre que Principal : son emoji sur l'icône du Dock
+        if let p = Profiles.current { NSApp.dockTile.badgeLabel = p.emoji.isEmpty ? String(p.name.prefix(2)) : p.emoji }
+    }
+    /// Héon s'était fermé brusquement : proposer de rouvrir les onglets ouverts à ce moment-là (rien ne se charge sans accord).
+    func offerRestore(_ ids: [String]) {
+        guard !ids.isEmpty, ProcessInfo.processInfo.environment["HEON_SELFTEST"] == nil else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+            self.main.model.show(T("Héon s’est fermé brusquement. Rouvrir les {0} onglets ?", ids.count), action: T("Rouvrir"), seconds: 15) { self.restore(ids) }
+        }
+    }
+    func restore(_ ids: [String]) {
+        let c = main
+        // le plus récent est affiché, les autres préparés en arrière-plan (et retrouvés dans ⌃Tab)
+        for id in ids.dropFirst().reversed() where store.tab(id) != nil {
+            engine.view(for: id, hold: true)
+            c.recentOrder.removeAll { $0 == id }; c.recentOrder.insert(id, at: 0)
+        }
+        if let first = ids.first, store.tab(first) != nil { c.select(first) }
     }
 
     func applicationDidBecomeActive(_ n: Notification) { MainActor.assumeIsolated { FullscreenSpace.appActivated() } }
@@ -90,6 +109,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WebHost, NSMenuDelegat
         // les espaces privés disparaissent en quittant
         for sp in store.state.spaces where sp.isPrivate { store.deleteSpace(sp.id) }
         windows.first?.saveFrame()
+        Session.markClean()
         store.flush()
         SyncService.shared.pushNow()
     }
@@ -299,9 +319,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WebHost, NSMenuDelegat
     }
     @objc func print() {
         guard let v = main.activeWebView, let w = main.window else { return }
-        let op = v.printOperation(with: NSPrintInfo.shared)
-        op.view?.frame = v.bounds
-        op.runModal(for: w, delegate: nil, didRun: nil, contextInfo: nil)
+        // PDF ouvert dans le lecteur : le document lui-même ; sinon l'aperçu avant impression de la page
+        if let r = PDFReader.readers[v.tabId] {
+            MainActor.assumeIsolated { r.pdf.document?.printOperation(for: NSPrintInfo.shared, scalingMode: .pageScaleToFit, autoRotate: true)?.runModal(for: w, delegate: nil, didRun: nil, contextInfo: nil) }
+            return
+        }
+        PrintPreview.show(v, in: w)
     }
     /// ⇧⌘S : enregistrer la page (PDF paginé, PDF continu, image, archive web, HTML, texte).
     @objc func savePage() {
@@ -701,6 +724,56 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WebHost, NSMenuDelegat
     @objc func openClearData() { Panels.show(.clearData) }
     @objc func openExtensions() { Panels.show(.extensions) }
     @objc func importArc() { Importers.importArc(window: main.window) }
+
+    // MARK: profils
+    func profilesMenu() -> NSMenuItem {
+        let item = NSMenuItem(title: T("Profil : {0}", Profiles.currentName), action: nil, keyEquivalent: "")
+        let m = NSMenu()
+        let list = [HeonProfile(id: "", name: T("Principal"), emoji: "")] + Profiles.all
+        for p in list {
+            let i = ClosureMenuItem(title: (p.emoji.isEmpty ? "" : p.emoji + "  ") + p.name) { Profiles.switchTo(p.id) }
+            i.state = p.id == Profiles.currentId ? .on : .off
+            m.addItem(i)
+        }
+        m.addItem(.separator())
+        m.addItem(ClosureMenuItem(title: T("Nouveau profil…")) { [weak self] in self?.newProfile() })
+        let others = Profiles.all.filter { $0.id != Profiles.currentId }
+        if !others.isEmpty {
+            let del = NSMenuItem(title: T("Supprimer un profil"), action: nil, keyEquivalent: "")
+            let dm = NSMenu()
+            for p in others { dm.addItem(ClosureMenuItem(title: (p.emoji.isEmpty ? "" : p.emoji + "  ") + p.name) { [weak self] in self?.deleteProfile(p) }) }
+            del.submenu = dm
+            m.addItem(del)
+        }
+        item.submenu = m
+        return item
+    }
+    func newProfile() {
+        let a = NSAlert()
+        a.messageText = T("Nouveau profil")
+        a.informativeText = T("Un profil est un Héon à part : ses propres onglets, espaces, historique, mots de passe, extensions et connexions aux sites. Héon se relance dans ce profil.")
+        let name = NSTextField(frame: NSRect(x: 0, y: 0, width: 240, height: 24))
+        name.placeholderString = T("Nom (ex. École, Travail)")
+        a.accessoryView = name
+        a.addButton(withTitle: T("Créer et ouvrir")); a.addButton(withTitle: T("Annuler"))
+        a.window.initialFirstResponder = name
+        guard a.runModal() == .alertFirstButtonReturn else { return }
+        let n = name.stringValue.trimmingCharacters(in: .whitespaces)
+        guard !n.isEmpty else { return }
+        let emojis = ["🎒", "💼", "🎮", "🧪", "🎨", "🏀"]
+        let p = Profiles.create(name: n, emoji: emojis[Profiles.all.count % emojis.count])
+        Profiles.switchTo(p.id)
+    }
+    func deleteProfile(_ p: HeonProfile) {
+        let a = NSAlert()
+        a.alertStyle = .warning
+        a.messageText = T("Supprimer le profil « {0} » ?", p.name)
+        a.informativeText = T("Ses onglets, son historique, ses mots de passe, ses extensions et ses connexions aux sites seront effacés de ce Mac. C’est définitif.")
+        a.addButton(withTitle: T("Supprimer")); a.addButton(withTitle: T("Annuler"))
+        guard a.runModal() == .alertFirstButtonReturn else { return }
+        Profiles.delete(p.id)
+        buildMenu()
+    }
     @objc func importBrowser() { Importers.chooseBrowser(window: main.window) }
     @objc func openInMain() { if let l = NSApp.keyWindow as? LittleWindow { l.openInHeon(spaceId: nil) } }
     @objc func showWelcome() { Welcome.show() }
@@ -773,7 +846,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WebHost, NSMenuDelegat
         DispatchQueue.main.asyncAfter(deadline: .now() + s) { if c?.model.toast == t { c?.model.toast = nil } }
     }
     func clearSiteData(_ host: String) {
-        let ds = engine.existing(main.activeTab)?.configuration.websiteDataStore ?? .default()
+        let ds = engine.existing(main.activeTab)?.configuration.websiteDataStore ?? Profiles.dataStore
         ds.fetchDataRecords(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes()) { recs in
             let mine = recs.filter { URLs.hostMatches($0.displayName, host) || URLs.hostMatches(host, $0.displayName) }
             ds.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), for: mine) {
@@ -912,6 +985,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WebHost, NSMenuDelegat
                 guard let t = store.tab(id) else { continue }
                 let rt = engine.runtime(id)
                 if rt.playing || rt.camera || rt.microphone { continue }
+                // onglet épinglé (ou favori) dont les notifications sont autorisées : il reste ouvert pour pouvoir prévenir
+                if store.state.isPinnedLike(id), let o = URL(string: t.url).flatMap({ u in u.scheme.map { "\($0)://\(u.host ?? "")" } }),
+                   Permissions.shared.get(o, "notifications") == true { continue }
                 if store.rules.isKeepAlive(t.url, extra: store.settings.keepAlive) { continue }
                 if now - max(t.lastActive, rt.warmedAt) > sleepMs { engine.destroy(id) }
             }
@@ -976,6 +1052,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WebHost, NSMenuDelegat
             sep(),
             item(T("Réglages…"), "CmdOrCtrl+,", "settings", #selector(openSettings)),
             item(T("Addons et sécurité…"), "CmdOrCtrl+Shift+A", "addons", #selector(openAddons)),
+            profilesMenu(),
             sep(),
             item(T("Effacer les données de navigation…"), "Shift+CmdOrCtrl+Backspace", "clear-data", #selector(openClearData)),
             plain(T("Faire de Héon le navigateur par défaut"), #selector(makeDefaultBrowser), target: self),
