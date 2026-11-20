@@ -449,6 +449,7 @@ struct URLBar: View {
     }
 
     func host(_ u: URL?, _ raw: String) -> String {
+        if u?.scheme == "heon-ai" { return T("Héon IA") }
         guard let u, let h = u.host else { return raw == "about:blank" ? T("Nouvel onglet") : raw }
         return h.hasPrefix("www.") ? String(h.dropFirst(4)) : h
     }

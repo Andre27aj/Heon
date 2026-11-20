@@ -112,6 +112,7 @@ final class WebEngine: NSObject {
         c.websiteDataStore = dataStore(spaceId: spaceId)
         c.applicationNameForUserAgent = "Version/\(safariVersion) Safari/605.1.15"
         c.preferences.isElementFullscreenEnabled = true
+        c.setURLSchemeHandler(AIScheme.shared, forURLScheme: "heon-ai")   // l'IA dans un onglet
         c.preferences.isFraudulentWebsiteWarningEnabled = Store.shared.addons.on("phishing")
         c.preferences.javaScriptCanOpenWindowsAutomatically = false
         c.preferences.setValue(true, forKey: "developerExtrasEnabled")
@@ -400,7 +401,7 @@ extension WebEngine: WKNavigationDelegate {
         if OpenRouter.intercept(url, mainFrame: mainFrame, tabId: v.tabId, from: v.url) { decisionHandler(.cancel, preferences); return }
 
         // autre app (mailto:, zoommtg:, spotify:…) : on demande d'abord
-        if !["http", "https", "about", "data", "blob", "file", "javascript", "webkit-extension", "safari-web-extension"].contains(scheme) {
+        if !["http", "https", "about", "data", "blob", "file", "javascript", "webkit-extension", "safari-web-extension", "heon-ai"].contains(scheme) {
             decisionHandler(.cancel, preferences)
             if action.navigationType == .linkActivated || action.sourceFrame.isMainFrame { askOpenExternal(url, in: v) }
             return

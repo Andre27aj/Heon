@@ -1,0 +1,213 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>IA</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%238b7cf6' d='M12 2l2.4 6.6L21 11l-6.6 2.4L12 20l-2.4-6.6L3 11l6.6-2.4z'/%3E%3C/svg%3E">
+<style>
+  :root {
+    --bg: #faf9fd; --fg: #1a1625; --dim: #6b6580; --line: #e7e3f0; --card: #ffffff;
+    --accent: #8b7cf6; --accent-soft: #efeafe; --user: #ece7fd; --code: #f4f2f9;
+    color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #16141c; --fg: #ece9f4; --dim: #9a94ad; --line: #2b2836; --card: #1e1b26;
+      --accent: #a596fa; --accent-soft: #2a2540; --user: #2c2645; --code: #221f2c; color-scheme: dark; }
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg);
+    font: 15px/1.6 -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif; -webkit-font-smoothing: antialiased; }
+  main { max-width: 780px; margin: 0 auto; padding: 28px 24px 170px; }
+  header { display: flex; align-items: center; gap: 10px; margin-bottom: 22px; }
+  .logo { width: 30px; height: 30px; border-radius: 9px; display: grid; place-items: center;
+    background: linear-gradient(135deg, var(--accent), #c9b8ff); color: white; font-size: 15px; }
+  header h1 { font-size: 15px; font-weight: 600; margin: 0; }
+  header .model { color: var(--dim); font-size: 12.5px; }
+  header .spacer { flex: 1; }
+  button.ghost { border: 1px solid var(--line); background: var(--card); color: var(--fg); border-radius: 9px;
+    padding: 6px 11px; font: inherit; font-size: 12.5px; cursor: pointer; }
+  button.ghost:hover { border-color: var(--accent); }
+  .page-chip { display: inline-flex; gap: 8px; align-items: center; max-width: 100%; padding: 7px 12px; margin-bottom: 18px;
+    border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: var(--dim); font-size: 13px; }
+  .page-chip b { color: var(--fg); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .msg { margin: 0 0 22px; animation: in .18s ease-out; }
+  @keyframes in { from { opacity: 0; transform: translateY(4px); } }
+  .msg.user { display: flex; justify-content: flex-end; }
+  .msg.user .bubble { background: var(--user); padding: 10px 14px; border-radius: 16px 16px 4px 16px; max-width: 85%; white-space: pre-wrap; }
+  .msg.assistant .tools { display: flex; gap: 6px; margin-top: 6px; opacity: 0; transition: opacity .15s; }
+  .msg.assistant:hover .tools { opacity: 1; }
+  .tools button { border: none; background: transparent; color: var(--dim); font: inherit; font-size: 12px; cursor: pointer; padding: 3px 6px; border-radius: 6px; }
+  .tools button:hover { background: var(--accent-soft); color: var(--fg); }
+  .body p { margin: 0 0 10px; }
+  .body h1, .body h2, .body h3 { font-size: 16px; margin: 16px 0 8px; }
+  .body ul, .body ol { margin: 0 0 10px; padding-left: 22px; }
+  .body li { margin: 3px 0; }
+  .body code { background: var(--code); padding: 1px 5px; border-radius: 5px; font: 13px ui-monospace, "SF Mono", monospace; }
+  .body pre { background: var(--code); padding: 12px 14px; border-radius: 10px; overflow-x: auto; }
+  .body pre code { background: none; padding: 0; }
+  .body a { color: var(--accent); }
+  .body blockquote { margin: 0 0 10px; padding-left: 12px; border-left: 3px solid var(--line); color: var(--dim); }
+  .error { color: #d9534f; }
+  .cursor > :last-child::after, .cursor:empty::after { content: ""; display: inline-block; width: 8px; height: 15px; margin-left: 2px; vertical-align: -2px;
+    background: var(--accent); border-radius: 2px; animation: blink 1s steps(2) infinite; }
+  @keyframes blink { 50% { opacity: 0; } }
+  .thinking { display: inline-flex; gap: 4px; padding: 6px 0; }
+  .thinking i { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); opacity: .35; animation: dot 1s infinite; }
+  .thinking i:nth-child(2) { animation-delay: .15s; } .thinking i:nth-child(3) { animation-delay: .3s; }
+  @keyframes dot { 40% { opacity: 1; transform: translateY(-2px); } }
+  .empty { text-align: center; color: var(--dim); margin-top: 12vh; }
+  .empty .logo { width: 46px; height: 46px; border-radius: 14px; margin: 0 auto; font-size: 22px; }
+  .empty h2 { color: var(--fg); font-size: 22px; font-weight: 650; margin: 14px 0 6px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-top: 20px; }
+  .chips button { border: 1px solid var(--line); background: var(--card); color: var(--fg); border-radius: 999px; padding: 7px 13px; font: inherit; font-size: 13px; cursor: pointer; }
+  .chips button:hover { border-color: var(--accent); }
+  footer { position: fixed; left: 0; right: 0; bottom: 0; padding: 14px 24px 18px;
+    background: linear-gradient(to top, var(--bg) 70%, transparent); }
+  .composer { max-width: 780px; margin: 0 auto; display: flex; align-items: flex-end; gap: 8px; background: var(--card);
+    border: 1px solid var(--line); border-radius: 16px; padding: 8px 8px 8px 14px; box-shadow: 0 6px 24px rgba(30, 20, 60, .08); }
+  .composer:focus-within { border-color: var(--accent); }
+  textarea { flex: 1; border: none; outline: none; resize: none; background: transparent; color: var(--fg);
+    font: inherit; max-height: 200px; padding: 6px 0; }
+  .send { width: 34px; height: 34px; border-radius: 10px; border: none; background: var(--accent); color: white; cursor: pointer;
+    display: grid; place-items: center; font-size: 16px; flex: none; }
+  .send:disabled { opacity: .35; cursor: default; }
+  .hint { max-width: 780px; margin: 6px auto 0; font-size: 11.5px; color: var(--dim); text-align: center; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div class="logo">✦</div>
+    <div><h1>Héon IA</h1><div class="model" id="model"></div></div>
+    <div class="spacer"></div>
+    <button class="ghost" id="new">Nouvelle conversation</button>
+  </header>
+  <div id="page"></div>
+  <div id="list"></div>
+</main>
+<footer>
+  <div class="composer">
+    <textarea id="input" rows="1" placeholder="Écris ta question…" autofocus></textarea>
+    <button class="send" id="send" title="Envoyer (↩)" disabled>↑</button>
+  </div>
+  <div class="hint">↩ pour envoyer · ⇧↩ pour aller à la ligne</div>
+</footer>
+<script>
+(() => {
+  const id = location.pathname.replace(/^\/+/, '');
+  const $ = (s) => document.querySelector(s);
+  const list = $('#list'), input = $('#input'), send = $('#send');
+  let busy = false, controller = null, hasPage = false;
+
+  // Markdown (sûr : tout est échappé avant la mise en forme)
+  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+  const inline = (s) => s
+    .replace(/`([^`]+)`/g, '<code>$1</code>')
+    .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+    .replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<em>$2</em>')
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank">$1</a>');
+  function md(src) {
+    const out = [], lines = esc(src).split('\n'); let i = 0;
+    const isList = (l) => /^\s*[-*•]\s+/.test(l), isNum = (l) => /^\s*\d+[.)]\s+/.test(l);
+    while (i < lines.length) {
+      const l = lines[i];
+      if (/^```/.test(l)) { const b = []; i++; while (i < lines.length && !/^```/.test(lines[i])) b.push(lines[i++]); i++; out.push('<pre><code>' + b.join('\n') + '</code></pre>'); continue; }
+      const h = l.match(/^(#{1,3})\s+(.*)/); if (h) { out.push(`<h${h[1].length}>${inline(h[2])}</h${h[1].length}>`); i++; continue; }
+      if (isList(l)) { const it = []; while (i < lines.length && isList(lines[i])) it.push('<li>' + inline(lines[i++].replace(/^\s*[-*•]\s+/, '')) + '</li>'); out.push('<ul>' + it.join('') + '</ul>'); continue; }
+      if (isNum(l)) { const it = []; while (i < lines.length && isNum(lines[i])) it.push('<li>' + inline(lines[i++].replace(/^\s*\d+[.)]\s+/, '')) + '</li>'); out.push('<ol>' + it.join('') + '</ol>'); continue; }
+      if (/^&gt;\s?/.test(l)) { const it = []; while (i < lines.length && /^&gt;\s?/.test(lines[i])) it.push(inline(lines[i++].replace(/^&gt;\s?/, ''))); out.push('<blockquote>' + it.join('<br>') + '</blockquote>'); continue; }
+      if (!l.trim()) { i++; continue; }
+      const p = []; while (i < lines.length && lines[i].trim() && !/^(```|#{1,3}\s|\s*[-*•]\s|\s*\d+[.)]\s|&gt;)/.test(lines[i])) p.push(inline(lines[i++]));
+      out.push('<p>' + p.join('<br>') + '</p>');
+    }
+    return out.join('');
+  }
+
+  function addUser(text) {
+    const d = document.createElement('div'); d.className = 'msg user';
+    const b = document.createElement('div'); b.className = 'bubble'; b.textContent = text; d.appendChild(b);
+    list.appendChild(d);
+  }
+  function addAssistant(text, error) {
+    const d = document.createElement('div'); d.className = 'msg assistant';
+    d.innerHTML = '<div class="body"></div><div class="tools"><button data-a="copy">Copier</button><button data-a="retry">Réessayer</button></div>';
+    const body = d.querySelector('.body');
+    body.innerHTML = text === null ? '<span class="thinking"><i></i><i></i><i></i></span>' : error ? '<p class="error">' + esc(text) + '</p>' : md(text);
+    d.raw = text || '';
+    d.querySelector('[data-a=copy]').onclick = () => navigator.clipboard.writeText(d.raw);
+    d.querySelector('[data-a=retry]').onclick = () => ask(null, true);
+    list.appendChild(d); return d;
+  }
+  function empty() {
+    const chips = hasPage ? ['Résume cette page', 'Quels sont les points clés ?', 'Explique-moi simplement'] : ['Explique-moi un concept', 'Aide-moi à écrire un message', 'Donne-moi des idées'];
+    list.innerHTML = `<div class="empty"><div class="logo">✦</div><h2>${hasPage ? 'Que veux-tu savoir sur cette page ?' : 'Que puis-je faire pour toi ?'}</h2>
+      <div>${hasPage ? 'Le texte de la page est envoyé à l’IA réglée dans Héon.' : 'Ta question part vers l’IA réglée dans Héon (Réglages › IA).'}</div>
+      <div class="chips">${chips.map((t) => `<button>${t}</button>`).join('')}</div></div>`;
+    list.querySelectorAll('.chips button').forEach((b) => (b.onclick = () => ask(b.textContent)));
+  }
+  const scroll = () => window.scrollTo({ top: document.body.scrollHeight });
+  function setBusy(b) { busy = b; send.textContent = b ? '■' : '↑'; send.title = b ? 'Arrêter' : 'Envoyer (↩)'; send.disabled = !b && !input.value.trim(); }
+
+  async function ask(text, retry) {
+    if (busy) return;
+    if (list.querySelector('.empty')) list.innerHTML = '';
+    if (retry) { const last = list.querySelector('.msg.assistant:last-child'); if (last) last.remove(); }
+    else if (text) { addUser(text); if (document.title === 'IA') document.title = text.slice(0, 60); }
+    const a = addAssistant(null), body = a.querySelector('.body'); scroll(); setBusy(true);
+    controller = new AbortController();
+    let acc = '';
+    try {
+      const q = new URLSearchParams({ text: text || '', retry: retry ? '1' : '' });
+      const r = await fetch('heon-ai://chat/api/send/' + id + '?' + q, { signal: controller.signal });
+      const reader = r.body.getReader(), dec = new TextDecoder();
+      body.classList.add('cursor');
+      for (;;) {
+        const { value, done } = await reader.read(); if (done) break;
+        acc += dec.decode(value, { stream: true });
+        if (acc.startsWith('\u0000')) continue;
+        body.innerHTML = md(acc); a.raw = acc;
+        if (window.innerHeight + window.scrollY > document.body.scrollHeight - 200) scroll();
+      }
+      body.classList.remove('cursor');
+      if (acc.startsWith('\u0000')) { body.innerHTML = '<p class="error">' + esc(acc.slice(1)) + '</p>'; a.raw = acc.slice(1); }
+      else if (!acc.trim()) body.innerHTML = '<p class="error">Réponse vide.</p>';
+    } catch (e) {
+      body.classList.remove('cursor');
+      if (e.name !== 'AbortError') body.innerHTML = '<p class="error">' + esc(e.message || e) + '</p>';
+      else if (!acc) a.remove();
+    }
+    setBusy(false); controller = null; input.focus();
+  }
+
+  send.onclick = () => {
+    if (busy) { if (controller) controller.abort(); fetch('heon-ai://chat/api/stop/' + id).catch(() => {}); return; }
+    const t = input.value.trim(); if (!t) return;
+    input.value = ''; grow(); ask(t);
+  };
+  input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send.onclick(); } });
+  function grow() { input.style.height = 'auto'; input.style.height = Math.min(200, input.scrollHeight) + 'px'; send.disabled = !busy && !input.value.trim(); }
+  input.addEventListener('input', grow);
+  $('#new').onclick = () => { location.href = 'heon-ai://chat/new'; };
+
+  // historique ; une question posée depuis ⌘T (sans réponse encore) part toute seule
+  fetch('heon-ai://chat/api/history/' + id).then((r) => r.json()).then((h) => {
+    $('#model').textContent = h.model || '';
+    if (h.title) document.title = h.title;
+    if (h.page) {
+      hasPage = true;
+      $('#page').innerHTML = '<div class="page-chip">📄 <b></b><span></span></div>';
+      $('#page b').textContent = h.page.title || h.page.url;
+      $('#page span').textContent = h.page.host || '';
+      input.placeholder = 'Pose une question sur cette page…';
+    }
+    const msgs = h.messages || [];
+    if (!msgs.length) empty();
+    for (const m of msgs) m.role === 'user' ? addUser(m.content) : addAssistant(m.content, m.error);
+    scroll();
+    if (msgs.length && msgs[msgs.length - 1].role === 'user') ask(null, false);
+  }).catch(() => empty());
+})();
+</script>
+</body>
+</html>

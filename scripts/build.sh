@@ -33,7 +33,7 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN/Heon" "$APP/Contents/MacOS/Heon"
 cp "$BIN/heon-cli" "$APP/Contents/Resources/heon"
-cp Resources/page.js Resources/Readability.js Resources/site-rules.json Resources/Heon.sdef "$APP/Contents/Resources/"
+cp Resources/page.js Resources/Readability.js Resources/site-rules.json Resources/Heon.sdef Resources/ai.html "$APP/Contents/Resources/"
 [[ -f Resources/en.json ]] && cp Resources/en.json "$APP/Contents/Resources/"
 
 # icône

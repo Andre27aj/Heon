@@ -699,43 +699,26 @@ final class AI {
         return (r as? String) ?? ""
     }
 
-    /// « Demander à la page » : résumé (sans question) ou réponse à une question.
+    /// « Demander à la page » : une conversation dans un onglet, à côté de la page, avec son texte.
+    /// Sans question : résumé de la page.
     func askPage(_ q: String?, in c: BrowserWindowController) {
-        guard let v = c.activeWebView else { return }
-        c.model.aiPanel = ""
-        c.model.aiBusy = true
-        let req = UUID(); c.model.aiRequest = req
+        guard let v = c.activeWebView, let from = c.activeTab else { return }
         Task { @MainActor in
             let text = await pageText(v)
-            let question = q?.nilIfEmpty ?? T("Résume cette page en quelques points clés.")
-            let lang = I18n.lang == "en" ? "English" : "French"
-            do {
-                let a = try await complete(system: "You help the user understand the web page they are reading. Answer in \(lang), concisely, using Markdown bullet points when useful. Base your answer only on the page text; say so if the page doesn't contain the answer.",
-                                           user: "Page title: \(v.title ?? "")\nURL: \(v.url?.absoluteString ?? "")\n\n<page>\n\(text)\n</page>\n\n\(question)")
-                guard c.model.aiRequest == req else { return } // fermé ou remplacé entre-temps
-                c.model.aiPanel = a
-            } catch {
-                guard c.model.aiRequest == req else { return }
-                c.model.aiPanel = "⚠️ " + error.localizedDescription
-            }
-            c.model.aiBusy = false
+            let url = v.url?.absoluteString ?? ""
+            let page = AIChatPage(title: v.title ?? "", url: url, host: URLs.hostOf(url), text: text)
+            let chat = AIChats.create(question: q?.nilIfEmpty ?? T("Résume cette page en quelques points clés."), page: page, privateMode: v.privateMode)
+            let id = Store.shared.createTab(url: AIChats.url(chat.id), title: chat.title, spaceId: c.model.spaceId, after: from)
+            c.select(id)
         }
     }
 
-    /// Question libre depuis ⌘T.
+    /// Question libre depuis ⌘T : une conversation dans un nouvel onglet ; la réponse s'écrit au fil de l'eau.
     func ask(_ q: String, in c: BrowserWindowController) {
-        c.model.aiPanel = ""
-        c.model.aiBusy = true
-        c.model.aiQuestion = q
-        let req = UUID(); c.model.aiRequest = req
-        Task { @MainActor in
-            let out: String
-            do { out = try await complete(system: "You are a helpful assistant inside a web browser. Answer in the user's language, concisely, in Markdown.", user: q) }
-            catch { out = "⚠️ " + error.localizedDescription }
-            guard c.model.aiRequest == req else { return } // fermé ou remplacé entre-temps
-            c.model.aiPanel = out
-            c.model.aiBusy = false
-        }
+        let priv = c.space?.isPrivate ?? false
+        let chat = AIChats.create(question: q, page: nil, privateMode: priv)
+        let id = Store.shared.createTab(url: AIChats.url(chat.id), title: chat.title, spaceId: c.model.spaceId, after: c.activeTab)
+        c.select(id)
     }
 
     private func todayList(_ spaceId: String) -> [(String, String, String)] {

@@ -345,23 +345,9 @@ final class Peek: NSPanel, WKNavigationDelegate {
         webView.uiDelegate = WebEngine.shared
         webView.navigationDelegate = self
         webView.allowsBackForwardNavigationGestures = true
-        let bar = NSHostingView(rootView: PeekBar(peek: self))
-        let root = NSView()
-        root.wantsLayer = true
-        root.layer?.cornerRadius = 12
-        root.layer?.masksToBounds = true
-        contentView = root
-        root.addSubview(webView)
-        root.addSubview(bar)
-        webView.translatesAutoresizingMaskIntoConstraints = false
-        bar.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            bar.topAnchor.constraint(equalTo: root.topAnchor), bar.leadingAnchor.constraint(equalTo: root.leadingAnchor),
-            bar.trailingAnchor.constraint(equalTo: root.trailingAnchor), bar.heightAnchor.constraint(equalToConstant: 34),
-            webView.topAnchor.constraint(equalTo: bar.bottomAnchor), webView.leadingAnchor.constraint(equalTo: root.leadingAnchor),
-            webView.trailingAnchor.constraint(equalTo: root.trailingAnchor), webView.bottomAnchor.constraint(equalTo: root.bottomAnchor),
-        ])
+        mini = MiniChrome.install(in: self, webView: webView, spaceId: owner.model.spaceId, primary: T("Ouvrir en onglet")) { [weak self] in self?.keep() }
     }
+    private var mini: MiniState?
     override func cancelOperation(_ sender: Any?) { close() }
     override func keyDown(with e: NSEvent) {
         if e.keyCode == 36, e.modifierFlags.contains(.command) { keep() } else { super.keyDown(with: e) }
@@ -393,25 +379,11 @@ final class Peek: NSPanel, WKNavigationDelegate {
     }
 }
 
-struct PeekBar: View {
-    let peek: Peek
-    var body: some View {
-        HStack {
-            Spacer().frame(width: 60)
-            Text(peek.webView.url?.host ?? "").font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
-            Spacer()
-            Button(T("Ouvrir en onglet  ⌘O")) { peek.keep() }.controlSize(.small).keyboardShortcut(.return, modifiers: .command)
-        }
-        .padding(.horizontal, 10)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(.bar)
-    }
-}
-
 // MARK: - Little Héon : un lien venu d'une autre app s'ouvre dans une petite fenêtre rapide
 final class LittleWindow: NSPanel {
     let webView: HeonWebView
     static var all: [LittleWindow] = []
+    private var mini: MiniState?
 
     init(url: URL) {
         let cfg = WebEngine.shared.makeConfiguration(spaceId: Store.shared.state.activeSpaceId, hold: false)
@@ -423,18 +395,11 @@ final class LittleWindow: NSPanel {
         level = .floating
         webView.uiDelegate = WebEngine.shared
         webView.allowsBackForwardNavigationGestures = true
-        let bar = NSHostingView(rootView: LittleBar(win: self))
-        let root = NSView()
-        contentView = root
-        root.addSubview(webView); root.addSubview(bar)
-        webView.translatesAutoresizingMaskIntoConstraints = false
-        bar.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            bar.topAnchor.constraint(equalTo: root.topAnchor), bar.leadingAnchor.constraint(equalTo: root.leadingAnchor),
-            bar.trailingAnchor.constraint(equalTo: root.trailingAnchor), bar.heightAnchor.constraint(equalToConstant: 36),
-            webView.topAnchor.constraint(equalTo: bar.bottomAnchor), webView.leadingAnchor.constraint(equalTo: root.leadingAnchor),
-            webView.trailingAnchor.constraint(equalTo: root.trailingAnchor), webView.bottomAnchor.constraint(equalTo: root.bottomAnchor),
-        ])
+        let spaces = Store.shared.state.spaces.filter { !$0.isPrivate }
+        let others: [(String, () -> Void)] = spaces.count > 1 ? spaces.map { sp in
+            ((sp.emoji.isEmpty ? "" : sp.emoji + "  ") + sp.name, { [weak self] in self?.openInHeon(spaceId: sp.id) })
+        } : []
+        mini = MiniChrome.install(in: self, webView: webView, spaceId: nil, primary: T("Ouvrir dans Héon"), menu: others) { [weak self] in self?.openInHeon(spaceId: nil) }
         webView.load(URLRequest(url: url))
         center()
     }
@@ -469,26 +434,6 @@ enum Little {
         if let last = LittleWindow.all.dropLast().last { w.setFrameOrigin(NSPoint(x: last.frame.minX + 24, y: last.frame.minY - 24)) }
         w.makeKeyAndOrderFront(nil)
         NSApp.activate()
-    }
-}
-
-struct LittleBar: View {
-    let win: LittleWindow
-    var body: some View {
-        HStack(spacing: 8) {
-            Spacer().frame(width: 62)
-            Text(win.webView.url?.host ?? "").font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary).lineLimit(1)
-            Spacer()
-            Menu {
-                ForEach(Store.shared.state.spaces.filter { !$0.isPrivate }) { sp in
-                    Button((sp.emoji.isEmpty ? "" : sp.emoji + " ") + sp.name) { win.openInHeon(spaceId: sp.id) }
-                }
-            } label: { Text(T("Ouvrir dans Héon  ⌘O")) } primaryAction: { win.openInHeon(spaceId: nil) }
-                .menuStyle(.borderedButton).fixedSize().controlSize(.small)
-        }
-        .padding(.horizontal, 10)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(.bar)
     }
 }
 
@@ -532,5 +477,149 @@ final class Prerender {
         let host = URLs.hostOf(url)
         guard !host.isEmpty else { return false }
         return Store.shared.history.lazy.filter { URLs.hostOf($0.url) == host }.reduce(0) { $0 + $1.visits } >= 3
+    }
+}
+
+// MARK: - Habillage commun de Peek et Little Héon : comme la fenêtre principale (fond teinté par l'espace,
+// page dans une carte arrondie, barre avec navigation, site sécurisé, bouton « Ouvrir dans Héon » en pastille)
+@Observable
+final class MiniState {
+    var host = ""
+    var title = ""
+    var secure = true
+    var canBack = false
+    var canForward = false
+    var loading = false
+    var progress = 0.0
+    @ObservationIgnored var observers: [NSKeyValueObservation] = []
+    init(_ v: WKWebView) {
+        let upd: (WKWebView) -> Void = { [weak self] w in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.host = (w.url?.host ?? "").replacingOccurrences(of: "www.", with: "")
+                self.title = w.title ?? ""
+                self.secure = w.url?.scheme != "http"
+                self.canBack = w.canGoBack; self.canForward = w.canGoForward
+                self.loading = w.isLoading; self.progress = w.estimatedProgress
+            }
+        }
+        observers = [v.observe(\.url) { w, _ in upd(w) }, v.observe(\.title) { w, _ in upd(w) },
+                     v.observe(\.canGoBack) { w, _ in upd(w) }, v.observe(\.isLoading) { w, _ in upd(w) },
+                     v.observe(\.estimatedProgress) { w, _ in upd(w) }]
+        upd(v)
+    }
+}
+
+enum MiniChrome {
+    /// Monte la page et la barre dans `window` ; renvoie l'état observé de la page.
+    @discardableResult
+    static func install(in window: NSWindow, webView: WKWebView, spaceId: String?, primary: String, menu: [(String, () -> Void)] = [],
+                        action: @escaping () -> Void) -> MiniState {
+        let sp = spaceId.flatMap { Store.shared.space($0) } ?? Store.shared.space(Store.shared.state.activeSpaceId)
+        let theme = SpaceTheme.of(sp)
+        let state = MiniState(webView)
+        let root = NSView()
+        root.wantsLayer = true
+        let back = NSHostingView(rootView: MiniBackdrop(color: sp?.color ?? "#B9A9F0", dark: theme.dark))
+        let bar = NSHostingView(rootView: MiniBar(state: state, theme: theme, webView: webView, primary: primary, menu: menu, action: action))
+        let card = NSView()
+        card.wantsLayer = true
+        card.layer?.cornerRadius = 10
+        card.layer?.masksToBounds = true
+        card.layer?.borderWidth = 0.5
+        card.layer?.borderColor = NSColor.black.withAlphaComponent(0.16).cgColor
+        card.layer?.backgroundColor = NSColor.white.cgColor
+        window.contentView = root
+        for v in [back, bar, card] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; root.addSubview(v) }
+        webView.translatesAutoresizingMaskIntoConstraints = false
+        card.addSubview(webView)
+        let g: CGFloat = 6
+        NSLayoutConstraint.activate([
+            back.topAnchor.constraint(equalTo: root.topAnchor), back.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+            back.leadingAnchor.constraint(equalTo: root.leadingAnchor), back.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            bar.topAnchor.constraint(equalTo: root.topAnchor), bar.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            bar.trailingAnchor.constraint(equalTo: root.trailingAnchor), bar.heightAnchor.constraint(equalToConstant: 36),
+            card.topAnchor.constraint(equalTo: bar.bottomAnchor), card.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: g),
+            card.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -g), card.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -g),
+            webView.topAnchor.constraint(equalTo: card.topAnchor), webView.bottomAnchor.constraint(equalTo: card.bottomAnchor),
+            webView.leadingAnchor.constraint(equalTo: card.leadingAnchor), webView.trailingAnchor.constraint(equalTo: card.trailingAnchor),
+        ])
+        window.isOpaque = false
+        window.backgroundColor = .clear
+        window.titlebarAppearsTransparent = true
+        window.titleVisibility = .hidden
+        window.isMovableByWindowBackground = true
+        return state
+    }
+}
+
+struct MiniBackdrop: View {
+    let color: String
+    let dark: Bool
+    var body: some View {
+        ZStack {
+            VisualEffect(material: .sidebar)
+            Color(nsColor: NSColor(hex: color)).opacity(dark ? 0.35 : 0.55)
+        }
+        .ignoresSafeArea()
+    }
+}
+
+struct MiniBar: View {
+    let state: MiniState
+    let theme: SpaceTheme
+    let webView: WKWebView
+    let primary: String
+    let menu: [(String, () -> Void)]
+    let action: () -> Void
+    @State private var hoverPrimary = false
+    var body: some View {
+        HStack(spacing: 4) {
+            Spacer().frame(width: 70)
+            ToolButton(icon: "chevron.left", help: T("Précédent"), enabled: state.canBack, theme: theme) { webView.goBack() }
+            ToolButton(icon: "chevron.right", help: T("Suivant"), enabled: state.canForward, theme: theme) { webView.goForward() }
+            ToolButton(icon: state.loading ? "xmark" : "arrow.clockwise", help: T("Recharger"), theme: theme) { if state.loading { webView.stopLoading() } else { _ = webView.reload() } }
+            HStack(spacing: 6) {
+                Image(systemName: state.secure ? "lock.fill" : "exclamationmark.triangle.fill").font(.system(size: 10))
+                    .foregroundStyle(state.secure ? theme.dim : Color.orange)
+                Text(state.host).fontWeight(.medium).foregroundStyle(theme.text).lineLimit(1).layoutPriority(2)
+                if !state.title.isEmpty { Text(state.title).foregroundStyle(theme.dim).lineLimit(1).truncationMode(.tail) }
+            }
+            .font(.system(size: 12.5))
+            .padding(.horizontal, 10).frame(height: 28)
+            .background(RoundedRectangle(cornerRadius: 8).fill(theme.hover))
+            .overlay(alignment: .bottomLeading) {
+                if state.loading {
+                    GeometryReader { g in Capsule().fill(theme.focus).frame(width: g.size.width * max(0.08, state.progress), height: 2) }
+                        .frame(height: 2).padding(.horizontal, 6).transition(.opacity)
+                }
+            }
+            .padding(.horizontal, 6)
+            Spacer(minLength: 4)
+            Button(action: action) {
+                HStack(spacing: 6) {
+                    Image(systemName: "arrow.up.forward.square").font(.system(size: 11.5, weight: .semibold))
+                    Text(primary).font(.system(size: 12, weight: .semibold))
+                    Text("⌘O").font(.system(size: 11)).foregroundStyle(theme.dim)
+                }
+                .foregroundStyle(theme.text)
+                .padding(.horizontal, 12).frame(height: 28)
+                .background(Capsule().fill(hoverPrimary ? theme.active : theme.hover))
+                .overlay(Capsule().strokeBorder(theme.line))
+                .contentShape(Capsule())
+            }
+            .buttonStyle(.plain).focusable(false)
+            .onHover { h in withAnimation(.easeOut(duration: 0.12)) { hoverPrimary = h } }
+            .contextMenu { ForEach(Array(menu.enumerated()), id: \.offset) { _, m in Button(m.0) { m.1() } } }
+            if !menu.isEmpty {
+                Menu { ForEach(Array(menu.enumerated()), id: \.offset) { _, m in Button(m.0) { m.1() } } } label: { Image(systemName: "chevron.down") }
+                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().foregroundStyle(theme.dim)
+                    .help(T("Ouvrir dans un autre espace"))
+            }
+        }
+        .padding(.trailing, 8)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .ignoresSafeArea()
+        .environment(\.colorScheme, theme.dark ? .dark : .light)
     }
 }

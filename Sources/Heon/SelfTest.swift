@@ -409,16 +409,24 @@ enum SelfTest {
             s.mutate { $0.settings.aiEnabled = true; $0.settings.aiProvider = "local"; $0.settings.aiLocalApp = "ollama" }
             let local = (try? await AI.shared.complete(system: "Answer with exactly one word.", user: "Reply with the word pong.")) ?? "(erreur)"
             soft(local.lowercased().contains("pong"), "IA locale (Ollama) répond", local)
-            // « Demander à l'IA » (⌘T) : la réponse s'affiche dans le panneau ; fermé pendant le calcul, il ne revient pas
-            AppDelegate.shared.askAI("Réponds seulement : bonjour")
-            for _ in 0..<120 where c.model.aiBusy { await wait(0.5) }
-            let shownAnswer = c.model.aiPanel ?? ""
-            check(!shownAnswer.isEmpty && !shownAnswer.hasPrefix("⚠️"), "« Demander à l’IA » affiche une réponse", shownAnswer)
-            c.model.aiPanel = nil
-            AppDelegate.shared.askAI("Réponds seulement : salut")
-            c.model.aiPanel = nil; c.model.aiBusy = false; c.model.aiRequest = nil; c.model.aiQuestion = nil   // bouton fermer
-            await wait(8)
-            check(c.model.aiPanel == nil && !c.model.aiBusy, "panneau de l’IA fermé pendant la réponse : il ne revient pas", c.model.aiPanel ?? "")
+            // « Demander à l'IA » (⌘T) : une conversation dans un onglet heon-ai://, la réponse s'écrit au fil de l'eau
+            AppDelegate.shared.askAI("Donne 3 conseils courts pour bien dormir, en liste")
+            await wait(0.5)
+            let aiTab = c.activeTab ?? ""
+            let aiURL = s.tab(aiTab)?.url ?? ""
+            var aiText = "", firstAt = -1.0
+            for k in 0..<120 {
+                await wait(0.25)
+                let r = (try? await c.activeWebView?.evaluateJavaScript("(() => { const b = document.querySelector('.msg.assistant .body'); return b ? (b.classList.contains('cursor') ? 'EN COURS:' : 'FINI:') + b.innerText : '' })()", in: nil, contentWorld: .page)) as? String ?? ""
+                if firstAt < 0, r.count > 9, !r.hasSuffix(":") { firstAt = Double(k) * 0.25 }
+                if r.hasPrefix("FINI:") { aiText = String(r.dropFirst(5)); break }
+            }
+            check(aiURL.hasPrefix("heon-ai://chat/") && !aiText.isEmpty && !aiText.contains("⚠️") && AIChats.get(String(aiURL.dropFirst(15)))?.messages.count == 2,
+                  "« Demander à l’IA » : conversation dans un onglet, réponse en flux", "url=\(aiURL) texte=\(aiText.prefix(60)) 1er mot après \(firstAt) s")
+            // un site ne peut pas parler à l'IA de Héon
+            let leak = (try? await v.callAsyncJavaScript("try { const r = await fetch('heon-ai://chat/api/history/x'); return 'lu ' + r.status } catch (e) { return 'bloqué' }", contentWorld: .page)) as? String ?? "bloqué"
+            check(!leak.hasPrefix("lu 200"), "un site ne peut pas lire les conversations avec l’IA", leak)
+            c.close(aiTab)
             s.mutate { $0.settings.aiEnabled = keep.0; $0.settings.aiProvider = keep.1; $0.settings.aiLocalApp = keep.2 }
         }
 
