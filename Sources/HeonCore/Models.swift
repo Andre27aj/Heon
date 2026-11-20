@@ -134,16 +134,18 @@ public struct Space: Codable, Equatable, Identifiable, Hashable {
     public var today: [String]
     public var isolated: Bool      // profil séparé (cookies, comptes)
     public var isPrivate: Bool     // espace privé (jamais enregistré)
+    public var notes: String = ""  // carnet de l'espace (barre latérale)
     public init(name: String, emoji: String = "", color: String = "#B9A9F0") {
         id = uid("s_"); self.name = name; self.emoji = emoji; self.color = color
         look = Look(); pinned = []; today = []; isolated = false; isPrivate = false
     }
-    enum K: String, CodingKey { case id, name, emoji, color, look, pinned, today, isolated, `private` }
+    enum K: String, CodingKey { case id, name, emoji, color, look, pinned, today, isolated, `private`, notes }
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: K.self)
         id = c.v(.id, uid("s_")); name = c.v(.name, "Espace"); emoji = c.v(.emoji, ""); color = c.v(.color, "#B9A9F0")
         look = c.v(.look, Look()); pinned = (c.o(.pinned) as Lossy<Node>?)?.items ?? []
         today = c.v(.today, [String]()); isolated = c.v(.isolated, false); isPrivate = c.v(.private, false)
+        notes = c.v(.notes, "")
     }
     public func encode(to e: Encoder) throws {
         var c = e.container(keyedBy: K.self)
@@ -152,6 +154,7 @@ public struct Space: Codable, Equatable, Identifiable, Hashable {
         try c.encode(today, forKey: .today)
         if isolated { try c.encode(true, forKey: .isolated) }
         if isPrivate { try c.encode(true, forKey: .private) }
+        if !notes.isEmpty { try c.encode(notes, forKey: .notes) }
     }
 }
 

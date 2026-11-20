@@ -373,4 +373,24 @@ final class CoreTests: XCTestCase {
         s.moveTabs([t[2], t[0]], to: Target(zone: .pinned, spaceId: sp, index: 1))
         XCTAssertEqual(tabIds(in: s.spaces[0].pinned), [t[1], t[2], t[0], t[3]])
     }
+
+    func testQuickAnswer() {
+        func r(_ q: String) -> String? { QuickAnswer.answer(q, rates: ["USD": 1.08, "GBP": 0.85], now: Date(timeIntervalSince1970: 1_795_200_000))?.result }
+        XCTAssertEqual(r("15% de 240"), "36")
+        XCTAssertEqual(r("240 + 10%"), "264")
+        XCTAssertEqual(r("(12+3)*4"), "60")
+        XCTAssertEqual(r("2^10"), "1024")
+        XCTAssertEqual(r("10 / 4"), "2,5")
+        XCTAssertEqual(r("3 km en miles"), "1,864114 mi")
+        XCTAssertEqual(r("100 °C en F"), "212 °F")
+        XCTAssertEqual(r("5 kg en lb"), "11,023113 lb")
+        XCTAssertEqual(r("108 USD en EUR")?.replacingOccurrences(of: "\u{a0}", with: " ").replacingOccurrences(of: "\u{202f}", with: " "), "100,00 €")
+        XCTAssertEqual(r("14h Tokyo en heure de Paris"), "06:00")
+        XCTAssertEqual(r("23h Paris en Tokyo"), "07:00 (le lendemain)")
+        // pas de faux calcul
+        XCTAssertNil(r("2024"))
+        XCTAssertNil(r("iphone 15"))
+        XCTAssertNil(r("3 km en bananes"))
+        XCTAssertNil(r("météo paris"))
+    }
 }

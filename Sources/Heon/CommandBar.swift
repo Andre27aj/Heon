@@ -254,6 +254,15 @@ struct CommandBar: View {
                                 run: { if m == "split" { ctl?.openBeside(c.url) } else { ctl?.open(c.url) } })
             out = [first] + out.filter { $0.url != c.url }
         }
+        // calcul / conversion : la réponse en premier (Entrée la copie)
+        if m != "edit", let a = QuickAnswer.answer(q, rates: Rates.rates) {
+            out.insert(CmdItem(id: "calc", icon: .symbol("equal.circle.fill"), title: a.result, subtitle: a.detail, badge: T("Copier"), section: nil, run: {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(a.result, forType: .string)
+                ctl?.model.overlay = .none
+                ctl?.model.show(T("Copié : {0}", a.result), seconds: 1.6)
+            }), at: 0)
+        }
         // l'IA juste sous le premier choix (⌘↩ y va directement)
         if AI.shared.available && m == "new" {
             out.insert(CmdItem(id: "ai", icon: .symbol("sparkles"), title: T("Demander à l’IA : {0}", q), badge: "⌘↩", run: { AppDelegate.shared.askAI(q) }), at: min(1, out.count))

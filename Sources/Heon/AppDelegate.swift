@@ -79,6 +79,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WebHost, NSMenuDelegat
         Updater.shared.start()
         NSApp.servicesProvider = self
         offerRestore(Session.start())
+        Rates.refreshIfNeeded()
         // profil autre que Principal : son emoji sur l'icône du Dock
         if let p = Profiles.current { NSApp.dockTile.badgeLabel = p.emoji.isEmpty ? String(p.name.prefix(2)) : p.emoji }
     }
@@ -252,6 +253,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WebHost, NSMenuDelegat
                 self.split(webView.tabId, id)
             } }
             extra.append(.separator())
+        }
+        // carnet de l'espace : le passage sélectionné (avec la source), le lien, ou la page
+        let sel = (info["selection"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if let sid = store.state.spaceOf(webView.tabId), store.space(sid)?.isPrivate == false {
+            let pageURL = webView.url?.absoluteString ?? "", pageTitle = webView.title ?? ""
+            let entry: String? = !sel.isEmpty ? "« \(sel) »\n— \(pageTitle.isEmpty ? pageURL : pageTitle) \(pageURL)"
+                : !link.isEmpty ? (info["text"].flatMap { $0.isEmpty ? nil : $0 + " " } ?? "") + link
+                : pageURL.hasPrefix("http") ? "\(pageTitle) \(pageURL)" : nil
+            if let entry {
+                add(!sel.isEmpty ? T("Ajouter la sélection aux notes") : !link.isEmpty ? T("Ajouter le lien aux notes") : T("Ajouter la page aux notes")) {
+                    self.addToNotes(entry, spaceId: sid)
+                }
+            }
         }
         let host = URLs.hostOf(webView.url?.absoluteString ?? "")
         if !host.isEmpty {
@@ -724,6 +738,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WebHost, NSMenuDelegat
     @objc func openClearData() { Panels.show(.clearData) }
     @objc func openExtensions() { Panels.show(.extensions) }
     @objc func importArc() { Importers.importArc(window: main.window) }
+    @objc func aiFillForm() { AIFill.run(in: main) }
+
+    /// Ajoute un passage / un lien au carnet de l'espace (et l'ouvre dans la barre latérale).
+    func addToNotes(_ text: String, spaceId: String) {
+        store.mutate { s in
+            guard let i = s.spaceIndex(spaceId) else { return }
+            let cur = s.spaces[i].notes.trimmingCharacters(in: .whitespacesAndNewlines)
+            s.spaces[i].notes = cur.isEmpty ? text : cur + "\n\n" + text
+        }
+        for c in windows where c.model.spaceId == spaceId { c.model.notesOpen = true }
+        focused?.model.show(T("Ajouté aux notes"), seconds: 1.6)
+    }
 
     // MARK: profils
     func profilesMenu() -> NSMenuItem {
@@ -1116,6 +1142,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WebHost, NSMenuDelegat
             sub(T("Remplissage automatique"), [
                 item(T("Mots de passe…"), "Alt+CmdOrCtrl+P", "passwords", #selector(openPasswords)),
                 item(T("Adresses et cartes…"), nil, "autofill", #selector(openAutofill)),
+                sep(),
+                item(T("Remplir le formulaire avec l’IA…"), "Alt+CmdOrCtrl+I", "ai-fill", #selector(aiFillForm)),
             ]),
             sub(T("Orthographe et grammaire"), [
                 plain(T("Afficher l’orthographe et la grammaire"), #selector(NSText.showGuessPanel(_:)), ":"),
@@ -1275,6 +1303,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WebHost, NSMenuDelegat
                     if let n = AppDelegate.prompt(T("Nom de l’onglet"), value: self.store.label(id)) { self.store.mutate { $0.tabs[id]?.customTitle = n.isEmpty ? nil : n } }
                 },
                 a("find", "magnifyingglass", T("Rechercher dans la page"), "⌘F") { self.find() },
+                a("ai-fill", "wand.and.stars", T("Remplir le formulaire avec l’IA"), "⌥⌘I") { self.aiFillForm() },
                 a("save-page", "square.and.arrow.down", T("Enregistrer la page sous…"), "⇧⌘S") { self.savePage() },
                 a("print", "printer", T("Imprimer"), "⌘P") { self.print() },
             ]

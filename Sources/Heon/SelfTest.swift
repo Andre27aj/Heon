@@ -376,6 +376,13 @@ enum SelfTest {
         check(dirOK && inMain == 0 && !Profiles.all.contains(prof) && !FileManager.default.fileExists(atPath: Profiles.dataDir(prof.id).path),
               "profils : dossier et connexions séparés, suppression", "dossier=\(dirOK) cookie dans Principal=\(inMain)")
 
+        // 13a-4j. Notes de l'espace : un passage ajouté depuis une page
+        let noteSpace = c.model.spaceId
+        AppDelegate.shared.addToNotes("« passage test » — https://exemple.test", spaceId: noteSpace)
+        check(s.space(noteSpace)?.notes.contains("passage test") == true && c.model.notesOpen, "notes de l’espace", s.space(noteSpace)?.notes ?? "")
+        s.mutate { st in if let i = st.spaceIndex(noteSpace) { st.spaces[i].notes = "" } }
+        c.model.notesOpen = false
+
         // 13a-4c. ⌫ dans une page sans champ (jeu type Tusmo) : on reste sur la page, pas de retour en arrière
         c.open(page("<title>bk1</title>x")); await wait(0.6)
         if let bv = c.activeWebView {
@@ -479,6 +486,17 @@ enum SelfTest {
             // un site ne peut pas parler à l'IA de Héon
             let leak = (try? await v.callAsyncJavaScript("try { const r = await fetch('heon-ai://chat/api/history/x'); return 'lu ' + r.status } catch (e) { return 'bloqué' }", contentWorld: .page)) as? String ?? "bloqué"
             check(!leak.hasPrefix("lu 200"), "un site ne peut pas lire les conversations avec l’IA", leak)
+            // formulaire rempli par l'IA à partir d'un texte (jamais le mot de passe)
+            v.loadHTMLString("<title>form</title><form><label>Prénom <input name=prenom></label><label>Nom <input name=nom></label><label>Ville <input name=ville></label><label>Pays <select name=pays><option>France</option><option>Portugal</option><option>Canada</option></select></label><label>Mot de passe <input type=password name=pw></label></form>", baseURL: URL(string: "https://heon.test/form"))
+            await wait(1)
+            let fields = (try? await v.evaluateJavaScript(AIFill.collectJS, in: nil, contentWorld: WebEngine.shared.world)) as? [[String: Any]] ?? []
+            var filled = ""
+            if let vals = try? await AIFill.ask(fields: fields, text: "Bonjour, je m'appelle Marie Dupont, j'habite à Lisbonne au Portugal.", page: "form") {
+                _ = try? await v.evaluateJavaScript(AIFill.fillJS(vals), in: nil, contentWorld: WebEngine.shared.world)
+                filled = (try? await v.evaluateJavaScript("[...document.querySelectorAll('input,select')].map(e => e.value).join('|')", in: nil, contentWorld: .page)) as? String ?? ""
+            }
+            check(fields.count == 4 && filled.contains("Marie") && filled.contains("Dupont") && filled.contains("Portugal") && filled.hasSuffix("|"),
+                  "formulaire rempli par l’IA (sans le mot de passe)", "champs=\(fields.count) valeurs=\(filled)")
             c.close(aiTab)
             s.mutate { $0.settings.aiEnabled = keep.0; $0.settings.aiProvider = keep.1; $0.settings.aiLocalApp = keep.2 }
         }

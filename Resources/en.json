@@ -740,5 +740,21 @@
  "IA · {0}": "AI · {0}",
  "Nouvelle conversation": "New conversation",
  "Fermer (Échap)": "Close (Esc)",
- "Ouvrir dans un autre espace": "Open in another space"
+ "Ouvrir dans un autre espace": "Open in another space",
+ "Notes": "Notes",
+ "Écris ici, ou glisse un lien ou un texte…": "Write here, or drop a link or text…",
+ "Ajouter la sélection aux notes": "Add selection to notes",
+ "Ajouter le lien aux notes": "Add link to notes",
+ "Ajouter la page aux notes": "Add page to notes",
+ "Ajouté aux notes": "Added to notes",
+ "Copié : {0}": "Copied: {0}",
+ "Remplir le formulaire avec l’IA…": "Fill form with AI…",
+ "Remplir le formulaire avec l’IA": "Fill form with AI",
+ "Remplir": "Fill",
+ "Active une IA dans Réglages › IA pour remplir les formulaires": "Turn on an AI in Settings › AI to fill forms",
+ "Aucun champ à remplir sur cette page": "No fields to fill on this page",
+ "Colle le texte qui contient les informations (mail, document, fiche…). L’IA remplit les {0} champs qu’elle peut ; rien n’est envoyé, tu vérifies avant. Jamais les mots de passe ni les cartes.": "Paste the text that contains the information (email, document…). The AI fills the {0} fields it can; nothing is submitted, you check first. Never passwords or cards.",
+ "L’IA remplit le formulaire…": "The AI is filling the form…",
+ "L’IA n’a rien trouvé à remplir": "The AI found nothing to fill",
+ "{0} champs remplis : vérifie avant d’envoyer": "{0} fields filled — check before submitting"
 }

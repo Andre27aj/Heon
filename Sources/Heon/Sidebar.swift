@@ -628,6 +628,7 @@ struct SpaceContent: View {
             NewTabRow(theme: theme)
             TodayList(space: space, theme: theme)
             StashList(space: space, theme: theme)
+            if !space.isPrivate { NotesSection(space: space, theme: theme) }
             Color.clear.frame(height: 60)
                 .contentShape(Rectangle())
                 .background(RoundedRectangle(cornerRadius: 8).fill(hotToday ? theme.hover : .clear))
@@ -670,6 +671,62 @@ struct TodayList: View {
             TabRow(id: id, zone: .today, spaceId: space.id, folderId: nil, index: i, depth: (g?.isEmpty ?? true) ? 0 : 1, theme: theme)
                 .transition(.opacity.combined(with: .move(edge: .top)))
         }
+    }
+}
+
+/// Carnet de l'espace : notes libres ; on y dépose un lien ou un texte (glisser, ou clic droit › Ajouter aux notes).
+struct NotesSection: View {
+    @Environment(Store.self) var store
+    @Environment(WindowModel.self) var model
+    let space: Space
+    let theme: SpaceTheme
+    @State private var hot = false
+    var body: some View {
+        let text = Binding<String>(
+            get: { store.space(space.id)?.notes ?? "" },
+            set: { v in store.mutate { s in if let i = s.spaceIndex(space.id) { s.spaces[i].notes = v } } })
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                Image(systemName: "chevron.right").font(.system(size: 9, weight: .bold)).rotationEffect(.degrees(model.notesOpen ? 90 : 0))
+                Text(T("Notes")).font(.system(size: 11, weight: .semibold))
+                if !model.notesOpen, !text.wrappedValue.isEmpty {
+                    Text(text.wrappedValue.split(separator: "\n").first.map(String.init) ?? "").font(.system(size: 11)).lineLimit(1)
+                }
+                Spacer()
+            }
+            .foregroundStyle(theme.dim)
+            .padding(.horizontal, 10).frame(height: 24)
+            .contentShape(Rectangle())
+            .onTapGesture { withAnimation(.easeOut(duration: 0.15)) { model.notesOpen.toggle() } }
+            if model.notesOpen {
+                ZStack(alignment: .topLeading) {
+                    if text.wrappedValue.isEmpty {
+                        Text(T("Écris ici, ou glisse un lien ou un texte…")).font(.system(size: 12.5)).foregroundStyle(theme.dim)
+                            .padding(.horizontal, 9).padding(.vertical, 8).allowsHitTesting(false)
+                    }
+                    TextEditor(text: text)
+                        .font(.system(size: 12.5))
+                        .scrollContentBackground(.hidden)
+                        .foregroundStyle(theme.text)
+                        .padding(4)
+                }
+                .frame(minHeight: 90, maxHeight: 260)
+                .background(RoundedRectangle(cornerRadius: 9).fill(hot ? theme.active : theme.hover))
+                .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(theme.line))
+                .padding(.horizontal, 6)
+                .onDrop(of: [.url, .text], isTargeted: $hot) { providers in
+                    for p in providers {
+                        _ = p.loadObject(ofClass: NSString.self) { s, _ in
+                            guard var t = (s as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty else { return }
+                            if t.hasPrefix("heon-tab:"), let tab = Store.shared.tab(String(t.dropFirst(9))) { t = "\(tab.title) \(tab.url)" }
+                            DispatchQueue.main.async { AppDelegate.shared.addToNotes(t, spaceId: space.id) }
+                        }
+                    }
+                    return true
+                }
+            }
+        }
+        .padding(.top, 8)
     }
 }
 

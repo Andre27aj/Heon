@@ -43,6 +43,7 @@ final class WindowModel {
     var aiRequest: UUID?             // demande à l'IA en cours (une réponse d'une demande fermée est ignorée)
     var aiQuestion: String?          // question libre (⌘T) : affichée en tête du panneau, sinon « Demander à la page »
     var aiBusy = false
+    var notesOpen = false            // carnet de l'espace déplié dans la barre latérale
     var selection: Set<String> = []  // plusieurs onglets sélectionnés (⌘ clic, ⇧ clic)
     var anchor: String?
     var draggingTab: String?         // onglet en cours de glisser (zone « split view » sur la page)

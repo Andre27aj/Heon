@@ -589,3 +589,23 @@ enum Profiles {
         NSApp.terminate(nil)
     }
 }
+
+// MARK: - Taux de change pour ⌘T (Banque centrale européenne via frankfurter.app, une fois par jour, rien d'envoyé)
+enum Rates {
+    nonisolated(unsafe) private(set) static var rates: [String: Double] = {
+        (JSONFile.readAny("rates.json") as? [String: Any])?["rates"] as? [String: Double] ?? [:]
+    }()
+    static func refreshIfNeeded() {
+        let j = JSONFile.readAny("rates.json") as? [String: Any]
+        let at = j?["at"] as? Double ?? 0
+        guard Date().timeIntervalSince1970 - at > 20 * 3600, let u = URL(string: "https://api.frankfurter.app/latest?from=EUR") else { return }
+        Task {
+            guard let (d, r) = try? await URLSession.shared.data(from: u), (r as? HTTPURLResponse)?.statusCode == 200,
+                  let o = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any], let rs = o["rates"] as? [String: Double] else { return }
+            await MainActor.run {
+                rates = rs
+                JSONFile.writeAny(["at": Date().timeIntervalSince1970, "rates": rs], "rates.json")
+            }
+        }
+    }
+}
