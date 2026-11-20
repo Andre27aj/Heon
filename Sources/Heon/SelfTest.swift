@@ -349,9 +349,18 @@ enum SelfTest {
             for _ in 0..<30 where pv.fullscreenState != .inFullscreen { await wait(0.2) }
             await wait(0.3)
             let inSpace = pv.window?.styleMask.contains(.fullScreen) ?? false, mainHidden = !hw.isVisible
-            _ = try? await pv.evaluateJavaScript("document.exitFullscreen(); 1")
+            // Échap une seule fois, même si la page garde la touche pour elle (YouTube : affiche ses contrôles)
+            _ = try? await pv.evaluateJavaScript("addEventListener('keydown', e => { if (e.key === 'Escape') e.preventDefault() }, true); 1", in: nil, contentWorld: .page)
+            for t: NSEvent.EventType in [.keyDown, .keyUp] {
+                if let e = NSEvent.keyEvent(with: t, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: pv.window?.windowNumber ?? 0,
+                                            context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53) { NSApp.sendEvent(e) }
+            }
+            for _ in 0..<20 where pv.fullscreenState == .inFullscreen { await wait(0.1) }
+            let oneEsc = pv.fullscreenState != .inFullscreen
+            if !oneEsc { _ = try? await pv.evaluateJavaScript("document.exitFullscreen(); 1") }
             for _ in 0..<30 where pv.fullscreenState != .notInFullscreen { await wait(0.2) }
             for _ in 0..<20 where pv.window !== hw { await wait(0.2) }
+            check(oneEsc, "plein écran : un seul Échap suffit (même si la page garde la touche)", "")
             check(inSpace && mainHidden && hw.isVisible && pv.window === hw, "plein écran vidéo : bureau à part, fenêtre masquée puis rendue",
                   "space=\(inSpace) masquée=\(mainHidden) rendue=\(hw.isVisible) état=\(pv.fullscreenState.rawValue) fenêtre=\(pv.window.map { String(describing: type(of: $0)) } ?? "aucune")")
             if let id = c.activeTab { c.close(id) }
