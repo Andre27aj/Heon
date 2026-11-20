@@ -326,7 +326,9 @@ enum SelfTest {
         // 13a-4c. ⌫ dans une page sans champ (jeu type Tusmo) : on reste sur la page, pas de retour en arrière
         c.open(page("<title>bk1</title>x")); await wait(0.6)
         if let bv = c.activeWebView {
-            bv.load(URLRequest(url: URL(string: page("<title>bk2</title><p>jeu</p>"))!)); await wait(0.8)
+            bv.load(URLRequest(url: URL(string: page("<title>bk2</title><p>jeu</p>"))!))
+            // la 2e page doit être affichée avant d'appuyer sur ⌫ (sinon le test échoue sur une machine chargée)
+            for _ in 0..<50 where bv.title != "bk2" || bv.isLoading { await wait(0.1) }
             c.window?.makeFirstResponder(bv)
             for t: NSEvent.EventType in [.keyDown, .keyUp] {
                 if let e = NSEvent.keyEvent(with: t, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: c.window?.windowNumber ?? 0,
