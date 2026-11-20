@@ -30,6 +30,7 @@ const ipcRenderer = (() => {
       lang: G.lang || 'fr',
       mediaHold: !!(window.__HEON_TAB || {}).hold,
       hidden: best(G.hidden, h) || [],
+      ai: !!G.ai,
     });
   };
   Object.defineProperty(window, '__heonEmit', {
@@ -125,6 +126,12 @@ const webFrame = {
     "Lecteur de Drive": "Drive player",
     "Impossible de lire cette vidéo ici. Elle peut être téléchargée.": "This video can’t be played here. You can download it.",
     "Clique sur ce qu’il faut masquer · ↑ élément plus grand · ↓ plus petit · Échap pour annuler": "Click what to hide · ↑ bigger element · ↓ smaller · Esc to cancel",
+    "Expliquer": "Explain",
+    "Traduire": "Translate",
+    "Copier": "Copy",
+    "IA de Héon": "Héon AI",
+    "Active une IA dans Réglages › IA.": "Turn on an AI in Settings › AI.",
+    "Image dans l’image": "Picture in picture",
   };
   let LANG = cfg.lang === 'en' ? 'en' : 'fr';
   ipcRenderer.on('arco-addons:update', (_e, c) => c && c.lang && (LANG = c.lang === 'en' ? 'en' : 'fr'));
@@ -2082,6 +2089,187 @@ const webFrame = {
     ipcRenderer.send('ctx', { link: a && /^https?:/i.test(a.href) ? a.href : '', text: a ? (a.textContent || '').trim().slice(0, 200) : '', image: img ? img.currentSrc || img.src : '', selection: String(getSelection() || '').slice(0, 500) });
   }, true);
   ipcRenderer.send('frame', isTop);
+
+  // =====================================================================
+  // 14. Expliquer / traduire la sélection : un petit bouton près du texte sélectionné, puis une bulle
+  //     dont la réponse (IA réglée dans Héon) s'écrit au fil de l'eau. Jamais dans un champ de saisie.
+  // =====================================================================
+  modules.push(
+    (() => {
+      let on = false, host = null, root = null, pill = null, bubble = null, body = null, tabs = null, cur = null, timer = 0;
+      const css = `
+        :host { all: initial; }
+        .pill { position: fixed; z-index: 2147483646; display: flex; gap: 2px; padding: 3px; border-radius: 10px;
+          background: rgba(28,24,38,.94); box-shadow: 0 6px 22px rgba(0,0,0,.28); font: 12px -apple-system, sans-serif; opacity: 0;
+          transform: translateY(4px); transition: opacity .12s, transform .12s; }
+        .pill.show { opacity: 1; transform: none; }
+        .pill button, .tabs button { border: 0; background: transparent; color: #ece9f4; font: inherit; padding: 5px 9px; border-radius: 7px; cursor: pointer; }
+        .pill button:hover, .tabs button:hover { background: rgba(255,255,255,.12); }
+        .bubble { position: fixed; z-index: 2147483647; width: 360px; max-width: calc(100vw - 24px); border-radius: 14px;
+          background: #faf9fd; color: #1a1625; box-shadow: 0 14px 44px rgba(20,10,50,.28); border: 1px solid #e7e3f0;
+          font: 13.5px/1.55 -apple-system, sans-serif; overflow: hidden; }
+        @media (prefers-color-scheme: dark) { .bubble { background: #1e1b26; color: #ece9f4; border-color: #2b2836; } }
+        .tabs { display: flex; align-items: center; gap: 2px; padding: 6px 6px 0; }
+        .tabs button { color: inherit; opacity: .6; font-size: 12px; }
+        .tabs button.on { opacity: 1; background: rgba(139,124,246,.16); }
+        .tabs .x { margin-left: auto; opacity: .5; }
+        .body { padding: 8px 14px 12px; white-space: pre-wrap; max-height: 300px; overflow: auto; }
+        .body.wait::after { content: "✦"; color: #8b7cf6; animation: b 1s infinite; }
+        @keyframes b { 50% { opacity: .2; } }
+        .foot { display: flex; justify-content: space-between; padding: 0 14px 10px; font-size: 11px; opacity: .55; }
+        .foot button { border: 0; background: none; color: inherit; font: inherit; cursor: pointer; padding: 0; }
+        .err { color: #d9534f; }`;
+      const ensure = () => {
+        if (host && host.isConnected) return;
+        host = mk('heon-explain'); root = host.attachShadow({ mode: 'closed' });
+        root.appendChild(mk('style', { text: css }));
+        (document.body || document.documentElement).appendChild(host);
+      };
+      const hideAll = () => { if (pill) pill.remove(); pill = null; if (bubble) bubble.remove(); bubble = null; cur = null; };
+      const selInfo = () => {
+        const sel = getSelection(); if (!sel || sel.isCollapsed || !sel.rangeCount) return null;
+        const text = String(sel).trim(); if (text.length < 2 || text.length > 1500) return null;
+        const a = sel.anchorNode && (sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement);
+        if (a && (a.closest('input, textarea, [contenteditable=""], [contenteditable="true"]') || a.closest('heon-explain'))) return null;
+        const r = sel.getRangeAt(0).getBoundingClientRect(); if (!r.width && !r.height) return null;
+        const block = a && a.closest('p, li, td, blockquote, article, section, div');
+        return { text, rect: r, context: block ? (block.innerText || '').slice(0, 1200) : '' };
+      };
+      function showPill(info) {
+        ensure(); if (pill) pill.remove();
+        pill = mk('div', { class: 'pill' });
+        const b1 = mk('button', { text: '✦ ' + T('Expliquer') }), b2 = mk('button', { text: T('Traduire') });
+        b1.onmousedown = b2.onmousedown = (e) => { e.preventDefault(); e.stopPropagation(); };
+        b1.onclick = () => ask(info, 'explain'); b2.onclick = () => ask(info, 'translate');
+        pill.append(b1, b2); root.appendChild(pill);
+        const top = info.rect.top > 48 ? info.rect.top - 40 : info.rect.bottom + 8;
+        pill.style.left = Math.max(8, Math.min(innerWidth - 200, info.rect.left + info.rect.width / 2 - 80)) + 'px';
+        pill.style.top = top + 'px';
+        requestAnimationFrame(() => pill && pill.classList.add('show'));
+      }
+      async function ask(info, mode) {
+        if (pill) { pill.remove(); pill = null; }
+        ensure();
+        if (!bubble) {
+          bubble = mk('div', { class: 'bubble' });
+          tabs = mk('div', { class: 'tabs' });
+          const te = mk('button', { text: '✦ ' + T('Expliquer') }), tt = mk('button', { text: T('Traduire') }), x = mk('button', { class: 'x', text: '✕' });
+          te.onclick = () => ask(info, 'explain'); tt.onclick = () => ask(info, 'translate'); x.onclick = hideAll;
+          tabs.append(te, tt, x);
+          body = mk('div', { class: 'body' });
+          const foot = mk('div', { class: 'foot' }), copy = mk('button', { text: T('Copier') });
+          copy.onclick = () => navigator.clipboard.writeText(body.textContent || '');
+          foot.append(mk('span', { text: T('IA de Héon') }), copy);
+          bubble.append(tabs, body, foot); root.appendChild(bubble);
+          const r = info.rect, below = innerHeight - r.bottom > 220;
+          bubble.style.left = Math.max(12, Math.min(innerWidth - 372, r.left)) + 'px';
+          bubble.style.top = (below ? r.bottom + 10 : Math.max(12, r.top - 250)) + 'px';
+        }
+        [...tabs.children].forEach((b, i) => b.classList.toggle('on', i === (mode === 'explain' ? 0 : 1)));
+        const id = Math.random().toString(36).slice(2);
+        cur = id; body.textContent = ''; body.className = 'body wait';
+        const ok = await ipcRenderer.invoke('ai:explain', { id, mode, text: info.text, context: info.context, title: document.title }).catch(() => false);
+        if (!ok && cur === id) { body.className = 'body err'; body.textContent = T('Active une IA dans Réglages › IA.'); }
+      }
+      Object.defineProperty(window, '__heonExplain', { value: (id, delta, done, err) => {
+        if ((window.__HEON || {}).selftest && typeof window.__heonExplainTap === 'function') window.__heonExplainTap(id, delta, done, err);
+        if (id !== cur || !body) return;
+        if (err) { body.className = 'body err'; body.textContent = err; return; }
+        body.textContent += delta.replace(/\*\*/g, '');
+        if (done) body.className = 'body';
+      } });
+      const onUp = (e) => {
+        if (!on || e.button !== 0 || typing(e)) return;
+        if (host && e.composedPath().includes(host)) return;
+        clearTimeout(timer);
+        timer = setTimeout(() => { const i = selInfo(); if (i && !bubble) showPill(i); }, 220);
+      };
+      const onDown = (e) => { if (host && e.composedPath().includes(host)) return; hideAll(); };
+      const onKey = (e) => { if (e.key === 'Escape' && (pill || bubble)) hideAll(); };
+      const onScroll = () => { if (pill) { pill.remove(); pill = null; } };
+      return {
+        apply(c) {
+          const want = !!c.explain && !!c.ai && window === window.top;
+          if (want === on) return;
+          on = want;
+          const m = on ? 'addEventListener' : 'removeEventListener';
+          document[m]('mouseup', onUp, true); document[m]('mousedown', onDown, true);
+          window[m]('keydown', onKey, true); window[m]('scroll', onScroll, { capture: true, passive: true });
+          if (!on) hideAll();
+        },
+      };
+    })()
+  );
+
+  // =====================================================================
+  // 15. Image dans l'image pour toutes les vidéos : un bouton au survol (coin en haut à droite),
+  //     même quand le site l'a désactivée (attribut disablepictureinpicture retiré).
+  // =====================================================================
+  modules.push(
+    (() => {
+      let on = false, host = null, btn = null, target = null, hideT = 0;
+      const css = `:host { all: initial; }
+        button { position: fixed; z-index: 2147483646; display: flex; align-items: center; gap: 6px; border: 0; border-radius: 9px;
+          padding: 6px 10px; background: rgba(20,16,30,.78); color: #fff; font: 12px -apple-system, sans-serif; cursor: pointer;
+          backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); opacity: 0; transition: opacity .15s; }
+        button.show { opacity: 1; } button:hover { background: rgba(139,124,246,.92); }
+        svg { width: 15px; height: 15px; }`;
+      const ensure = () => {
+        const parent = document.fullscreenElement && !(document.fullscreenElement instanceof HTMLVideoElement) ? document.fullscreenElement : document.documentElement;
+        if (host && host.isConnected && host.parentNode === parent) return;
+        if (!host) {
+          host = mk('heon-pip'); const root = host.attachShadow({ mode: 'closed' });
+          root.appendChild(mk('style', { text: css }));
+          btn = mk('button', { title: T('Image dans l’image') });
+          const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); svg.setAttribute('viewBox', '0 0 24 24'); svg.setAttribute('fill', 'none');
+          svg.setAttribute('stroke', 'currentColor'); svg.setAttribute('stroke-width', '2');
+          const r1 = document.createElementNS('http://www.w3.org/2000/svg', 'rect'); [['x', 2], ['y', 4], ['width', 20], ['height', 16], ['rx', 3]].forEach(([k, v]) => r1.setAttribute(k, v));
+          const r2 = document.createElementNS('http://www.w3.org/2000/svg', 'rect'); [['x', 12], ['y', 11], ['width', 8], ['height', 7], ['rx', 1.5]].forEach(([k, v]) => r2.setAttribute(k, v));
+          r2.setAttribute('fill', 'currentColor'); svg.append(r1, r2);
+          btn.append(svg, mk('span', { text: T('Image dans l’image') }));
+          btn.onmousedown = (e) => { e.preventDefault(); e.stopPropagation(); };
+          btn.onclick = (e) => { e.preventDefault(); e.stopPropagation(); toggle(target); };
+          root.appendChild(btn);
+        }
+        parent.appendChild(host);
+      };
+      function toggle(v) {
+        if (!v) return;
+        try { v.disablePictureInPicture = false; v.removeAttribute('disablepictureinpicture'); } catch (_) {}
+        if (v.webkitSupportsPresentationMode && v.webkitSupportsPresentationMode('picture-in-picture')) {
+          v.webkitSetPresentationMode(v.webkitPresentationMode === 'picture-in-picture' ? 'inline' : 'picture-in-picture');
+        } else if (document.pictureInPictureElement) document.exitPictureInPicture();
+        else if (v.requestPictureInPicture) v.requestPictureInPicture().catch(() => {});
+      }
+      const videoAt = (x, y) => {
+        for (const v of document.querySelectorAll('video')) {
+          const r = v.getBoundingClientRect();
+          if (r.width >= 240 && r.height >= 135 && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom && v.readyState > 0) return v;
+        }
+        return null;
+      };
+      const onMove = (e) => {
+        if (host && e.composedPath && e.composedPath().includes(host)) { clearTimeout(hideT); return; }
+        const v = videoAt(e.clientX, e.clientY);
+        if (!v) { if (btn) btn.classList.remove('show'); return; }
+        target = v; ensure();
+        const r = v.getBoundingClientRect();
+        btn.style.left = Math.max(4, r.right - 168) + 'px'; btn.style.top = Math.max(4, r.top + 12) + 'px';
+        btn.classList.add('show');
+        clearTimeout(hideT); hideT = setTimeout(() => btn && btn.classList.remove('show'), 2200);
+      };
+      return {
+        apply(c) {
+          const want = !!c.pipButton;
+          if (want === on) return;
+          on = want;
+          window[on ? 'addEventListener' : 'removeEventListener']('mousemove', onMove, { capture: true, passive: true });
+          if (!on && host) host.remove();
+        },
+        _test: { toggle, videoAt },
+      };
+    })()
+  );
 
   // ---------- démarrage + mises à jour à chaud ----------
   const applyAll = () => modules.forEach((m) => m.apply(cfg));

@@ -486,6 +486,18 @@ enum SelfTest {
             // un site ne peut pas parler à l'IA de Héon
             let leak = (try? await v.callAsyncJavaScript("try { const r = await fetch('heon-ai://chat/api/history/x'); return 'lu ' + r.status } catch (e) { return 'bloqué' }", contentWorld: .page)) as? String ?? "bloqué"
             check(!leak.hasPrefix("lu 200"), "un site ne peut pas lire les conversations avec l’IA", leak)
+            // expliquer / traduire la sélection : la réponse arrive en morceaux dans la page
+            v.loadHTMLString("<title>expl</title><p>Le chat dort sur le canapé.</p>", baseURL: URL(string: "https://heon.test/expl"))
+            await wait(1)
+            _ = try? await v.evaluateJavaScript("window.__exOut = ''; window.__exDone = false; window.__heonExplainTap = (id, d, done, err) => { window.__exOut += (err || d); if (done) window.__exDone = true; }; window.webkit.messageHandlers.heon.postMessage({ ch: 'ai:explain', args: [{ id: 't1', mode: 'translate', text: 'Le chat dort.' }] }); 1", in: nil, contentWorld: WebEngine.shared.world)
+            var exOut = ""
+            for _ in 0..<80 {
+                await wait(0.25)
+                if (try? await v.evaluateJavaScript("window.__exDone", in: nil, contentWorld: WebEngine.shared.world)) as? Bool == true {
+                    exOut = (try? await v.evaluateJavaScript("window.__exOut", in: nil, contentWorld: WebEngine.shared.world)) as? String ?? ""; break
+                }
+            }
+            check(exOut.lowercased().contains("cat") && exOut.lowercased().contains("sleep"), "traduire la sélection (réponse en flux dans la page)", exOut)
             // formulaire rempli par l'IA à partir d'un texte (jamais le mot de passe)
             v.loadHTMLString("<title>form</title><form><label>Prénom <input name=prenom></label><label>Nom <input name=nom></label><label>Ville <input name=ville></label><label>Pays <select name=pays><option>France</option><option>Portugal</option><option>Canada</option></select></label><label>Mot de passe <input type=password name=pw></label></form>", baseURL: URL(string: "https://heon.test/form"))
             await wait(1)

@@ -460,6 +460,8 @@ struct AddonsView: View {
                     toggle("pdfReader", T("Lecteur PDF de Héon"), T("Les PDF s’ouvrent dans le lecteur de Héon : miniatures, recherche, surlignage, soulignement, notes. Tes annotations sont gardées sur ce Mac (pas en navigation privée)."))
                     toggle("driveMov", T("Aperçu des .mov sur Google Drive"), T("Les vidéos .mov (iPhone, HEVC, ProRes) se lisent directement, même quand Drive affiche « traitement en cours » ou « lecture impossible »."))
                     toggle("autoPip", T("Image dans l’image automatique"), T("La vidéo d’un onglet qu’on quitte continue en petite fenêtre (pas pour les appels visio)."))
+                    toggle("pipButton", T("Bouton « Image dans l’image »"), T("Au survol d’une vidéo, sur tous les sites (même ceux qui l’ont désactivée)."))
+                    toggle("explain", T("Expliquer / traduire la sélection"), T("Un petit bouton près du texte sélectionné ; la réponse vient de l’IA réglée dans Héon."))
                 }
                 Section(title: T("Listes du bloqueur"), icon: "shield.lefthalf.filled") {
                     Text(T("Téléchargées depuis leurs sources officielles, mises à jour tous les 3 jours.")).font(.caption).foregroundStyle(.secondary)

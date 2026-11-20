@@ -709,6 +709,27 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
         case "main-world":
             if let code = args.first as? String { v.evaluateJavaScript(code, in: frame, in: .page) { _ in } }
             replyHandler(nil, nil)
+        case "ai:explain":
+            // expliquer / traduire la sélection : la réponse arrive en morceaux dans la bulle de la page
+            guard AI.shared.available, let d = args.first as? [String: Any], let id = d["id"] as? String,
+                  let text = d["text"] as? String, !text.isEmpty else { return replyHandler(false, nil) }
+            replyHandler(true, nil)
+            let mode = d["mode"] as? String ?? "explain"
+            let fr = I18n.lang != "en"
+            let system = mode == "translate"
+                ? "Translate the user's text. If it is in French, translate it into English; otherwise translate it into \(fr ? "French" : "English"). Reply with the translation only."
+                : "Explain the selected text to the user simply, in \(fr ? "French" : "English"), in 2 to 5 short sentences (a definition if it is a single word or a term). Use the surrounding context to pick the right meaning. No preamble."
+            let user = mode == "translate" ? text : "Page: \(d["title"] as? String ?? "")\nContext: \(d["context"] as? String ?? "")\n\nSelected text: \(text)"
+            func push(_ delta: String, done: Bool, err: String? = nil) {
+                let args = [id, delta, done, err as Any].map { $0 is NSNull ? "null" : (try? JSONSerialization.data(withJSONObject: [$0], options: .fragmentsAllowed)).flatMap { String(data: $0, encoding: .utf8) }.map { String($0.dropFirst().dropLast()) } ?? "null" }
+                v.evaluateJavaScript("window.__heonExplain && window.__heonExplain(\(args.joined(separator: ",")))", in: frame, in: engine.world) { _ in }
+            }
+            Task { @MainActor in
+                do {
+                    try await AI.shared.stream(system: system, messages: [(role: "user", content: user)]) { push($0, done: false) }
+                    push("", done: true)
+                } catch { push("", done: true, err: error.localizedDescription) }
+            }
         case "pw:query":
             guard !v.privateMode else { return replyHandler([], nil) }
             replyHandler(Passwords.shared.accounts(for: originString), nil)
