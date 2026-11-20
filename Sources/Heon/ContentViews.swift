@@ -219,32 +219,140 @@ enum Player {
     }
 }
 
-// MARK: - Image dans l'image automatique
+// MARK: - Vidéo quand on quitte son onglet : image dans l'image (par défaut), mini-lecteur dans la barre latérale, ou rien
 enum AutoPip {
-    /// On quitte un onglet qui joue une vidéo : elle continue en petite fenêtre.
-    static func leave(_ v: HeonWebView) {
-        guard Store.shared.addons.on("autoPip"), let u = v.url?.absoluteString, Store.shared.rules.pipAllowed(u),
-              WebEngine.shared.runtime(v.tabId).playing else { return }
-        let inaudible = Store.shared.rules.pipWhenInaudible(u)
-        let js = """
-        (() => { const v = [...document.querySelectorAll('video')].filter(v => !v.paused && v.readyState > 2 && v.videoWidth > 200 && (\(inaudible) || !v.muted))
+    /// Réglage : "pip" | "sidebar" | "off".
+    static var mode: String {
+        get { Store.shared.addons.on("autoPip") ? (Store.shared.addons.raw["videoLeave"] as? String ?? "pip") : "off" }
+        set {
+            Store.shared.addons.enabled["autoPip"] = newValue != "off"
+            if newValue != "off" { Store.shared.addons.raw["videoLeave"] = newValue }
+            Store.shared.addons.save()
+        }
+    }
+    /// La vidéo qui joue (la plus grande) ; le blocage « disablepictureinpicture » du site est retiré.
+    static func pick(_ inaudible: Bool) -> String {
+        """
+        const v = [...document.querySelectorAll('video')].filter(v => !v.paused && v.readyState > 2 && v.videoWidth > 200 && (\(inaudible) || !v.muted))
           .sort((a, b) => b.videoWidth * b.videoHeight - a.videoWidth * a.videoHeight)[0];
+        """
+    }
+    /// On quitte un onglet qui joue une vidéo.
+    static func leave(_ v: HeonWebView, in c: BrowserWindowController) {
+        let m = mode
+        guard m != "off", let u = v.url?.absoluteString, Store.shared.rules.pipAllowed(u), WebEngine.shared.runtime(v.tabId).playing else { return }
+        let inaudible = Store.shared.rules.pipWhenInaudible(u)
+        if m == "sidebar" {
+            v.evaluateJavaScript("(() => { \(pick(inaudible)) if (!v) return false; \(miniOn) return true })()", in: nil, in: .page) { r in
+                if (try? r.get()) as? Bool == true { withAnimation(.spring(duration: 0.35)) { c.model.miniTab = v.tabId } }
+            }
+            return
+        }
+        let js = """
+        (() => { \(pick(inaudible))
           if (!v || document.pictureInPictureElement) return false;
           v.__heonPip = true;
+          try { v.disablePictureInPicture = false; v.removeAttribute('disablepictureinpicture'); } catch (_) {}
           if (v.webkitSetPresentationMode) v.webkitSetPresentationMode('picture-in-picture'); else v.requestPictureInPicture();
           return true; })()
         """
         v.evaluateJavaScript(js, in: nil, in: .page) { _ in }
     }
-    /// On revient sur l'onglet : la vidéo reprend sa place.
-    static func enter(_ v: HeonWebView) {
+    /// On revient sur l'onglet : la vidéo reprend sa place (fenêtre flottante refermée, mini-lecteur quitté).
+    static func enter(_ v: HeonWebView, in c: BrowserWindowController) {
+        if c.model.miniTab == v.tabId { withAnimation(.spring(duration: 0.3)) { c.model.miniTab = nil } }
         let js = """
-        (() => { const v = [...document.querySelectorAll('video')].find(v => v.__heonPip);
+        (() => { \(miniOff)
+          const v = [...document.querySelectorAll('video')].find(v => v.__heonPip);
           if (!v) return; v.__heonPip = false;
           if (v.webkitSetPresentationMode && v.webkitPresentationMode === 'picture-in-picture') v.webkitSetPresentationMode('inline');
           else if (document.pictureInPictureElement) document.exitPictureInPicture(); })()
         """
         v.evaluateJavaScript(js, in: nil, in: .page) { _ in }
+    }
+    /// Mini-lecteur : seule la vidéo reste visible, en plein cadre (le reste de la page est caché, sans être changé).
+    static let miniOn = """
+    v.classList.add('heon-mini-v'); for (let p = v.parentElement; p; p = p.parentElement) p.classList.add('heon-mini-a');
+    document.documentElement.classList.add('heon-mini');
+    if (!document.getElementById('heon-mini-css')) { const s = document.createElement('style'); s.id = 'heon-mini-css';
+      s.textContent = 'html.heon-mini, html.heon-mini body { overflow: hidden !important; background: #000 !important; }' +
+        'html.heon-mini * { visibility: hidden !important; }' +
+        'html.heon-mini .heon-mini-a { transform: none !important; filter: none !important; contain: none !important; will-change: auto !important; clip-path: none !important; }' +
+        'html.heon-mini video.heon-mini-v { visibility: visible !important; position: fixed !important; inset: 0 !important; width: 100vw !important; height: 100vh !important;' +
+        ' max-width: none !important; max-height: none !important; margin: 0 !important; z-index: 2147483647 !important; object-fit: contain !important; background: #000 !important; transform: none !important; }';
+      document.documentElement.appendChild(s); }
+    """
+    static let miniOff = """
+    document.documentElement.classList.remove('heon-mini');
+    document.querySelectorAll('.heon-mini-a, .heon-mini-v').forEach(e => e.classList.remove('heon-mini-a', 'heon-mini-v'));
+    """
+    /// Commandes du mini-lecteur.
+    static func command(_ tabId: String, _ cmd: String) {
+        guard let v = WebEngine.shared.existing(tabId) else { return }
+        let js: String
+        switch cmd {
+        case "toggle": js = "(() => { const v = document.querySelector('video.heon-mini-v') || document.querySelector('video'); if (v) v.paused ? v.play() : v.pause() })()"
+        case "pip": js = "(() => { const v = document.querySelector('video.heon-mini-v'); \(miniOff) if (!v) return; v.__heonPip = true; try { v.disablePictureInPicture = false; v.removeAttribute('disablepictureinpicture') } catch (_) {} if (v.webkitSetPresentationMode) v.webkitSetPresentationMode('picture-in-picture'); else v.requestPictureInPicture() })()"
+        default: js = "(() => { const v = document.querySelector('video.heon-mini-v'); if (v) v.pause(); \(miniOff) })()"
+        }
+        v.evaluateJavaScript(js, in: nil, in: .page) { _ in }
+    }
+}
+
+/// Mini-lecteur de la barre latérale : la page de la vidéo, réduite à la vidéo.
+struct MiniPlayer: View {
+    @Environment(WindowModel.self) var model
+    @Environment(Store.self) var store
+    @Environment(\.controller) var ctl
+    let tabId: String
+    let theme: SpaceTheme
+    @State private var hover = false
+    var body: some View {
+        ZStack(alignment: .topTrailing) {
+            MiniPlayerHost(tabId: tabId)
+                .aspectRatio(16 / 9, contentMode: .fit)
+                .clipShape(RoundedRectangle(cornerRadius: 9))
+                .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(theme.line))
+            if hover {
+                HStack(spacing: 4) {
+                    mini("arrow.up.left.and.arrow.down.right", T("Revenir à l’onglet")) { ctl?.select(tabId) }
+                    mini(WebEngine.shared.runtime(tabId).playing ? "pause.fill" : "play.fill", T("Lecture / pause")) { AutoPip.command(tabId, "toggle") }
+                    mini("pip.enter", T("Image dans l’image")) { AutoPip.command(tabId, "pip"); withAnimation { model.miniTab = nil } }
+                    mini("xmark", T("Fermer le mini-lecteur")) { AutoPip.command(tabId, "close"); withAnimation { model.miniTab = nil } }
+                }
+                .padding(6)
+                .transition(.opacity)
+            }
+        }
+        .onHover { h in withAnimation(.easeOut(duration: 0.15)) { hover = h } }
+        .help(store.label(tabId))
+        .padding(.bottom, 6)
+    }
+    private func mini(_ icon: String, _ help: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon).font(.system(size: 10.5, weight: .semibold)).foregroundStyle(.white)
+                .frame(width: 24, height: 24).background(Circle().fill(.black.opacity(0.62)))
+        }
+        .buttonStyle(.plain).help(help)
+    }
+}
+
+/// Accueille la vue de la page dans la barre latérale (elle retourne dans son cadre quand on revient sur l'onglet).
+struct MiniPlayerHost: NSViewRepresentable {
+    let tabId: String
+    func makeNSView(context: Context) -> NSView {
+        let n = NSView(); n.wantsLayer = true; n.layer?.backgroundColor = NSColor.black.cgColor
+        return n
+    }
+    func updateNSView(_ n: NSView, context: Context) {
+        guard let v = WebEngine.shared.existing(tabId), v.superview !== n else { return }
+        DispatchQueue.main.async {
+            guard v.superview !== n, v.fullscreenState == .notInFullscreen else { return }
+            v.removeFromSuperview()
+            v.frame = n.bounds
+            v.autoresizingMask = [.width, .height]
+            n.addSubview(v)
+        }
     }
 }
 

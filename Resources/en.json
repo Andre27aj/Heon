@@ -756,5 +756,17 @@
  "Colle le texte qui contient les informations (mail, document, fiche…). L’IA remplit les {0} champs qu’elle peut ; rien n’est envoyé, tu vérifies avant. Jamais les mots de passe ni les cartes.": "Paste the text that contains the information (email, document…). The AI fills the {0} fields it can; nothing is submitted, you check first. Never passwords or cards.",
  "L’IA remplit le formulaire…": "The AI is filling the form…",
  "L’IA n’a rien trouvé à remplir": "The AI found nothing to fill",
- "{0} champs remplis : vérifie avant d’envoyer": "{0} fields filled — check before submitting"
+ "{0} champs remplis : vérifie avant d’envoyer": "{0} fields filled — check before submitting",
+ "Quand tu quittes un onglet qui joue une vidéo": "When you leave a tab playing a video",
+ "Mini-lecteur dans la barre latérale": "Mini player in the sidebar",
+ "Rien": "Nothing",
+ "La vidéo continue pendant que tu fais autre chose (pas pour les appels visio).": "The video keeps playing while you do something else (not for video calls).",
+ "Revenir à l’onglet": "Back to tab",
+ "Lecture / pause": "Play / pause",
+ "Fermer le mini-lecteur": "Close mini player",
+ "Image dans l’image": "Picture in picture",
+ "Bouton « Image dans l’image »": "“Picture in picture” button",
+ "Au survol d’une vidéo, sur tous les sites (même ceux qui l’ont désactivée).": "When hovering a video, on every site (even those that disabled it).",
+ "Expliquer / traduire la sélection": "Explain / translate selection",
+ "Un petit bouton près du texte sélectionné ; la réponse vient de l’IA réglée dans Héon.": "A small button next to selected text; the answer comes from the AI set in Héon."
 }

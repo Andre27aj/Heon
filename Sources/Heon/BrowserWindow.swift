@@ -43,7 +43,8 @@ final class WindowModel {
     var aiRequest: UUID?             // demande à l'IA en cours (une réponse d'une demande fermée est ignorée)
     var aiQuestion: String?          // question libre (⌘T) : affichée en tête du panneau, sinon « Demander à la page »
     var aiBusy = false
-    var notesOpen = false            // carnet de l'espace déplié dans la barre latérale
+    var notesOpen = false
+    var miniTab: String?             // mini-lecteur vidéo dans la barre latérale (onglet quitté qui joue une vidéo)            // carnet de l'espace déplié dans la barre latérale
     var selection: Set<String> = []  // plusieurs onglets sélectionnés (⌘ clic, ⇧ clic)
     var anchor: String?
     var draggingTab: String?         // onglet en cours de glisser (zone « split view » sur la page)
@@ -339,7 +340,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         let crossfade = changed && !ids.isEmpty && shown.count == 1 && ids.count == 1 && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         for old in shown where !ids.contains(old) {
             if let v = engine.existing(old), v.window === window {
-                AutoPip.leave(v)
+                AutoPip.leave(v, in: self)
                 snap(old)
             }
             if crossfade, let p = panes[old] {
@@ -364,7 +365,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
             if changed, fresh || (v.isLoading && v.estimatedProgress < 0.6), let img = engine.runtime(id).thumbnail { p.showPlaceholder(img, until: v) }
             if changed { p.fadeIn(from: crossfade ? 0 : 0.4) }
             engine.release(id)
-            AutoPip.enter(v)
+            AutoPip.enter(v, in: self)
         }
         if model.activeId != lastActivated { ExtEvents.activated(model.activeId, previous: lastActivated); lastActivated = model.activeId }
         if let a = model.activeId { store.touch { s in s.tabs[a]?.lastActive = nowMs() } }

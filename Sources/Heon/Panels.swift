@@ -459,7 +459,14 @@ struct AddonsView: View {
                     toggle("languageTool", "LanguageTool", T("Correcteur d’orthographe et de grammaire dans les champs de texte (pastille en bas à droite du champ). Le texte est envoyé à languagetool.org ; jamais en navigation privée, ni dans les mots de passe ou les cartes."))
                     toggle("pdfReader", T("Lecteur PDF de Héon"), T("Les PDF s’ouvrent dans le lecteur de Héon : miniatures, recherche, surlignage, soulignement, notes. Tes annotations sont gardées sur ce Mac (pas en navigation privée)."))
                     toggle("driveMov", T("Aperçu des .mov sur Google Drive"), T("Les vidéos .mov (iPhone, HEVC, ProRes) se lisent directement, même quand Drive affiche « traitement en cours » ou « lecture impossible »."))
-                    toggle("autoPip", T("Image dans l’image automatique"), T("La vidéo d’un onglet qu’on quitte continue en petite fenêtre (pas pour les appels visio)."))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Picker(T("Quand tu quittes un onglet qui joue une vidéo"), selection: Binding(get: { AutoPip.mode }, set: { AutoPip.mode = $0; tick += 1 })) {
+                            Text(T("Image dans l’image")).tag("pip")
+                            Text(T("Mini-lecteur dans la barre latérale")).tag("sidebar")
+                            Text(T("Rien")).tag("off")
+                        }
+                        Text(T("La vidéo continue pendant que tu fais autre chose (pas pour les appels visio).")).font(.caption).foregroundStyle(.secondary)
+                    }
                     toggle("pipButton", T("Bouton « Image dans l’image »"), T("Au survol d’une vidéo, sur tous les sites (même ceux qui l’ont désactivée)."))
                     toggle("explain", T("Expliquer / traduire la sélection"), T("Un petit bouton près du texte sélectionné ; la réponse vient de l’IA réglée dans Héon."))
                 }

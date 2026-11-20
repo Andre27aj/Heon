@@ -297,6 +297,10 @@ struct SidebarView: View {
                 .padding(.bottom, 12)
             }
             .contextMenu { BackgroundMenu() }
+            if let mt = model.miniTab, store.tab(mt) != nil, mt != model.activeId {
+                MiniPlayer(tabId: mt, theme: theme)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
             if model.selection.count > 1 {
                 SelectionBar(theme: theme).padding(.bottom, 6)
                     .transition(.move(edge: .bottom).combined(with: .opacity))

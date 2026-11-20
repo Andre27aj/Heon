@@ -1011,6 +1011,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WebHost, NSMenuDelegat
                 guard let t = store.tab(id) else { continue }
                 let rt = engine.runtime(id)
                 if rt.playing || rt.camera || rt.microphone { continue }
+                if windows.contains(where: { $0.model.miniTab == id }) { continue }   // dans le mini-lecteur
                 // onglet épinglé (ou favori) dont les notifications sont autorisées : il reste ouvert pour pouvoir prévenir
                 if store.state.isPinnedLike(id), let o = URL(string: t.url).flatMap({ u in u.scheme.map { "\($0)://\(u.host ?? "")" } }),
                    Permissions.shared.get(o, "notifications") == true { continue }
