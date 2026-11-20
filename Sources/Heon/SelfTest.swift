@@ -237,6 +237,19 @@ enum SelfTest {
             }
         }
         check(rot == 90 && exportOK, "PDF : rotation gardée et téléchargement lisible", "rotation=\(rot) export=\(exportOK)")
+        // zoom du lecteur : ⌘+ puis ⌘− repasse sous la taille ajustée (on n'est pas bloqué en zoom avant)
+        var zoomOK = false
+        if let r = reader {
+            r.pdf.autoScales = true; await wait(0.2)
+            let fit = r.pdf.scaleFactor
+            AppDelegate.shared.zoom(1); AppDelegate.shared.zoom(1)
+            let bigger = r.pdf.scaleFactor
+            for _ in 0..<4 { AppDelegate.shared.zoom(-1) }
+            let smaller = r.pdf.scaleFactor
+            AppDelegate.shared.zoom(0)
+            zoomOK = bigger > fit && smaller < fit && r.pdf.autoScales
+        }
+        check(zoomOK, "PDF : zoom avant puis arrière (⌘+ / ⌘− / ⌘0)", "")
         if let id = c.activeTab { c.close(id) }
         try? FileManager.default.removeItem(at: pdfFile)
         try? FileManager.default.removeItem(at: PDFReaderView.storeURL(for: pdfFile))

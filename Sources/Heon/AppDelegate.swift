@@ -586,6 +586,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WebHost, NSMenuDelegat
     @objc func zoomReset() { zoom(0) }
     /// Zoom mémorisé par site (pas en navigation privée).
     func zoom(_ d: Int) {
+        // lecteur PDF ouvert : c'est le PDF qu'on zoome, pas la page web cachée dessous
+        if let id = main.activeTab, let r = PDFReader.readers[id] { MainActor.assumeIsolated { r.pdf.step(d) }; return }
         guard let id = main.activeTab, let t = store.tab(id), let v = engine.existing(id) else { return }
         let cur = store.zoomLevel(for: t.url)
         let lvl = d == 0 ? 0 : max(-3, min(4.5, cur + Double(d) * 0.5))

@@ -101,11 +101,31 @@ enum CrashReports {
 // MARK: - Lecteur PDF : PDFKit à la place de la page, avec surlignage, soulignement, barré et notes.
 // Les annotations sont gardées par document (dossier pdf/ des données), sauf en navigation privée.
 @MainActor
+/// PDFView dont le zoom au trackpad marche dans les deux sens (pincer pour zoomer et dézoomer, double tap à deux doigts :
+/// ajuster à la largeur / revenir), sans rester bloqué sur la taille « ajustée ».
+final class HeonPDFView: PDFView {
+    override func magnify(with e: NSEvent) {
+        autoScales = false
+        let next = scaleFactor * (1 + e.magnification)
+        scaleFactor = min(maxScaleFactor, max(max(minScaleFactor, 0.25), next))
+    }
+    override func smartMagnify(with e: NSEvent) {
+        if autoScales || abs(scaleFactor - scaleFactorForSizeToFit) < 0.01 { autoScales = false; scaleFactor = scaleFactorForSizeToFit * 2 }
+        else { autoScales = true }
+    }
+    /// ⌘+ / ⌘− / ⌘0 de la barre des menus
+    func step(_ d: Int) {
+        if d == 0 { autoScales = true; return }
+        autoScales = false
+        scaleFactor = min(maxScaleFactor, max(0.25, scaleFactor * (d > 0 ? 1.25 : 0.8)))
+    }
+}
+
 final class PDFReaderView: NSView {
     let tabId: String
     let source: URL
     let privateMode: Bool
-    let pdf = PDFView()
+    let pdf = HeonPDFView()
     private let thumbs = PDFThumbnailView()
     private let search = NSSearchField()
     private var results: [PDFSelection] = []
