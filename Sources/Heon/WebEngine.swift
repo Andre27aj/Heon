@@ -770,27 +770,28 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
     }
 }
 
-/// Plein écran d'une page (vidéo YouTube, lecteur…) : WebKit l'ouvre dans son propre bureau (Space). La fenêtre
-/// de Héon restée sur le bureau d'origine est masquée le temps du plein écran : ⌘Tab ramène sur la vidéo, pas sur elle.
+/// Plein écran d'une page (vidéo YouTube, lecteur…) : WebKit l'ouvre dans son propre bureau (Space).
+/// La fenêtre de Héon reste à sa place (la masquer coinçait la sortie : il fallait deux Échap) ;
+/// en revenant sur Héon (⌘Tab, Dock) pendant le plein écran, c'est la vidéo qui repasse devant.
 @MainActor
 enum FullscreenSpace {
-    private static var hidden: [String: NSWindow] = [:]
+    private static var active: Set<String> = []
     static func changed(_ id: String, _ state: WKWebView.FullscreenState) {
         switch state {
-        case .inFullscreen:
-            guard hidden[id] == nil,
-                  let w = AppDelegate.shared.windows.first(where: { $0.isShowing(id) })?.window,
-                  w.isVisible, !w.styleMask.contains(.fullScreen) else { return }
-            hidden[id] = w
-            w.orderOut(nil)
-        case .exitingFullscreen:
-            // de retour à temps pour l'animation de sortie (la page revient à sa place dans la fenêtre)
-            hidden[id]?.orderFront(nil)
+        case .inFullscreen: active.insert(id)
         case .notInFullscreen:
-            if let w = hidden.removeValue(forKey: id) { w.makeKeyAndOrderFront(nil) }
+            guard active.remove(id) != nil else { return }
             // ce qui a changé pendant le plein écran (onglet, titre…) est remis en place
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { AppDelegate.shared.windows.forEach { $0.refresh() } }
         default: break
+        }
+    }
+    /// Héon redevient l'app active : une vidéo en plein écran ? macOS va sur son bureau, pas sur la fenêtre de Héon.
+    static func appActivated() {
+        for id in active {
+            guard let v = WebEngine.shared.existing(id), v.fullscreenState == .inFullscreen, let w = v.window else { continue }
+            w.makeKeyAndOrderFront(nil)
+            return
         }
     }
 }

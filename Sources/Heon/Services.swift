@@ -605,7 +605,10 @@ final class AI {
             var model = st.aiLocalModel
             if model.isEmpty { model = await LocalAI.models(app).first ?? "" }
             guard !model.isEmpty else { throw AIError.noLocal(app.name) }
-            do { return try await chatCompletions(base: app.base, key: nil, model: model, system: system, user: user, maxTokens: min(maxTokens, 4000)) }
+            do {
+                if app == .ollama { return try await ollamaChat(model: model, system: system, user: user, maxTokens: min(maxTokens, 4000)) }
+                return try await chatCompletions(base: app.base, key: nil, model: model, system: system, user: user, maxTokens: min(maxTokens, 4000))
+            }
             catch let e as URLError { _ = e; throw AIError.noLocal(app.name) }
         default: break
         }
@@ -634,7 +637,38 @@ final class AI {
         return text
     }
 
-    /// Format « chat/completions » (OpenRouter, Ollama, LM Studio).
+    /// Ollama, par son API à lui : « think: false » coupe la réflexion des modèles qui réfléchissent (qwen3…) —
+    /// par l'API compatible OpenAI, ils passaient tout leur budget à réfléchir et la réponse arrivait vide.
+    func ollamaChat(model: String, system: String, user: String, maxTokens: Int) async throws -> String {
+        var req = URLRequest(url: URL(string: "http://127.0.0.1:11434/api/chat")!)
+        req.httpMethod = "POST"
+        req.timeoutInterval = 300
+        req.setValue("application/json", forHTTPHeaderField: "content-type")
+        let body: [String: Any] = ["model": model, "stream": false, "think": false, "options": ["num_predict": maxTokens, "num_ctx": 16384],
+                                   "messages": [["role": "system", "content": system], ["role": "user", "content": user]]]
+        req.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let (d, r) = try await URLSession.shared.data(for: req)
+        let code = (r as? HTTPURLResponse)?.statusCode ?? 0
+        let j = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] ?? [:]
+        // vieux Ollama ou modèle sans réflexion : « think » refusé → on réessaie sans
+        if code == 400, (j["error"] as? String)?.contains("think") == true {
+            var b2 = body; b2["think"] = nil
+            req.httpBody = try JSONSerialization.data(withJSONObject: b2)
+            let (d2, r2) = try await URLSession.shared.data(for: req)
+            return try ollamaText(d2, (r2 as? HTTPURLResponse)?.statusCode ?? 0)
+        }
+        return try ollamaText(d, code)
+    }
+    private func ollamaText(_ d: Data, _ code: Int) throws -> String {
+        let j = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] ?? [:]
+        guard code == 200 else { throw AIError.http(code, j["error"] as? String ?? "") }
+        let msg = (j["message"] as? [String: Any])?["content"] as? String ?? ""
+        let text = msg.replacingOccurrences(of: "(?s)<think>.*?</think>", with: "", options: .regularExpression).trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.isEmpty { throw AIError.empty }
+        return text
+    }
+
+    /// Format « chat/completions » (OpenRouter, LM Studio).
     func chatCompletions(base: URL, key: String?, model: String, system: String, user: String, maxTokens: Int) async throws -> String {
         var req = URLRequest(url: base.appendingPathComponent("chat/completions"))
         req.httpMethod = "POST"
@@ -670,6 +704,7 @@ final class AI {
         guard let v = c.activeWebView else { return }
         c.model.aiPanel = ""
         c.model.aiBusy = true
+        let req = UUID(); c.model.aiRequest = req
         Task { @MainActor in
             let text = await pageText(v)
             let question = q?.nilIfEmpty ?? T("Résume cette page en quelques points clés.")
@@ -677,8 +712,12 @@ final class AI {
             do {
                 let a = try await complete(system: "You help the user understand the web page they are reading. Answer in \(lang), concisely, using Markdown bullet points when useful. Base your answer only on the page text; say so if the page doesn't contain the answer.",
                                            user: "Page title: \(v.title ?? "")\nURL: \(v.url?.absoluteString ?? "")\n\n<page>\n\(text)\n</page>\n\n\(question)")
+                guard c.model.aiRequest == req else { return } // fermé ou remplacé entre-temps
                 c.model.aiPanel = a
-            } catch { c.model.aiPanel = "⚠️ " + error.localizedDescription }
+            } catch {
+                guard c.model.aiRequest == req else { return }
+                c.model.aiPanel = "⚠️ " + error.localizedDescription
+            }
             c.model.aiBusy = false
         }
     }
@@ -687,9 +726,14 @@ final class AI {
     func ask(_ q: String, in c: BrowserWindowController) {
         c.model.aiPanel = ""
         c.model.aiBusy = true
+        c.model.aiQuestion = q
+        let req = UUID(); c.model.aiRequest = req
         Task { @MainActor in
-            do { c.model.aiPanel = try await complete(system: "You are a helpful assistant inside a web browser. Answer in the user's language, concisely, in Markdown.", user: q) }
-            catch { c.model.aiPanel = "⚠️ " + error.localizedDescription }
+            let out: String
+            do { out = try await complete(system: "You are a helpful assistant inside a web browser. Answer in the user's language, concisely, in Markdown.", user: q) }
+            catch { out = "⚠️ " + error.localizedDescription }
+            guard c.model.aiRequest == req else { return } // fermé ou remplacé entre-temps
+            c.model.aiPanel = out
             c.model.aiBusy = false
         }
     }

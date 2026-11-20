@@ -415,9 +415,10 @@ struct AIPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Label(T("Demander à la page"), systemImage: "sparkles").font(.headline)
+                Label(model.aiQuestion ?? T("Demander à la page"), systemImage: "sparkles").font(.headline).lineLimit(2)
                 Spacer()
-                Button { model.aiPanel = nil; model.aiBusy = false } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }.buttonStyle(.plain)
+                Button { close() } label: { Image(systemName: "xmark.circle.fill").font(.system(size: 16)).foregroundStyle(.secondary).frame(width: 28, height: 28).contentShape(Rectangle()) }
+                    .buttonStyle(.plain).keyboardShortcut(.cancelAction).help(T("Fermer (Échap)"))
             }
             ScrollView {
                 if model.aiBusy && (model.aiPanel ?? "").isEmpty { ProgressView().frame(maxWidth: .infinity) }
@@ -426,11 +427,12 @@ struct AIPanel: View {
             .frame(maxHeight: 360)
             HStack {
                 TextField(T("Pose une question sur cette page…"), text: $question).textFieldStyle(.roundedBorder)
-                    .onSubmit { let q = question; question = ""; AppDelegate.shared.askPage(q) }
+                    .onSubmit { let q = question; question = ""; model.aiQuestion = nil; AppDelegate.shared.askPage(q) }
             }
             Text(T("Le texte de la page est envoyé à l’IA que tu as configurée.")).font(.caption2).foregroundStyle(.secondary)
         }
         .padding(14)
         .background(RoundedRectangle(cornerRadius: 12).fill(.regularMaterial).shadow(radius: 10, y: 3))
     }
+    private func close() { withAnimation(.easeOut(duration: 0.15)) { model.aiPanel = nil; model.aiBusy = false; model.aiRequest = nil; model.aiQuestion = nil } }
 }

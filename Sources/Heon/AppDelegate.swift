@@ -80,6 +80,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WebHost, NSMenuDelegat
         NSApp.servicesProvider = self
     }
 
+    func applicationDidBecomeActive(_ n: Notification) { MainActor.assumeIsolated { FullscreenSpace.appActivated() } }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         if !flag { newWindow(spaceId: store.state.activeSpaceId).showWindow(nil) }
         return true
@@ -873,6 +874,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WebHost, NSMenuDelegat
             }
             // Échap ferme la barre de commande
             if e.keyCode == 53, let c = self.focused, e.window === c.window, c.model.overlay != .none { c.model.overlay = .none; return nil }
+            if e.keyCode == 53, let c = self.focused, e.window === c.window, c.model.aiPanel != nil || c.model.aiBusy {
+                withAnimation(.easeOut(duration: 0.15)) { c.model.aiPanel = nil; c.model.aiBusy = false; c.model.aiRequest = nil; c.model.aiQuestion = nil }
+                return nil
+            }
             if e.keyCode == 53, let c = self.focused, e.window === c.window, c.model.selection.count > 1 { withAnimation(.easeOut(duration: 0.15)) { c.model.selection = [] }; return nil }
             return e
         }

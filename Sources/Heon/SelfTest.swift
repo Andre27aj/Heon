@@ -356,13 +356,17 @@ enum SelfTest {
                                             context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53) { NSApp.sendEvent(e) }
             }
             for _ in 0..<20 where pv.fullscreenState == .inFullscreen { await wait(0.1) }
-            let oneEsc = pv.fullscreenState != .inFullscreen
+            // la page doit être revenue dans la fenêtre de Héon, et la fenêtre plein écran de WebKit fermée (pas un 2e Échap)
+            for _ in 0..<30 where pv.window !== hw || NSApp.windows.contains(where: { $0.isVisible && String(describing: type(of: $0)).contains("FullScreen") }) { await wait(0.1) }
+            let fsLeft = NSApp.windows.filter { $0.isVisible && String(describing: type(of: $0)).contains("FullScreen") }.map { String(describing: type(of: $0)) }
+            let oneEsc = pv.fullscreenState == .notInFullscreen && pv.window === hw && fsLeft.isEmpty
             if !oneEsc { _ = try? await pv.evaluateJavaScript("document.exitFullscreen(); 1") }
             for _ in 0..<30 where pv.fullscreenState != .notInFullscreen { await wait(0.2) }
             for _ in 0..<20 where pv.window !== hw { await wait(0.2) }
             check(oneEsc, "plein écran : un seul Échap suffit (même si la page garde la touche)", "")
-            check(inSpace && mainHidden && hw.isVisible && pv.window === hw, "plein écran vidéo : bureau à part, fenêtre masquée puis rendue",
-                  "space=\(inSpace) masquée=\(mainHidden) rendue=\(hw.isVisible) état=\(pv.fullscreenState.rawValue) fenêtre=\(pv.window.map { String(describing: type(of: $0)) } ?? "aucune")")
+            _ = mainHidden
+            check(inSpace && hw.isVisible && pv.window === hw, "plein écran vidéo : bureau à part, page rendue à sa fenêtre",
+                  "space=\(inSpace) état=\(pv.fullscreenState.rawValue) fenêtre=\(pv.window.map { String(describing: type(of: $0)) } ?? "aucune")")
             if let id = c.activeTab { c.close(id) }
         }
 
@@ -405,6 +409,16 @@ enum SelfTest {
             s.mutate { $0.settings.aiEnabled = true; $0.settings.aiProvider = "local"; $0.settings.aiLocalApp = "ollama" }
             let local = (try? await AI.shared.complete(system: "Answer with exactly one word.", user: "Reply with the word pong.")) ?? "(erreur)"
             soft(local.lowercased().contains("pong"), "IA locale (Ollama) répond", local)
+            // « Demander à l'IA » (⌘T) : la réponse s'affiche dans le panneau ; fermé pendant le calcul, il ne revient pas
+            AppDelegate.shared.askAI("Réponds seulement : bonjour")
+            for _ in 0..<120 where c.model.aiBusy { await wait(0.5) }
+            let shownAnswer = c.model.aiPanel ?? ""
+            check(!shownAnswer.isEmpty && !shownAnswer.hasPrefix("⚠️"), "« Demander à l’IA » affiche une réponse", shownAnswer)
+            c.model.aiPanel = nil
+            AppDelegate.shared.askAI("Réponds seulement : salut")
+            c.model.aiPanel = nil; c.model.aiBusy = false; c.model.aiRequest = nil; c.model.aiQuestion = nil   // bouton fermer
+            await wait(8)
+            check(c.model.aiPanel == nil && !c.model.aiBusy, "panneau de l’IA fermé pendant la réponse : il ne revient pas", c.model.aiPanel ?? "")
             s.mutate { $0.settings.aiEnabled = keep.0; $0.settings.aiProvider = keep.1; $0.settings.aiLocalApp = keep.2 }
         }
 

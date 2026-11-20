@@ -40,6 +40,8 @@ final class WindowModel {
     var pendingOffer: (id: String, host: String, username: String, update: Bool)?
     var nextMeeting: CalendarEvent?
     var aiPanel: String?             // réponse de l'IA (Demander à la page)
+    var aiRequest: UUID?             // demande à l'IA en cours (une réponse d'une demande fermée est ignorée)
+    var aiQuestion: String?          // question libre (⌘T) : affichée en tête du panneau, sinon « Demander à la page »
     var aiBusy = false
     var selection: Set<String> = []  // plusieurs onglets sélectionnés (⌘ clic, ⇧ clic)
     var anchor: String?
