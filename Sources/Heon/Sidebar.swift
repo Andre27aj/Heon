@@ -506,7 +506,7 @@ struct FavoriteTile: View {
             RoundedRectangle(cornerRadius: 10).fill(active || hover ? theme.active : theme.hover)
                 .shadow(color: .black.opacity(active ? 0.14 : 0), radius: 1.5, y: 1)
             FaviconView(tabId: id, size: 20).opacity(WebEngine.shared.existing(id) == nil && !active ? 0.82 : 1)
-            if rt.loading { ProgressView().controlSize(.small).scaleEffect(0.8) }
+            if rt.loading && !rt.warm && WebEngine.shared.existing(id) != nil { ProgressView().controlSize(.small).scaleEffect(0.8) }
             if rt.playing || rt.muted {
                 Image(systemName: rt.muted ? "speaker.slash.fill" : "speaker.wave.2.fill").font(.system(size: 8)).foregroundStyle(theme.dim)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing).padding(4)

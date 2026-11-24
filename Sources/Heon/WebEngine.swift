@@ -187,10 +187,11 @@ final class WebEngine: NSObject {
             warmBudget.n += 1
             if warmBudget.n > 3 { return }
         }
-        view(for: id, hold: true)
+        // marqué « préparé » avant de créer la page : la barre latérale n'affiche jamais de chargement au survol
         let r = runtime(id)
-        r.warmedAt = nowMs()
         r.warm = true
+        r.warmedAt = nowMs()
+        view(for: id, hold: true)
         DispatchQueue.main.asyncAfter(deadline: .now() + closeAfter) { [weak self] in
             guard let self, r.warm, self.views[id] != nil, !AppDelegate.shared.visibleIds.contains(id) else { return }
             self.destroy(id)
@@ -271,6 +272,7 @@ final class WebEngine: NSObject {
     /// Détruit la vue (mise en veille, fermeture). L'onglet reste dans l'état.
     func destroy(_ id: String) {
         guard let v = views.removeValue(forKey: id) else { return }
+        runtime(id).loading = false   // page détruite en plein chargement : pas de roue figée dans la barre latérale
         ExtEvents.closed(id)
         MainActor.assumeIsolated { FullscreenSpace.changed(id, .notInFullscreen) }
         PDFReader.close(id)
@@ -385,6 +387,17 @@ final class WebEngine: NSObject {
     }
     /// Sites signalés que l'utilisateur a choisi d'ouvrir quand même (jusqu'à la fermeture de Héon).
     var dangerAllowed = Set<String>()
+
+    /// Dernier onglet ouvert depuis chaque page : un seul clic peut passer par plusieurs chemins (script ⌘+clic,
+    /// navigation WebKit, window.open du site) ; seul le premier ouvre un onglet.
+    private static var lastOpen: [String: Date] = [:]
+    func justOpened(from tabId: String) -> Bool { Self.lastOpen[tabId].map { Date().timeIntervalSince($0) < 0.6 } ?? false }
+    func markOpened(from tabId: String) { Self.lastOpen[tabId] = Date() }
+    func openFromPage(_ url: String, from tabId: String, background: Bool) {
+        guard !justOpened(from: tabId) else { return }
+        markOpened(from: tabId)
+        host?.openTab(url: url, from: tabId, background: background)
+    }
 }
 
 // MARK: - Navigation
@@ -426,7 +439,7 @@ extension WebEngine: WKNavigationDelegate {
             let m = action.modifierFlags
             if m.contains(.command) || action.buttonNumber == 2 {
                 decisionHandler(.cancel, preferences)
-                host?.openTab(url: url.absoluteString, from: v.tabId, background: !m.contains(.shift))
+                openFromPage(url.absoluteString, from: v.tabId, background: !m.contains(.shift))
                 return
             }
             if m.contains(.shift), mainFrame {
@@ -601,12 +614,17 @@ extension WebEngine: WKUIDelegate {
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
         guard let opener = webView as? HeonWebView else { return nil }
         let url = action.request.url?.absoluteString ?? ""
-        let m = action.modifierFlags
+        // ⌘ encore enfoncé : aussi quand le site ouvre lui-même la page en JavaScript (YouTube…), où WebKit ne
+        // transmet pas la touche
+        let m = action.modifierFlags.union(NSEvent.modifierFlags.intersection([.command, .shift]))
+        // un même clic ne crée qu'un onglet (le script ⌘+clic de Héon et le window.open du site arrivaient tous les deux)
+        if justOpened(from: opener.tabId) { return nil }
         // ⌘+clic sur un lien target=_blank : simple onglet en arrière-plan (sans lien avec l'ouvreur)
         if !url.isEmpty, url != "about:blank", m.contains(.command) {
-            host?.openTab(url: url, from: opener.tabId, background: !m.contains(.shift))
+            openFromPage(url, from: opener.tabId, background: !m.contains(.shift))
             return nil
         }
+        markOpened(from: opener.tabId)
         let id = Store.shared.createTab(url: url.isEmpty ? "about:blank" : url, spaceId: Store.shared.state.spaceOf(opener.tabId), after: opener.tabId)
         let v = makePopup(configuration: configuration, id: id)
         host?.adoptPopup(v, from: opener.tabId, url: url)
@@ -705,7 +723,7 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
             replyHandler(nil, nil)
         case "link:open-tab":
             if let href = args.first as? String, href.hasPrefix("http") {
-                engine.host?.openTab(url: href, from: v.tabId, background: !((args.dropFirst().first as? Bool) ?? false))
+                engine.openFromPage(href, from: v.tabId, background: !((args.dropFirst().first as? Bool) ?? false))
             }
             replyHandler(nil, nil)
         case "peek:request":

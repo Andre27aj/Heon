@@ -459,6 +459,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
                 store.touch { $0.tabs[partner]?.lastActive = nowMs() }
             } else { selectNeighbor(of: id) }
         }
+        // fermé = plus proposé par ⌃Tab (dans aucune fenêtre), même un épinglé qui reste dans la barre
+        for w in AppDelegate.shared.windows { w.recentOrder.removeAll { $0 == id } }
         if store.state.isPinnedLike(id) {
             // un onglet épinglé n'est pas fermé : il est mis en veille et revient à son adresse
             store.noteSlept(id)

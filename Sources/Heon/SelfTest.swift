@@ -563,6 +563,44 @@ enum SelfTest {
             s.mutate { $0.settings.aiEnabled = keep.0; $0.settings.aiProvider = keep.1; $0.settings.aiLocalApp = keep.2 }
         }
 
+        // 13d. Liens : target=_blank ouvre UN onglet ; ⌘+clic ouvre un onglet en arrière-plan sans quitter la page
+        c.open(page("<title>lk</title>x")); await wait(0.4)
+        if let lv = c.activeWebView, let lw = c.window, let src = c.activeTab {
+            NSApp.activate(ignoringOtherApps: true); lw.makeKeyAndOrderFront(nil)
+            lv.loadHTMLString("<title>lk</title><a id=b href='https://heon.test/blank' target=_blank style='position:absolute;left:20px;top:20px;width:200px;height:40px;display:block'>blank</a><a id=n href='https://heon.test/cmd' style='position:absolute;left:20px;top:100px;width:200px;height:40px;display:block'>cmd</a>", baseURL: URL(string: "https://heon.test/links"))
+            for _ in 0..<30 where lv.isLoading { await wait(0.1) }
+            await wait(0.5)
+            func click(_ y: CGFloat, _ mods: NSEvent.ModifierFlags) {
+                let p = lv.convert(NSPoint(x: 60, y: y), to: nil)
+                for t: NSEvent.EventType in [.leftMouseDown, .leftMouseUp] {
+                    if let ev = NSEvent.mouseEvent(with: t, location: p, modifierFlags: mods, timestamp: ProcessInfo.processInfo.systemUptime,
+                                                   windowNumber: lw.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: t == .leftMouseDown ? 1 : 0) {
+                        t == .leftMouseDown ? lv.mouseDown(with: ev) : lv.mouseUp(with: ev)
+                    }
+                }
+            }
+            let urls = { s.state.tabs.values.map(\.url) }
+            click(120, .command); await wait(1.2)
+            let cmdTabs = urls().filter { $0.contains("heon.test/cmd") }.count
+            check(cmdTabs == 1 && c.activeTab == src && lv.url?.path == "/links", "⌘+clic : un onglet en arrière-plan, la page reste", "onglets=\(cmdTabs) actif=\(c.activeTab == src) page=\(lv.url?.path ?? "-")")
+            c.select(src); await wait(0.3)
+            click(40, []); await wait(1.5)
+            let blankTabs = urls().filter { $0.contains("heon.test/blank") }.count
+            check(blankTabs == 1, "lien target=_blank : un seul onglet", "onglets=\(blankTabs)")
+            for (id, t) in s.state.tabs where t.url.contains("heon.test/blank") || t.url.contains("heon.test/cmd") { c.close(id) }
+            c.close(src)
+            // ⌃Tab : un onglet fermé n'y revient pas
+            // un épinglé fermé (mis en veille) n'y est plus proposé non plus
+            c.open(page("<title>pin</title>x")); await wait(0.5)
+            let pinId = c.activeTab ?? ""
+            s.togglePin(pinId); c.open(page("<title>autre</title>x")); await wait(0.4)
+            c.select(pinId); await wait(0.3); c.close(pinId); await wait(0.2)
+            let ghost = c.recentOrder.filter { s.tab($0) != nil && e.existing($0) == nil }
+            check(ghost.isEmpty && !c.recentOrder.contains(pinId), "⌃Tab sans onglet fermé", "\(ghost)")
+            if s.tab(pinId) != nil { s.togglePin(pinId); c.close(pinId) }
+            if let id = c.activeTab { c.close(id) }
+        }
+
         // 14. LanguageTool (réseau) : une faute dans un champ est signalée
         v.loadHTMLString("<title>lt</title><textarea name=msg></textarea>", baseURL: URL(string: "https://heon.test/lt"))
         await wait(1.2)
