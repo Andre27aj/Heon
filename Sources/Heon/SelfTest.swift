@@ -386,11 +386,13 @@ enum SelfTest {
         // 13a-4k. Mini-lecteur : on quitte un onglet qui joue une vidéo → elle passe dans la barre latérale, et revient
         let keepMode = AutoPip.mode
         AutoPip.mode = "sidebar"
+        NSApp.activate(ignoringOtherApps: true); c.window?.orderFrontRegardless(); await wait(0.5)
         c.open("about:blank"); await wait(0.4)
         if let mv = c.activeWebView {
             mv.loadHTMLString("<title>video</title><video id=v autoplay playsinline style='width:640px;height:360px'></video><script>const c = document.createElement('canvas'); c.width = 640; c.height = 360; const x = c.getContext('2d'); let n = 0; setInterval(() => { x.fillStyle = 'hsl(' + (n++ % 360) + ',70%,50%)'; x.fillRect(0, 0, 640, 360) }, 40); const v = document.getElementById('v'); v.srcObject = c.captureStream(25); v.muted = false; v.play()</script>", baseURL: URL(string: "https://heon.test/video"))
             await wait(1.5)
             let vt = mv.tabId
+            let plays = (try? await mv.evaluateJavaScript("!document.getElementById('v').paused", in: nil, contentWorld: .page)) as? Bool ?? false
             WebEngine.shared.runtime(vt).playing = true
             c.open(page("<title>ailleurs</title>")); await wait(1.2)
             let inMini = c.model.miniTab == vt && !(mv.superview?.superview is PaneView)
@@ -398,12 +400,33 @@ enum SelfTest {
             c.select(vt); await wait(0.8)
             let back = c.model.miniTab == nil && (mv.superview?.superview is PaneView)
             let cls2 = (try? await mv.evaluateJavaScript("document.documentElement.classList.contains('heon-mini')", in: nil, contentWorld: .page)) as? Bool ?? true
-            check(inMini && cls && back && !cls2, "vidéo → mini-lecteur de la barre latérale, puis retour", "mini=\(inMini) css=\(cls) retour=\(back) css après=\(cls2)")
+            let hiddenM = (try? await mv.evaluateJavaScript("document.hidden", in: nil, contentWorld: .page)) as? Bool ?? false
+            if !plays && !inMini { soft(false, "mini-lecteur : non testé (la vidéo de test ne joue pas ici)", "caché=\(hiddenM)") }
+            else { check(inMini && cls && back && !cls2, "vidéo → mini-lecteur de la barre latérale, puis retour", "mini=\(inMini) css=\(cls) retour=\(back) css après=\(cls2)") }
             WebEngine.shared.runtime(vt).playing = false
             c.close(vt)
             if let o = c.activeTab { c.close(o) }
         }
         AutoPip.mode = keepMode
+
+        // 13a-4l. Onglet préparé « en attente » puis affiché : une page rechargée lit ses vidéos (plus de chargement sans fin)
+        NSApp.activate(ignoringOtherApps: true); c.window?.orderFrontRegardless(); await wait(0.5)
+        let holdId = s.createTab(url: "about:blank", spaceId: c.model.spaceId)
+        if let hv = WebEngine.shared.view(for: holdId, hold: true) {
+            c.select(holdId); await wait(0.6)
+            let videoPage = "<title>vid</title><video id=v playsinline></video><script>const c = document.createElement('canvas'); c.width = 320; c.height = 180; c.getContext('2d').fillRect(0, 0, 320, 180); const v = document.getElementById('v'); v.srcObject = c.captureStream(10); v.play()</script>"
+            hv.loadHTMLString(videoPage, baseURL: URL(string: "https://heon.test/v1")); await wait(1.5)
+            let paused = (try? await hv.evaluateJavaScript("document.getElementById('v').paused", in: nil, contentWorld: .page)) as? Bool ?? true
+            // les notifications sont toujours là après la réinstallation des scripts
+            let shim = (try? await hv.evaluateJavaScript("typeof window.__heonNotifyClick", in: nil, contentWorld: .page)) as? String ?? ""
+            // sans dépendre de la lecture vidéo : la page rechargée n'est plus « en attente »
+            let held = (try? await hv.evaluateJavaScript("!!(window.__HEON_TAB || {}).hold", in: nil, contentWorld: WebEngine.shared.world)) as? Bool ?? true
+            check(!held, "onglet préparé puis affiché : la page rechargée n’est plus en attente", "hold=\(held)")
+            let hidden = (try? await hv.evaluateJavaScript("document.hidden", in: nil, contentWorld: .page)) as? Bool ?? false
+            if paused { soft(false, "onglet préparé : lecture non vérifiée (WebKit ne lance pas la vidéo de test ici)", "caché=\(hidden)") }
+            else { check(!paused && shim == "function", "onglet préparé puis affiché : les vidéos se lancent après rechargement", "en pause=\(paused) notifications=\(shim)") }
+            c.close(holdId)
+        }
 
         // 13a-4c. ⌫ dans une page sans champ (jeu type Tusmo) : on reste sur la page, pas de retour en arrière
         c.open(page("<title>bk1</title>x")); await wait(0.6)

@@ -359,7 +359,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
             panes[id] = p
             if p.superview !== webHost { webHost.addSubview(p) }
             // en plein écran, la page est dans la fenêtre de WebKit (qui la remet à sa place en sortant) : on n'y touche pas
-            if v.superview !== p.clip, v.fullscreenState == .notInFullscreen { v.removeFromSuperview(); p.setWeb(v) }
+            // (y compris pendant la sortie : tant que la page est dans la fenêtre plein écran de WebKit, c'est lui qui la remet)
+            let inWebKitFullscreen = v.window.map { String(describing: type(of: $0)).contains("FullScreen") } ?? false
+            if v.superview !== p.clip, v.fullscreenState == .notInFullscreen, !inWebKitFullscreen { v.removeFromSuperview(); p.setWeb(v) }
             p.setPDF(PDFReader.readers[id])
             // page qui se réveille : son dernier aperçu reste affiché jusqu'à ce qu'elle soit dessinée
             if changed, fresh || (v.isLoading && v.estimatedProgress < 0.6), let img = engine.runtime(id).thumbnail { p.showPlaceholder(img, until: v) }

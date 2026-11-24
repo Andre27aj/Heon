@@ -124,18 +124,13 @@ final class WebEngine: NSObject {
         c.allowsAirPlayForMediaPlayback = true
         c.upgradeKnownHostsToHTTPS = true
         if #available(macOS 15.4, *) { Extensions.shared.attach(to: c) }
-        installScripts(c.userContentController, hold: hold)
-        // notifications des sites (jamais en navigation privée)
         let priv = spaceId.flatMap { Store.shared.space($0) }?.isPrivate ?? false
-        if !priv {
-            c.userContentController.addUserScript(WKUserScript(source: SiteNotifications.shim(granted: SiteNotifications.grantedOrigins, denied: SiteNotifications.deniedOrigins),
-                                                               injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .page))
-        }
+        installScripts(c.userContentController, hold: hold, privateMode: priv)
         Blocker.shared.apply(to: c.userContentController)
         return c
     }
 
-    func installScripts(_ ucc: WKUserContentController, hold: Bool) {
+    func installScripts(_ ucc: WKUserContentController, hold: Bool, privateMode: Bool) {
         ucc.removeAllUserScripts()
         ucc.removeAllScriptMessageHandlers()
         ucc.addScriptMessageHandler(bridge, contentWorld: world, name: "heon")
@@ -144,6 +139,11 @@ final class WebEngine: NSObject {
         ucc.addUserScript(WKUserScript(source: cfg, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: world))
         ucc.addUserScript(WKUserScript(source: pageScript, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: world))
         ucc.addUserScript(WKUserScript(source: Self.mediaSessionHook, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .page))
+        // notifications des sites (jamais en navigation privée)
+        if !privateMode {
+            ucc.addUserScript(WKUserScript(source: SiteNotifications.shim(granted: SiteNotifications.grantedOrigins, denied: SiteNotifications.deniedOrigins),
+                                           injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .page))
+        }
     }
 
     // Lecteur de la sidebar : on garde les commandes déclarées par le site (Media Session)
@@ -333,6 +333,12 @@ final class WebEngine: NSObject {
         guard let v = views[id] else { return }
         v.setAllMediaPlaybackSuspended(false)
         emit(v, "arco-media:hold", false)
+        // l'onglet préparé « en attente » est affiché : ses prochains chargements (⌘R, autre page) ne doivent plus
+        // bloquer la lecture (sinon les vidéos chargeaient sans fin)
+        let ucc = v.configuration.userContentController
+        if ucc.userScripts.contains(where: { $0.source.contains("__HEON_TAB = {hold: true}") }) {
+            installScripts(ucc, hold: false, privateMode: v.privateMode)
+        }
     }
 
     // ---------- pont vers les pages ----------
@@ -348,7 +354,7 @@ final class WebEngine: NSObject {
         Store.shared.addons.save()
         let payload = Store.shared.addons.pagePayload()
         for v in views.values {
-            installScripts(v.configuration.userContentController, hold: false)
+            installScripts(v.configuration.userContentController, hold: false, privateMode: v.privateMode)
             Blocker.shared.apply(to: v.configuration.userContentController)
             emit(v, "arco-addons:update", payload)
         }

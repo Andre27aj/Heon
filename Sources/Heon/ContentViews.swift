@@ -347,7 +347,8 @@ struct MiniPlayerHost: NSViewRepresentable {
     func updateNSView(_ n: NSView, context: Context) {
         guard let v = WebEngine.shared.existing(tabId), v.superview !== n else { return }
         DispatchQueue.main.async {
-            guard v.superview !== n, v.fullscreenState == .notInFullscreen else { return }
+            guard v.superview !== n, v.fullscreenState == .notInFullscreen,
+                  !(v.window.map { String(describing: type(of: $0)).contains("FullScreen") } ?? false) else { return }
             v.removeFromSuperview()
             v.frame = n.bounds
             v.autoresizingMask = [.width, .height]
