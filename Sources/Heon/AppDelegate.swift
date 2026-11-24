@@ -298,11 +298,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WebHost, NSMenuDelegat
     }
     @objc func closeTab() {
         if let k = NSApp.keyWindow, !(k is HeonWindow) { k.performClose(nil); return }
-        let c = main
+        // la fenêtre au premier plan (pas toujours la principale)
+        let c = windows.first { $0.window === NSApp.keyWindow } ?? main
         if c.model.overlay != .none { c.model.overlay = .none; return }
         if c.model.findVisible { c.model.findVisible = false; return }
         if c.model.selection.count > 1 { c.closeMany(Array(c.model.selection)); return }
         if let id = c.activeTab { c.close(id) }
+        // aucun onglet affiché : ⌘W ferme la fenêtre (comme Safari et Chrome)
+        else { c.window?.performClose(nil) }
     }
     @objc func reopenTab() { if let id = store.reopen() { main.select(id) } }
     @objc func togglePin() {

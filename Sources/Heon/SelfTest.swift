@@ -601,6 +601,18 @@ enum SelfTest {
             if let id = c.activeTab { c.close(id) }
         }
 
+        // 13e. ⌘W dans une fenêtre sans onglet : la fenêtre se ferme (et c'est bien elle, pas la principale)
+        do {
+            let w2 = a.newWindow(spaceId: s.state.activeSpaceId); w2.showWindow(nil)
+            NSApp.activate(ignoringOtherApps: true); w2.window?.makeKeyAndOrderFront(nil); await wait(0.6)
+            let before = a.windows.count
+            if w2.activeTab == nil { a.closeTab() }
+            await wait(0.6)
+            check(!a.windows.contains { $0 === w2 } && a.windows.count == before - 1, "⌘W sans onglet ferme la fenêtre", "fenêtres=\(a.windows.count) avant=\(before) onglet=\(w2.activeTab ?? "-")")
+            if a.windows.contains(where: { $0 === w2 }) { w2.window?.close() }
+            c.window?.makeKeyAndOrderFront(nil); await wait(0.3)
+        }
+
         // 14. LanguageTool (réseau) : une faute dans un champ est signalée
         v.loadHTMLString("<title>lt</title><textarea name=msg></textarea>", baseURL: URL(string: "https://heon.test/lt"))
         await wait(1.2)
