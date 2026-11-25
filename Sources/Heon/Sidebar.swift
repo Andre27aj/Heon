@@ -19,7 +19,7 @@ struct SpaceTheme {
     static func of(_ sp: Space?) -> SpaceTheme {
         let sysDark = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         guard let sp else { return SpaceTheme(dark: sysDark) }
-        return SpaceTheme(dark: sp.look.isDark(color: sp.color, systemDark: sysDark))
+        return SpaceTheme(dark: sp.shownLook.isDark(color: sp.shownColor, systemDark: sysDark))
     }
 }
 
@@ -43,10 +43,10 @@ struct SpaceBackdrop: View {
 
     var body: some View {
         let sp = store.space(model.spaceId)
-        let look = sp?.look ?? Look()
+        let look = sp?.shownLook ?? Look()
         // une seule couleur : léger dégradé de la même teinte (plus doux qu'un aplat, surtout en noir)
-        let base = NSColor(hex: sp?.color ?? "#B9A9F0")
-        let dark = Colors.isDark(sp?.color ?? "#B9A9F0")
+        let base = NSColor(hex: sp?.shownColor ?? "#B9A9F0")
+        let dark = Colors.isDark(sp?.shownColor ?? "#B9A9F0")
         let a = Color(nsColor: look.grad.isEmpty && dark ? (base.blended(withFraction: 0.04, of: .white) ?? base) : base)
         let b = Color(nsColor: look.grad.isEmpty ? (base.blended(withFraction: dark ? 0.13 : 0.1, of: dark ? .white : .black) ?? base) : NSColor(hex: look.grad))
         let theme = SpaceTheme.of(sp)
@@ -56,7 +56,8 @@ struct SpaceBackdrop: View {
                 // l'image couvre la fenêtre, mais son centre est celui de la zone des pages (sans la sidebar)
                 GeometryReader { geo in
                     let sw: CGFloat = store.state.settings.sidebarVisible && !model.fullscreen ? CGFloat(store.state.settings.sidebarWidth) : 0
-                    let cx = sw + (geo.size.width - sw) / 2
+                    // sidebar à droite : l'image est simplement centrée sur la fenêtre
+                    let cx = store.state.settings.ui.sidebarRight ? geo.size.width / 2 : sw + (geo.size.width - sw) / 2
                     BackgroundMedia(bg: bg)
                         .frame(width: 2 * cx + 4 * bg.blur, height: geo.size.height + 4 * bg.blur)
                         .offset(x: -2 * bg.blur, y: -2 * bg.blur)
@@ -71,15 +72,16 @@ struct SpaceBackdrop: View {
                     LinearGradient(colors: [a, b, a], startPoint: phase ? .topLeading : .bottomLeading, endPoint: phase ? .bottomTrailing : .topTrailing)
                         .opacity(look.tint)
                         .onAppear {
-                            guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+                            guard !UI.reduceMotion else { return }
                             withAnimation(.easeInOut(duration: 11).repeatForever(autoreverses: true)) { phase.toggle() }
                         }
                 } else {
                     LinearGradient(colors: [a, b], startPoint: .topLeading, endPoint: .bottomTrailing).opacity(look.tint)
                 }
             }
+            GrainLayer(amount: look.grain)
         }
-        .animation(.easeInOut(duration: 0.35), value: sp?.color)
+        .animation(.easeInOut(duration: 0.35), value: sp?.shownColor)
         .animation(.easeInOut(duration: 0.35), value: look)
         .ignoresSafeArea()
     }
@@ -125,7 +127,7 @@ final class MediaBackdropView: NSView {
             syncPlayback()
         } else if url.pathExtension.lowercased() == "gif" {
             let iv = NSImageView(frame: bounds)
-            iv.animates = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            iv.animates = !UI.reduceMotion
             iv.imageScaling = .scaleAxesIndependently
             iv.image = NSImage(contentsOf: url)
             iv.autoresizingMask = [.width, .height]
@@ -140,7 +142,7 @@ final class MediaBackdropView: NSView {
     private func syncPlayback() {
         guard let p = player else { return }
         let visible = window?.occlusionState.contains(.visible) ?? false
-        if visible && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { p.play() } else { p.pause() }
+        if visible && !UI.reduceMotion { p.play() } else { p.pause() }
     }
     override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); syncPlayback() }
 }
@@ -309,7 +311,7 @@ struct SidebarView: View {
         }
         .padding(.horizontal, 8)
         .padding(.bottom, 8)
-        .font(.system(size: 13))
+        .font(.ui(13))
         .foregroundStyle(theme.text)
         .environment(\.colorScheme, theme.dark ? .dark : .light)
         .background(SwipeCatcher { dx, ended in
@@ -361,7 +363,7 @@ struct ToolButton: View {
     @State private var hover = false
     var body: some View {
         Button(action: action) {
-            Image(systemName: icon).font(.system(size: size, weight: .medium))
+            Image(systemName: icon).font(.ui(size, weight: .medium))
                 .frame(width: 28, height: 28)
                 .foregroundStyle(hover && enabled ? (theme?.text ?? .primary) : (theme?.dim ?? .secondary))
                 .background(RoundedRectangle(cornerRadius: 7).fill(hover && enabled ? (theme?.hover ?? Color.primary.opacity(0.08)) : .clear))
@@ -403,7 +405,7 @@ struct URLBar: View {
             if let tab {
                 Button { controlCenter.toggle() } label: {
                     Image(systemName: url?.scheme == "http" ? "exclamationmark.triangle.fill" : (rt?.secure == false ? "lock.open" : "slider.horizontal.3"))
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(.ui(11, weight: .semibold))
                         .foregroundStyle(url?.scheme == "http" ? Color.orange : theme.dim)
                         .frame(width: 16, height: 22)
                         .contentShape(Rectangle())
@@ -417,7 +419,7 @@ struct URLBar: View {
                     Spacer(minLength: 0)
                 }
                 if let u = url, store.zoomLevel(for: u.absoluteString) != 0 {
-                    Text("\(Int(round(pow(1.2, store.zoomLevel(for: u.absoluteString)) * 100))) %").font(.system(size: 10.5, weight: .medium)).foregroundStyle(theme.dim)
+                    Text("\(Int(round(pow(1.2, store.zoomLevel(for: u.absoluteString)) * 100))) %").font(.ui(10.5, weight: .medium)).foregroundStyle(theme.dim)
                         .onTapGesture { AppDelegate.shared.zoom(0) }.help(T("Remettre à 100 % (⌘0)"))
                 }
                 if tab.url.hasPrefix("http") {
@@ -427,7 +429,7 @@ struct URLBar: View {
                         DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { withAnimation { copied = false } }
                         Tips.shown("copy")
                     } label: {
-                        Image(systemName: copied ? "checkmark" : "link").font(.system(size: 11, weight: .semibold))
+                        Image(systemName: copied ? "checkmark" : "link").font(.ui(11, weight: .semibold))
                             .frame(width: 24, height: 24).contentShape(Rectangle())
                             .foregroundStyle(copied || hover ? theme.text : theme.dim)
                             .opacity(hover || copied ? 1 : 0.55)
@@ -437,7 +439,7 @@ struct URLBar: View {
                     .help(T("Copier le lien (⇧⌘C)"))
                 }
             } else {
-                Image(systemName: "magnifyingglass").font(.system(size: 11, weight: .semibold))
+                Image(systemName: "magnifyingglass").font(.ui(11, weight: .semibold))
                 Text(T("Rechercher ou saisir une URL"))
                 Spacer()
             }
@@ -482,7 +484,7 @@ struct FavoritesGrid: View {
         } else if model.draggingTab != nil {
             RoundedRectangle(cornerRadius: 10).strokeBorder(theme.line, style: StrokeStyle(lineWidth: 1.5, dash: [5, 4]))
                 .frame(height: 44)
-                .overlay(Text(T("Déposer ici pour ajouter aux favoris")).font(.system(size: 11)).foregroundStyle(theme.dim))
+                .overlay(Text(T("Déposer ici pour ajouter aux favoris")).font(.ui(11)).foregroundStyle(theme.dim))
                 .background(RoundedRectangle(cornerRadius: 10).fill(hot ? theme.hover : .clear))
                 .padding(.bottom, 10)
                 .onDrop(of: [.text], delegate: ZoneDrop(zone: .fav, spaceId: nil, hot: $hot))
@@ -508,7 +510,7 @@ struct FavoriteTile: View {
             FaviconView(tabId: id, size: 20).opacity(WebEngine.shared.existing(id) == nil && !active ? 0.82 : 1)
             if rt.loading && !rt.warm && WebEngine.shared.existing(id) != nil { ProgressView().controlSize(.small).scaleEffect(0.8) }
             if rt.playing || rt.muted {
-                Image(systemName: rt.muted ? "speaker.slash.fill" : "speaker.wave.2.fill").font(.system(size: 8)).foregroundStyle(theme.dim)
+                Image(systemName: rt.muted ? "speaker.slash.fill" : "speaker.wave.2.fill").font(.ui(8)).foregroundStyle(theme.dim)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing).padding(4)
             }
         }
@@ -591,10 +593,10 @@ struct SpaceContent: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 1) {
             HStack(spacing: 7) {
-                if !space.emoji.isEmpty { Text(space.emoji).font(.system(size: 14)) }
-                Text(space.name).font(.system(size: 12.5, weight: .semibold)).lineLimit(1)
-                if space.isPrivate { Image(systemName: "eye.slash").font(.system(size: 10)).foregroundStyle(theme.dim) }
-                if space.isolated { Image(systemName: "person.crop.circle").font(.system(size: 10)).foregroundStyle(theme.dim).help(T("Profil séparé")) }
+                if !space.emoji.isEmpty { Text(space.emoji).font(.ui(14)) }
+                Text(space.name).font(.ui(12.5, weight: .semibold)).lineLimit(1)
+                if space.isPrivate { Image(systemName: "eye.slash").font(.ui(10)).foregroundStyle(theme.dim) }
+                if space.isolated { Image(systemName: "person.crop.circle").font(.ui(10)).foregroundStyle(theme.dim).help(T("Profil séparé")) }
                 Spacer()
             }
             .opacity(0.85)
@@ -607,7 +609,7 @@ struct SpaceContent: View {
             NodeList(nodes: space.pinned, spaceId: space.id, folderId: nil, depth: 0, theme: theme)
             Group {
                 if space.pinned.isEmpty {
-                    Text(T("Glisse un onglet ici pour l’épingler")).font(.system(size: 11.5)).foregroundStyle(theme.dim)
+                    Text(T("Glisse un onglet ici pour l’épingler")).font(.ui(11.5)).foregroundStyle(theme.dim)
                         .frame(maxWidth: .infinity).padding(.vertical, 9)
                         .background(RoundedRectangle(cornerRadius: 8).strokeBorder(theme.line, style: StrokeStyle(lineWidth: 1.5, dash: [5, 4])))
                         .padding(.vertical, 2)
@@ -621,7 +623,7 @@ struct SpaceContent: View {
                 Rectangle().fill(theme.line).frame(height: 1)
                 if !space.today.isEmpty {
                     Button(T("Effacer")) { AppDelegate.shared.clearToday(space.id) }
-                        .buttonStyle(.plain).font(.system(size: 11)).foregroundStyle(theme.dim)
+                        .buttonStyle(.plain).font(.ui(11)).foregroundStyle(theme.dim)
                         .padding(.horizontal, 6).padding(.vertical, 2)
                         .opacity(hover ? 1 : 0)
                         .help(T("Archiver les onglets du jour"))
@@ -647,12 +649,12 @@ struct NewTabRow: View {
     @State private var hover = false
     var body: some View {
         HStack(spacing: 9) {
-            Image(systemName: "plus").font(.system(size: 12, weight: .medium)).frame(width: 16)
+            Image(systemName: "plus").font(.ui(12, weight: .medium)).frame(width: 16)
             Text(T("Nouvel onglet"))
             Spacer()
         }
         .foregroundStyle(hover ? theme.text : theme.dim)
-        .padding(.leading, 10).padding(.trailing, 5).frame(height: 34)
+        .padding(.leading, 10).padding(.trailing, 5).frame(height: UI.row)
         .background(RoundedRectangle(cornerRadius: 8).fill(hover ? theme.hover : .clear))
         .contentShape(Rectangle())
         .onHover { h in withAnimation(.easeOut(duration: 0.1)) { hover = h } }
@@ -691,10 +693,10 @@ struct NotesSection: View {
             set: { v in store.mutate { s in if let i = s.spaceIndex(space.id) { s.spaces[i].notes = v } } })
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
-                Image(systemName: "chevron.right").font(.system(size: 9, weight: .bold)).rotationEffect(.degrees(model.notesOpen ? 90 : 0))
-                Text(T("Notes")).font(.system(size: 11, weight: .semibold))
+                Image(systemName: "chevron.right").font(.ui(9, weight: .bold)).rotationEffect(.degrees(model.notesOpen ? 90 : 0))
+                Text(T("Notes")).font(.ui(11, weight: .semibold))
                 if !model.notesOpen, !text.wrappedValue.isEmpty {
-                    Text(text.wrappedValue.split(separator: "\n").first.map(String.init) ?? "").font(.system(size: 11)).lineLimit(1)
+                    Text(text.wrappedValue.split(separator: "\n").first.map(String.init) ?? "").font(.ui(11)).lineLimit(1)
                 }
                 Spacer()
             }
@@ -705,11 +707,11 @@ struct NotesSection: View {
             if model.notesOpen {
                 ZStack(alignment: .topLeading) {
                     if text.wrappedValue.isEmpty {
-                        Text(T("Écris ici, ou glisse un lien ou un texte…")).font(.system(size: 12.5)).foregroundStyle(theme.dim)
+                        Text(T("Écris ici, ou glisse un lien ou un texte…")).font(.ui(12.5)).foregroundStyle(theme.dim)
                             .padding(.horizontal, 9).padding(.vertical, 8).allowsHitTesting(false)
                     }
                     TextEditor(text: text)
-                        .font(.system(size: 12.5))
+                        .font(.ui(12.5))
                         .scrollContentBackground(.hidden)
                         .foregroundStyle(theme.text)
                         .padding(4)
@@ -746,9 +748,9 @@ struct StashList: View {
         if !list.isEmpty {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
-                    Image(systemName: "chevron.right").font(.system(size: 9, weight: .bold)).rotationEffect(.degrees(open ? 90 : 0))
-                    Text(T("Mis de côté")).font(.system(size: 11, weight: .semibold))
-                    Text("\(list.count)").font(.system(size: 11)).foregroundStyle(theme.dim)
+                    Image(systemName: "chevron.right").font(.ui(9, weight: .bold)).rotationEffect(.degrees(open ? 90 : 0))
+                    Text(T("Mis de côté")).font(.ui(11, weight: .semibold))
+                    Text("\(list.count)").font(.ui(11)).foregroundStyle(theme.dim)
                     Spacer()
                 }
                 .foregroundStyle(theme.dim)
@@ -770,12 +772,12 @@ struct StashRow: View {
     @State private var hover = false
     var body: some View {
         HStack(spacing: 9) {
-            Image(systemName: "tray.full").font(.system(size: 12)).frame(width: 16)
+            Image(systemName: "tray.full").font(.ui(12)).frame(width: 16)
             Text(stash.name).lineLimit(1)
             Spacer(minLength: 4)
-            Text(hover ? T("Rouvrir") : "\(stash.items.count)").font(.system(size: 11)).foregroundStyle(theme.dim)
+            Text(hover ? T("Rouvrir") : "\(stash.items.count)").font(.ui(11)).foregroundStyle(theme.dim)
         }
-        .padding(.leading, 10).padding(.trailing, 8).frame(height: 32)
+        .padding(.leading, 10).padding(.trailing, 8).frame(height: UI.row - 2)
         .background(RoundedRectangle(cornerRadius: 8).fill(hover ? theme.hover : .clear))
         .contentShape(Rectangle())
         .onHover { h in withAnimation(.easeOut(duration: 0.1)) { hover = h } }
@@ -802,7 +804,7 @@ struct SelectionBar: View {
     var body: some View {
         let ids = Array(model.selection)
         HStack(spacing: 2) {
-            Text(T("{0} onglets", ids.count)).font(.system(size: 12, weight: .semibold)).padding(.leading, 8)
+            Text(T("{0} onglets", ids.count)).font(.ui(12, weight: .semibold)).padding(.leading, 8)
             Spacer(minLength: 4)
             bar("pin", T("Épingler")) {
                 store.mutate { s in for id in ids where s.locate(id)?.zone == .today { s.moveTab(id, to: Target(zone: .pinned, spaceId: s.spaceOf(id))) } }
@@ -827,7 +829,7 @@ struct SelectionBar: View {
         .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(theme.line))
     }
     private func bar(_ icon: String, _ help: String, _ action: @escaping () -> Void) -> some View {
-        Button(action: action) { Image(systemName: icon).font(.system(size: 12, weight: .medium)).frame(width: 28, height: 28).contentShape(Rectangle()) }
+        Button(action: action) { Image(systemName: icon).font(.ui(12, weight: .medium)).frame(width: 28, height: 28).contentShape(Rectangle()) }
             .buttonStyle(.plain).help(help)
     }
 }
@@ -840,11 +842,11 @@ struct GroupHeader: View {
     @State private var hover = false
     var body: some View {
         HStack(spacing: 6) {
-            Image(systemName: "square.stack").font(.system(size: 10))
-            Text(name).font(.system(size: 11, weight: .semibold)).lineLimit(1)
+            Image(systemName: "square.stack").font(.ui(10))
+            Text(name).font(.ui(11, weight: .semibold)).lineLimit(1)
             Spacer()
             if hover {
-                Button { ungroup() } label: { Image(systemName: "xmark").font(.system(size: 9, weight: .bold)) }
+                Button { ungroup() } label: { Image(systemName: "xmark").font(.ui(9, weight: .bold)) }
                     .buttonStyle(.plain).help(T("Dégrouper"))
             }
         }
@@ -905,9 +907,9 @@ struct FolderRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 1) {
             HStack(spacing: 9) {
-                Image(systemName: "chevron.right").font(.system(size: 9, weight: .bold)).foregroundStyle(theme.dim)
+                Image(systemName: "chevron.right").font(.ui(9, weight: .bold)).foregroundStyle(theme.dim)
                     .rotationEffect(.degrees(folder.open ? 90 : 0)).frame(width: 10).padding(.leading, -4)
-                Image(systemName: icon).font(.system(size: 12)).foregroundStyle(theme.dim).frame(width: 16)
+                Image(systemName: icon).font(.ui(12)).foregroundStyle(theme.dim).frame(width: 16)
                 if renaming {
                     TextField("", text: $name).textFieldStyle(.plain)
                         .padding(.horizontal, 7).frame(height: 24)
@@ -916,15 +918,15 @@ struct FolderRow: View {
                 } else {
                     Text(folder.name).lineLimit(1)
                 }
-                if let live = folder.live, live.error != nil { Image(systemName: "exclamationmark.triangle").font(.system(size: 9)).help(live.error ?? "") }
+                if let live = folder.live, live.error != nil { Image(systemName: "exclamationmark.triangle").font(.ui(9)).help(live.error ?? "") }
                 Spacer()
                 if folder.live != nil && hover {
-                    Button { LiveFolders.shared.refresh(folder.id, force: true) } label: { Image(systemName: "arrow.clockwise").font(.system(size: 9)) }.buttonStyle(.plain)
+                    Button { LiveFolders.shared.refresh(folder.id, force: true) } label: { Image(systemName: "arrow.clockwise").font(.ui(9)) }.buttonStyle(.plain)
                 }
-                if !folder.open { Text("\(tabIds(in: folder.children).count)").font(.system(size: 11)).foregroundStyle(theme.dim).padding(.trailing, 6) }
+                if !folder.open { Text("\(tabIds(in: folder.children).count)").font(.ui(11)).foregroundStyle(theme.dim).padding(.trailing, 6) }
             }
             .padding(.leading, 10 + CGFloat(depth) * 12).padding(.trailing, 5)
-            .frame(height: 34)
+            .frame(height: UI.row)
             .background(RoundedRectangle(cornerRadius: 8).fill(hover ? theme.hover : .clear))
             .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(theme.focus, lineWidth: indicator == 0 ? 1.5 : 0))
             .overlay(alignment: indicator == -1 ? .top : .bottom) { if indicator == -1 || indicator == 1 { Capsule().fill(theme.text).frame(height: 2).padding(.horizontal, 4) } }
@@ -1010,16 +1012,16 @@ struct TabRow: View {
             Spacer(minLength: 2)
             if rt.playing || rt.muted {
                 Button { WebEngine.shared.setMuted(id, !rt.muted) } label: {
-                    Image(systemName: rt.muted ? "speaker.slash.fill" : "speaker.wave.2.fill").font(.system(size: 10)).foregroundStyle(theme.dim)
+                    Image(systemName: rt.muted ? "speaker.slash.fill" : "speaker.wave.2.fill").font(.ui(10)).foregroundStyle(theme.dim)
                 }.buttonStyle(.plain).help(rt.muted ? T("Remettre le son") : T("Couper le son"))
             }
-            if rt.camera || rt.microphone { Image(systemName: rt.camera ? "video.fill" : "mic.fill").font(.system(size: 10)).foregroundStyle(.red) }
+            if rt.camera || rt.microphone { Image(systemName: rt.camera ? "video.fill" : "mic.fill").font(.ui(10)).foregroundStyle(.red) }
             if drifted && (hover || active) {
                 RowAction(icon: "arrow.uturn.backward", help: T("Revenir à l’adresse épinglée"), theme: theme) {
                     if let p = tab?.pinnedUrl, let u = URL(string: p) { WebEngine.shared.view(for: id)?.load(URLRequest(url: u)); ctl?.select(id) }
                 }
             }
-            if inSplit { Image(systemName: "rectangle.split.2x1").font(.system(size: 10)).foregroundStyle(theme.dim) }
+            if inSplit { Image(systemName: "rectangle.split.2x1").font(.ui(10)).foregroundStyle(theme.dim) }
             if hover && (zone == .today || !asleep) {
                 RowAction(icon: zone == .today ? "xmark" : "minus", help: zone == .today ? T("Fermer (⌘W)") : T("Mettre en veille"), theme: theme) {
                     withAnimation(.easeOut(duration: 0.18)) { ctl?.close(id) }
@@ -1028,7 +1030,7 @@ struct TabRow: View {
             }
         }
         .padding(.leading, 10 + CGFloat(depth) * 12).padding(.trailing, 5)
-        .frame(height: 34)
+        .frame(height: UI.row)
         .background(
             RoundedRectangle(cornerRadius: 8).fill(active || selected ? theme.active : hover ? theme.hover : .clear)
                 .shadow(color: .black.opacity(active ? 0.12 : 0), radius: 1, y: 1)
@@ -1090,7 +1092,7 @@ struct RowAction: View {
     @State private var hover = false
     var body: some View {
         Button(action: action) {
-            Image(systemName: icon).font(.system(size: 10, weight: .bold))
+            Image(systemName: icon).font(.ui(10, weight: .bold))
                 .frame(width: 22, height: 22)
                 .foregroundStyle(hover ? theme.text : theme.dim)
                 .background(RoundedRectangle(cornerRadius: 6).fill(hover ? theme.hover : .clear))
@@ -1332,7 +1334,7 @@ struct SpaceDot: View {
             if space.emoji.isEmpty {
                 Circle().fill(active ? theme.text : theme.dim).frame(width: 7, height: 7)
             } else {
-                Text(space.emoji).font(.system(size: 14))
+                Text(space.emoji).font(.ui(14))
             }
         }
         .frame(minWidth: 26, minHeight: 26)
@@ -1355,11 +1357,11 @@ struct MeetingCard: View {
     var body: some View {
         let live = event.start <= Date()
         HStack(spacing: 8) {
-            Image(systemName: "calendar").font(.system(size: 12))
+            Image(systemName: "calendar").font(.ui(12))
             VStack(alignment: .leading, spacing: 1) {
-                Text(event.title).font(.system(size: 11.5, weight: .medium)).lineLimit(1)
+                Text(event.title).font(.ui(11.5, weight: .medium)).lineLimit(1)
                 Text(live ? T("En cours") : event.start.formatted(.relative(presentation: .named).locale(I18n.locale)))
-                    .font(.system(size: 10)).foregroundStyle(theme.dim)
+                    .font(.ui(10)).foregroundStyle(theme.dim)
             }
             Spacer()
             if let j = event.joinURL {
@@ -1413,7 +1415,7 @@ struct DownloadsButton: View {
         ToolButton(icon: "arrow.down.circle", help: T("Téléchargements (⌥⌘L)"), theme: theme) { AppDelegate.shared.openDownloads() }
             .scaleEffect(big ? 1.3 : 1)
             .onChange(of: model.downloadPulse) {
-                guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+                guard !UI.reduceMotion else { return }
                 withAnimation(.spring(duration: 0.22)) { big = true }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { withAnimation(.spring(duration: 0.35)) { big = false } }
             }
@@ -1428,7 +1430,7 @@ struct SplitDropMark: View {
         RoundedRectangle(cornerRadius: radius)
             .strokeBorder(color.opacity(0.85), style: StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
             .overlay(alignment: .trailing) {
-                Image(systemName: "rectangle.split.2x1.fill").font(.system(size: 11, weight: .semibold)).foregroundStyle(color)
+                Image(systemName: "rectangle.split.2x1.fill").font(.ui(11, weight: .semibold)).foregroundStyle(color)
                     .padding(.trailing, 7)
             }
             .allowsHitTesting(false)

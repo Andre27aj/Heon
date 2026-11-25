@@ -43,17 +43,23 @@ public struct Look: Codable, Equatable, Hashable {
     public var tint: Double = 0.74    // intensité de la teinte (0.3…1)
     public var theme: String = "auto" // auto (d'après la couleur) | light | dark | system (suit macOS)
     public var bg: Background? = nil
+    public var grain: Double = 0          // texture « grain » sur le fond (0…1)
+    public var nightColor: String = ""    // couleur de l'espace la nuit (#RRGGBB) ou "" (pas de thème de nuit)
+    public var nightGrad: String = ""     // 2e couleur du dégradé la nuit ou ""
     public init() {}
-    enum K: String, CodingKey { case grad, anim, tint, theme, bg }
+    enum K: String, CodingKey { case grad, anim, tint, theme, bg, grain, nightColor, nightGrad }
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: K.self)
         grad = c.v(.grad, ""); anim = c.v(.anim, false); tint = c.v(.tint, 0.74); theme = c.v(.theme, "auto"); bg = c.o(.bg)
+        grain = c.v(.grain, 0); nightColor = c.v(.nightColor, ""); nightGrad = c.v(.nightGrad, "")
         self = Look.sanitize(self)
     }
     public func encode(to e: Encoder) throws {
         var c = e.container(keyedBy: K.self)
         try c.encode(grad, forKey: .grad); try c.encode(anim, forKey: .anim); try c.encode(tint, forKey: .tint)
         try c.encode(theme, forKey: .theme); try c.encode(bg, forKey: .bg)
+        if grain > 0 { try c.encode(grain, forKey: .grain) }
+        if !nightColor.isEmpty { try c.encode(nightColor, forKey: .nightColor); try c.encode(nightGrad, forKey: .nightGrad) }
     }
 }
 
@@ -240,10 +246,11 @@ public struct Settings: Codable, Equatable {
     public var searchSuggestions = true           // suggestions du moteur de recherche pendant la frappe
     public var aiShortTitles = true               // titres d'onglets courts écrits par l'IA (nouveaux onglets)
     public var aiMemory = true                    // l'IA se souvient de ce que l'utilisateur lui demande de retenir
+    public var ui = UIPrefs()                     // apparence de Héon (icône, pages, sidebar, police, nouvel onglet…)
     public init() {}
     enum K: String, CodingKey {
         case searchEngine, archiveAfterHours, sidebarVisible, sidebarWidth, sleepAfterMinutes, siteZoom, linkRules, externalLinks
-        case keepAlive, sounds, shortcutTips, calendarURL, aiEnabled, aiProvider, aiOpenRouterModel, aiLocalApp, aiLocalModel, syncEnabled, blockerLists, glow, splitView, searchSuggestions, aiShortTitles, aiMemory
+        case keepAlive, sounds, shortcutTips, calendarURL, aiEnabled, aiProvider, aiOpenRouterModel, aiLocalApp, aiLocalModel, syncEnabled, blockerLists, glow, splitView, searchSuggestions, aiShortTitles, aiMemory, ui
     }
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: K.self)
@@ -261,6 +268,54 @@ public struct Settings: Codable, Equatable {
         calendarURL = c.v(.calendarURL, ""); aiEnabled = c.v(.aiEnabled, false); aiProvider = c.v(.aiProvider, "local"); aiOpenRouterModel = c.v(.aiOpenRouterModel, def.aiOpenRouterModel); aiLocalApp = c.v(.aiLocalApp, "ollama"); aiLocalModel = c.v(.aiLocalModel, ""); syncEnabled = c.v(.syncEnabled, false)
         blockerLists = c.o(.blockerLists); glow = c.v(.glow, true); splitView = c.v(.splitView, true); searchSuggestions = c.v(.searchSuggestions, true)
         aiShortTitles = c.v(.aiShortTitles, true); aiMemory = c.v(.aiMemory, true)
+        ui = c.v(.ui, UIPrefs())
+    }
+}
+
+/// Apparence de Héon (réglages › Apparence). Lecture tolérante : chaque valeur absente ou hors limites prend sa valeur par défaut.
+public struct UIPrefs: Codable, Equatable, Hashable {
+    public var appIcon = "classic"        // classic | space | noir | sepia | negative
+    public var corner: Double = 10        // arrondi des pages (0…24)
+    public var gap: Double = 8            // marge autour des pages (0…24)
+    public var shadow: Double = 1         // force de l'ombre des pages (0…2)
+    public var sidebarRight = false       // sidebar à droite
+    public var compact = false            // onglets plus serrés
+    public var scale: Double = 1          // taille du texte de l'interface (0.85…1.3)
+    public var font = "system"            // system | rounded | serif | mono
+    public var glowColor = ""             // couleur de la lueur de chargement ("" = celle de l'espace)
+    public var reduceMotion = false       // animations réduites
+    public var outline = "subtle"         // contour de la page sélectionnée : none | subtle | thick | glow
+    public var outlineColor = ""          // "" = automatique, "space" = couleur de l'espace, ou #RRGGBB
+    public var outlineWidth: Double = 2   // 1…6
+    public var outlineAlways = false      // aussi quand une seule page est affichée
+    public var night = false              // thème de nuit (couleurs de nuit des espaces)
+    public var nightFrom: Int = 20        // heure de début (0…23)
+    public var nightTo: Int = 7           // heure de fin (0…23)
+    public var ntClock = true             // page « nouvel onglet » : heure
+    public var ntMessage = ""             // message perso
+    public var ntShortcuts = true         // raccourcis vers les sites les plus visités
+    public var ntBackground = ""          // image de fond (fichier dans backgrounds/) ou ""
+    public var siteFont = ""              // police de tous les sites : "" | system | serif | rounded | mono
+    public init() {}
+    enum K: String, CodingKey {
+        case appIcon, corner, gap, shadow, sidebarRight, compact, scale, font, glowColor, reduceMotion, outline, outlineColor, outlineWidth, outlineAlways
+        case night, nightFrom, nightTo, ntClock, ntMessage, ntShortcuts, ntBackground, siteFont
+    }
+    public init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: K.self)
+        let def = UIPrefs()
+        func clamp(_ v: Double, _ lo: Double, _ hi: Double, _ dv: Double) -> Double { v.isFinite ? min(hi, max(lo, v)) : dv }
+        appIcon = c.v(.appIcon, def.appIcon)
+        corner = clamp(c.v(.corner, def.corner), 0, 24, def.corner); gap = clamp(c.v(.gap, def.gap), 0, 24, def.gap)
+        shadow = clamp(c.v(.shadow, def.shadow), 0, 2, def.shadow)
+        sidebarRight = c.v(.sidebarRight, false); compact = c.v(.compact, false)
+        scale = clamp(c.v(.scale, 1), 0.85, 1.3, 1); font = c.v(.font, def.font)
+        glowColor = c.v(.glowColor, ""); reduceMotion = c.v(.reduceMotion, false)
+        outline = ["none", "subtle", "thick", "glow"].contains(c.v(.outline, "")) ? c.v(.outline, "") : def.outline
+        outlineColor = c.v(.outlineColor, ""); outlineWidth = clamp(c.v(.outlineWidth, 2), 1, 6, 2); outlineAlways = c.v(.outlineAlways, false)
+        night = c.v(.night, false); nightFrom = min(23, max(0, c.v(.nightFrom, 20))); nightTo = min(23, max(0, c.v(.nightTo, 7)))
+        ntClock = c.v(.ntClock, true); ntMessage = c.v(.ntMessage, ""); ntShortcuts = c.v(.ntShortcuts, true); ntBackground = c.v(.ntBackground, "")
+        siteFont = c.v(.siteFont, "")
     }
 }
 

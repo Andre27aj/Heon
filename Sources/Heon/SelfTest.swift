@@ -735,6 +735,49 @@ enum SelfTest {
                   "traduction (réponse relue) et Boost rapide (couleurs, police)", "p1=\(String(describing: p1)) p2=\(String(describing: p2)) \(found) style=\(st) après=\(off)")
         }
 
+        // 13j. Apparence : réglages relus avec limites, thème partagé par un code, marges / sidebar à droite / contour,
+        //      thème de nuit, police de tous les sites, icône de l'app
+        do {
+            let bad = try? JSONDecoder().decode(UIPrefs.self, from: Data(#"{"corner": 99, "gap": -5, "outline": "bizarre", "scale": 9}"#.utf8))
+            let keepUI = s.state.settings.ui
+            let spId = c.model.spaceId
+            let keepSpace = s.space(spId)
+            var code: ThemeCode? = nil
+            if let sp = s.space(spId) {
+                var t = sp; ThemePreset.all[2].apply(to: &t)
+                code = ThemeCode.parse(ThemeCode.make(t))
+            }
+            // marges à 0, sidebar à droite, contour « lueur » même sur une seule page
+            s.mutate { $0.settings.ui.gap = 0; $0.settings.ui.sidebarRight = true; $0.settings.ui.outline = "glow"; $0.settings.ui.outlineAlways = true
+                       $0.settings.ui.outlineWidth = 3; $0.settings.ui.outlineColor = "#FF0000" }
+            c.restyle(); await wait(0.5)
+            let wf = c.webHost.frame, sbf = c.testSidebarFrame, rootW = c.window?.contentView?.bounds.width ?? 0
+            let pane = c.activeTab.flatMap { c.testPanes[$0] }
+            let border = pane?.clip.layer?.borderWidth ?? -1, glowOp = pane?.layer?.shadowOpacity ?? -1
+            let layoutOK = abs(wf.minX) < 1 && abs(wf.minY) < 1 && abs(sbf.maxX - rootW) < 1 && abs(wf.maxX - sbf.minX) < 1
+            // thème de nuit : l'heure actuelle est « la nuit », l'espace prend sa couleur de nuit
+            let h = Calendar.current.component(.hour, from: Date())
+            s.mutate { $0.settings.ui.night = true; $0.settings.ui.nightFrom = h; $0.settings.ui.nightTo = (h + 1) % 24 }
+            s.updateSpace(spId) { $0.look.nightColor = "#102030"; $0.look.nightGrad = "" }
+            Night.shared.update()
+            let nightColor = s.space(spId)?.shownColor ?? ""
+            // police de tous les sites
+            s.mutate { $0.settings.ui.siteFont = "serif" }
+            WebEngine.shared.addonsChanged(); await wait(0.6)
+            let ff = (try? await v.evaluateJavaScript("getComputedStyle(document.querySelector('h1')).fontFamily", in: nil, contentWorld: .page)) as? String ?? ""
+            let icon = AppIcon.render(NSApp.applicationIconImage, style: "noir", color: "") != nil
+            // tout remettre comme avant
+            s.mutate { $0.settings.ui = keepUI }
+            if let keepSpace { s.updateSpace(spId) { $0 = keepSpace } }
+            Night.shared.update(); WebEngine.shared.addonsChanged(); c.restyle(); await wait(0.3)
+            check(bad?.corner == 24 && bad?.gap == 0 && bad?.outline == "subtle" && bad?.scale == 1.3
+                  && code?.color == ThemePreset.all[2].color && code?.look.grad == ThemePreset.all[2].grad && code?.look.bg == nil
+                  && layoutOK && abs(border - 3) < 0.01 && glowOp > 0.8 && nightColor == "#102030" && (ff.lowercased().contains("new york") || ff.lowercased().contains("serif"))
+                  && icon,
+                  "apparence : réglages, code de thème, sidebar à droite, contour, nuit, police, icône",
+                  "décodé=\(String(describing: bad)) code=\(code?.color ?? "-") pages=\(wf) sidebar=\(sbf) largeur=\(rootW) contour=\(border) lueur=\(glowOp) nuit=\(nightColor) police=\(ff) icône=\(icon)")
+        }
+
         // 15. YouTube (réseau) : SponsorBlock et Return YouTube Dislike
         // profil de test vierge : la fenêtre de consentement de YouTube (Europe) cache la page ; « tout refuser » d'avance
         if let ck = HTTPCookie(properties: [.domain: ".youtube.com", .path: "/", .name: "SOCS", .value: "CAI", .secure: "TRUE",

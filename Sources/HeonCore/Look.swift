@@ -37,6 +37,9 @@ extension Look {
         o.anim = l.anim && !o.grad.isEmpty
         o.tint = l.tint.isFinite ? min(1, max(0.3, l.tint)) : 0.74
         o.theme = ["light", "dark", "system"].contains(l.theme) ? l.theme : "auto"
+        o.grain = l.grain.isFinite ? min(1, max(0, l.grain)) : 0
+        o.nightColor = Colors.validHex(l.nightColor)
+        o.nightGrad = o.nightColor.isEmpty ? "" : Colors.validHex(l.nightGrad)
         if let bg = l.bg, bg.file.range(of: backgroundFileRE, options: .regularExpression) != nil {
             o.bg = Background(file: bg.file, kind: bg.kind == "video" ? "video" : "image",
                               blur: bg.blur.isFinite ? min(40, max(0, bg.blur)) : 0,

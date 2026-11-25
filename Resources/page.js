@@ -31,6 +31,7 @@ const ipcRenderer = (() => {
       mediaHold: !!(window.__HEON_TAB || {}).hold,
       hidden: best(G.hidden, h) || [],
       ai: !!G.ai,
+      siteFont: G.siteFont || '',
     });
   };
   Object.defineProperty(window, '__heonEmit', {
@@ -1034,12 +1035,12 @@ const webFrame = {
     rounded: 'ui-rounded, "SF Pro Rounded", -apple-system, sans-serif',
     mono: 'ui-monospace, "SF Mono", Menlo, monospace',
   };
-  const quick = (b) => {
+  const quick = (b, siteFont) => {
     let out = '';
     const h = Math.round(Number(b.hue) || 0) % 360;
     if (h) out += `html { filter: hue-rotate(${h}deg) !important; }
       img, video, picture, canvas, iframe, embed, object, svg image { filter: hue-rotate(-${h}deg) !important; }\n`;
-    const f = BOOST_FONTS[b.font];
+    const f = BOOST_FONTS[b.font] || BOOST_FONTS[siteFont];
     if (f) out += `body, body :not(code):not(pre):not(kbd):not(samp):not(i):not([class*="icon"]):not([class*="Icon"]):not([class*="symbol"]) { font-family: ${f} !important; }\n`;
     return out;
   };
@@ -1049,7 +1050,8 @@ const webFrame = {
     modules.push({
       apply(c) {
         const b = c.boost && c.boost.enabled !== false ? c.boost : null;
-        const css = (b ? quick(b) : '') + ((b && b.css) || '');
+        // police de tous les sites (Réglages › Apparence), sauf si le Boost du site en choisit une autre
+        const css = quick(b || {}, c.siteFont) + ((b && b.css) || '');
         if (css !== boostCss) {
           setCSS('boost', false);
           if (css) setCSS('boost', true, css);

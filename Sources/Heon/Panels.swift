@@ -45,7 +45,7 @@ enum Panels {
         case .clearData: view = AnyView(ClearDataView()); size = NSSize(width: 460, height: 360)
         case .extensions: view = AnyView(ExtensionsView())
         case .welcome: view = AnyView(WelcomeView()); size = NSSize(width: 640, height: 600)
-        case .space(let id): view = AnyView(SpaceEditor(spaceId: id)); size = NSSize(width: 460, height: 640)
+        case .space(let id): view = AnyView(SpaceEditor(spaceId: id)); size = NSSize(width: 480, height: 720)
         case .boost(let h): view = AnyView(BoostEditor(host: h)); size = NSSize(width: 560, height: 600)
         }
         if case .settings = kind { size = NSSize(width: 780, height: 600) }
@@ -139,11 +139,13 @@ struct SettingsView: View {
     @State private var syncPass = ""
     @State private var memTick = 0
 
-    enum Pane: CaseIterable { case general, tabs, links, calendar, passwords, sync, ai, data }
-    @State private var pane = ProcessInfo.processInfo.environment["HEON_AI_PROVIDER"] == nil ? Pane.general : Pane.ai
+    enum Pane: CaseIterable { case general, appearance, tabs, links, calendar, passwords, sync, ai, data }
+    @State private var pane = ProcessInfo.processInfo.environment["HEON_SETTINGS_PANE"] == "appearance" ? Pane.appearance
+        : (ProcessInfo.processInfo.environment["HEON_AI_PROVIDER"] == nil ? Pane.general : Pane.ai)
     private func info(_ p: Pane) -> (title: String, icon: String) {
         switch p {
         case .general: return (T("Général"), "gearshape")
+        case .appearance: return (T("Apparence"), "paintpalette")
         case .tabs: return (T("Onglets"), "square.on.square")
         case .links: return (T("Liens des autres apps"), "arrow.up.forward.app")
         case .calendar: return (T("Agenda en direct"), "calendar")
@@ -405,6 +407,8 @@ struct SettingsView: View {
                         Text(T("Anthropic n’autorise pas les applications tierces à utiliser un abonnement Claude Pro ou Max : l’IA de Héon passe donc par une clé de l’API Claude, facturée à l’usage.")).font(.caption).foregroundStyle(.secondary)
                     }
                 }
+        case .appearance:
+                AppearancePane()
         case .passwords:
                 Section(title: T("Mots de passe"), icon: "key") {
                     Text(T("{0} mots de passe enregistrés, chiffrés avec le trousseau macOS. Touch ID est demandé pour les afficher ou les copier.", Passwords.shared.entries.count)).font(.caption).foregroundStyle(.secondary)
@@ -1068,6 +1072,7 @@ struct SpaceEditor: View {
                         Slider(value: Binding(get: { bg.dim }, set: { v in store.updateSpace(spaceId) { $0.look.bg?.dim = v } }), in: 0...0.8) { Text(T("Assombrir")) }
                     }
                 }
+                SpaceThemeSection(spaceId: spaceId)
                 SwiftUI.Section(T("Profil")) {
                     Toggle(T("Profil séparé (cookies, comptes et cache propres à cet espace)"), isOn: Binding(get: { sp.isolated }, set: { v in
                         store.updateSpace(spaceId) { $0.isolated = v }
@@ -1095,7 +1100,7 @@ struct SpaceEditor: View {
     }
     /// Fonds plus utilisés par aucun espace (et vieux de plus de 10 min) : supprimés.
     func cleanupBackgrounds() {
-        let used = Set(store.state.spaces.compactMap { $0.look.bg?.file })
+        let used = Set(store.state.spaces.compactMap { $0.look.bg?.file } + [store.state.settings.ui.ntBackground])
         for f in (try? FileManager.default.contentsOfDirectory(at: Paths.backgrounds, includingPropertiesForKeys: [.contentModificationDateKey])) ?? [] where !used.contains(f.lastPathComponent) {
             if let d = try? f.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate, Date().timeIntervalSince(d) > 600 { try? FileManager.default.removeItem(at: f) }
         }

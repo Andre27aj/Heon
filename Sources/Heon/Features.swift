@@ -520,7 +520,7 @@ enum MiniChrome {
         let state = MiniState(webView)
         let root = NSView()
         root.wantsLayer = true
-        let back = NSHostingView(rootView: MiniBackdrop(color: sp?.color ?? "#B9A9F0", dark: theme.dark))
+        let back = NSHostingView(rootView: MiniBackdrop(color: sp?.shownColor ?? "#B9A9F0", dark: theme.dark))
         let bar = NSHostingView(rootView: MiniBar(state: state, theme: theme, webView: webView, primary: primary, menu: menu, action: action))
         let card = NSView()
         card.wantsLayer = true

@@ -84,6 +84,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     /// Zone des pages (sous la sidebar à droite) : une carte arrondie par page affichée.
     let webHost = NSView()
     private var panes: [String: PaneView] = [:]
+    /// Auto-test : cadres des pages et de la sidebar.
+    var testPanes: [String: PaneView] { panes }
+    var testSidebarFrame: NSRect { sidebarHost.frame }
     let glow = GlowView()
     private var shown: [String] = []
     func isShowing(_ id: String) -> Bool { shown.contains(id) }
@@ -94,7 +97,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     var recentOrder: [String] = []   // onglets du plus récent au plus ancien (⌃Tab)
 
     static let topHeight: CGFloat = 46   // rangée des pastilles de fenêtre et des boutons
-    static let gap: CGFloat = 8          // marge autour de la carte
+    static var gap: CGFloat { UI.gap }   // marge autour de la carte (Réglages › Apparence)
 
     var store: Store { Store.shared }
     var engine: WebEngine { WebEngine.shared }
@@ -137,7 +140,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         backdropHost = NSHostingView(rootView: env(AnyView(SpaceBackdrop())))
         sidebarHost = NSHostingView(rootView: env(AnyView(SidebarView())))
         sidebarHost.sizingOptions = []
-        emptyHost = HideableHostingView(rootView: env(AnyView(EmptyState())))
+        emptyHost = HideableHostingView(rootView: env(AnyView(NewTabPage())))
         crashHost = HideableHostingView(rootView: env(AnyView(SadTab())))
         overlayHost = PassthroughHostingView(rootView: env(AnyView(OverlayLayer())))
         overlayHost.sizingOptions = []
@@ -145,7 +148,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         for h in [backdropHost!, sidebarHost!, emptyHost!, crashHost!, overlayHost!] { h.safeAreaRegions = [] }
         for v in [emptyHost!, crashHost!] {
             v.wantsLayer = true
-            v.layer?.cornerRadius = 10
+            v.layer?.cornerRadius = UI.corner
             v.layer?.masksToBounds = true
         }
         webHost.wantsLayer = true
@@ -169,7 +172,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     private func observe() {
         withObservationTracking {
             _ = model.spaceId; _ = model.activeBySpace; _ = model.sidebarPeek; _ = model.fullscreen
-            _ = store.state
+            _ = store.state; _ = Night.shared.isNight
         } onChange: { [weak self] in
             DispatchQueue.main.async {
                 guard let self else { return }
@@ -184,12 +187,18 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         let split = s.split.map { "\($0.a)|\($0.b)|\($0.ratio)" } ?? "-"
         let alive = model.activeId.map { store.tab($0) != nil } ?? false
         return [model.spaceId, model.activeId ?? "-", "\(alive)", split, "\(s.settings.sidebarVisible)", "\(Int(s.settings.sidebarWidth))",
-                "\(model.sidebarPeek)", "\(model.fullscreen)", "\(s.spaces.count)", "\(s.settings.glow)", s.space(model.spaceId)?.color ?? ""].joined(separator: "#")
+                "\(model.sidebarPeek)", "\(model.fullscreen)", "\(s.spaces.count)", "\(s.settings.glow)", s.space(model.spaceId)?.shownColor ?? "", "\(s.settings.ui.hashValue)"].joined(separator: "#")
     }
 
     private var lastActivated: String?
     var sidebarWidth: CGFloat { CGFloat(store.state.settings.sidebarWidth) }
     var sidebarVisible: Bool { store.state.settings.sidebarVisible && !model.fullscreen }
+    var sidebarRight: Bool { store.state.settings.ui.sidebarRight }
+    /// Réglages d'apparence changés : mise en page, contour, lueur.
+    func restyle() {
+        signature = ""
+        refresh()
+    }
 
     /// Mise en page. `animated` : sidebar qui apparaît / disparaît en douceur.
     func layout(animated: Bool = false) {
@@ -201,16 +210,20 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         overlayHost.frame = b
         let g = model.fullscreen ? 0 : Self.gap
         let sw = sidebarWidth
-        let left = sidebarVisible ? sw : g
-        let card = NSRect(x: left, y: g, width: max(100, b.width - left - g), height: b.height - g * 2)
-        // sidebar : dans la fenêtre, ou flottante au bord gauche quand elle est masquée
+        let right = sidebarRight
+        // sidebar à gauche (par défaut) ou à droite : la page prend le reste, avec la marge choisie
+        let lead = sidebarVisible && !right ? sw : g, trail = sidebarVisible && right ? sw : g
+        let card = NSRect(x: lead, y: g, width: max(100, b.width - lead - trail), height: b.height - g * 2)
+        // sidebar : dans la fenêtre, ou flottante au bord quand elle est masquée
         let floating = !sidebarVisible && model.sidebarPeek && !model.fullscreen
-        let sbFrame = NSRect(x: (sidebarVisible || floating) ? 0 : -sw - 12, y: 0, width: sw, height: b.height)
+        let shownSB = sidebarVisible || floating
+        let sbFrame = NSRect(x: right ? (shownSB ? b.width - sw : b.width + 12) : (shownSB ? 0 : -sw - 12), y: 0, width: sw, height: b.height)
         sidebarHost.wantsLayer = true
         sidebarHost.layer?.cornerRadius = floating ? 12 : 0
-        sidebarHost.layer?.maskedCorners = [.layerMaxXMinYCorner, .layerMaxXMaxYCorner]
+        sidebarHost.layer?.maskedCorners = right ? [.layerMinXMinYCorner, .layerMinXMaxYCorner] : [.layerMaxXMinYCorner, .layerMaxXMaxYCorner]
         sidebarHost.shadow = floating ? { let s = NSShadow(); s.shadowBlurRadius = 30; s.shadowColor = NSColor.black.withAlphaComponent(0.28); return s }() : nil
-        sidebarHost.layer?.backgroundColor = floating ? NSColor(hex: space?.color ?? "#B9A9F0").withAlphaComponent(0.97).cgColor : nil
+        sidebarHost.layer?.backgroundColor = floating ? NSColor(hex: space?.shownColor ?? "#B9A9F0").withAlphaComponent(0.97).cgColor : nil
+        for v in [emptyHost!, crashHost!] { v.layer?.cornerRadius = model.fullscreen ? 0 : UI.corner }
         let apply = {
             self.webHost.frame = card
             self.emptyHost.frame = card
@@ -218,7 +231,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
             self.sidebarHost.frame = sbFrame
             self.glow.frame = card.insetBy(dx: -6, dy: -6)
         }
-        if animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+        if animated && !UI.reduceMotion {
             NSAnimationContext.runAnimationGroup { ctx in
                 ctx.duration = 0.28
                 ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.8, 0.2, 1)
@@ -233,7 +246,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         // poignée du bord de la sidebar (dans la marge entre la sidebar et la page)
         let showSB = sidebarVisible && !model.fullscreen
         sidebarHandle.isHidden = !showSB
-        if showSB { sidebarHandle.frame = NSRect(x: sw - 4, y: 0, width: 8, height: b.height) }
+        if showSB { sidebarHandle.frame = NSRect(x: right ? b.width - sw - 4 : sw - 4, y: 0, width: 8, height: b.height) }
         layoutPanes()
         positionTrafficLights()
     }
@@ -257,7 +270,12 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         } else if let id = shown.first {
             panes[id]?.frame = r
         }
-        for (id, p) in panes { p.focused = shown.count == 2 && id == model.activeId; p.rounded = !model.fullscreen }
+        let outlineAll = UI.prefs.outlineAlways
+        for (id, p) in panes {
+            p.rounded = !model.fullscreen
+            p.focused = (shown.count == 2 || (outlineAll && !model.fullscreen)) && id == model.activeId
+            p.restyle(spaceColor: space?.shownColor ?? "#B9A9F0")
+        }
         // poignée de la séparation du split view (dans l'espace entre les deux pages)
         splitHandle.isHidden = shown.count != 2
         if shown.count == 2 {
@@ -278,16 +296,18 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         container.frame = NSRect(x: 0, y: w.frame.height - h, width: container.frame.width, height: h)
         titlebar.frame = container.bounds
         let show = sidebarVisible || model.sidebarPeek
+        // sidebar à droite : les pastilles vont dans sa rangée du haut
+        let x0: CGFloat = sidebarRight ? w.frame.width - sidebarWidth + 16 : 16
         for (i, t) in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton].enumerated() {
             guard let b = w.standardWindowButton(t) else { continue }
-            b.setFrameOrigin(NSPoint(x: 16 + CGFloat(i) * 20, y: (h - b.frame.height) / 2))
+            b.setFrameOrigin(NSPoint(x: x0 + CGFloat(i) * 20, y: (h - b.frame.height) / 2))
             b.isHidden = !show
         }
         if model.trafficLights != show { model.trafficLights = show }
     }
 
     private func resizeSidebar(_ dx: CGFloat) {
-        let nw = max(190, min(480, sidebarWidth + dx))
+        let nw = max(190, min(480, sidebarWidth + (sidebarRight ? -dx : dx)))
         store.touch { $0.settings.sidebarWidth = Double(nw) }
         layout()
     }
@@ -308,7 +328,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
                 return e
             }
             guard !self.sidebarVisible, !self.model.fullscreen else { return e }
-            let x = e.locationInWindow.x
+            // distance au bord où se trouve la sidebar (gauche, ou droite si elle y est placée)
+            let x = self.sidebarRight ? w.frame.width - e.locationInWindow.x : e.locationInWindow.x
             if !self.model.sidebarPeek && x <= 6 { self.setPeek(true) }
             else if self.model.sidebarPeek && x > self.sidebarWidth + 24 && self.model.overlay == .none { self.setPeek(false) }
             return e
@@ -337,7 +358,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         // onglets qu'on quitte : image dans l'image automatique pour une vidéo en cours
         let changed = shown != ids
         // fondu enchaîné : l'ancienne page reste dessous le temps que la nouvelle apparaisse (pas de flash blanc)
-        let crossfade = changed && !ids.isEmpty && shown.count == 1 && ids.count == 1 && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let crossfade = changed && !ids.isEmpty && shown.count == 1 && ids.count == 1 && !UI.reduceMotion
         for old in shown where !ids.contains(old) {
             if let v = engine.existing(old), v.window === window {
                 AutoPip.leave(v, in: self)
@@ -375,7 +396,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         crashHost.isHidden = !(ids.first.map { engine.runtime($0).crashed } ?? false)
         layout(animated: animated)
         if let a = model.activeId, let v = engine.existing(a), model.overlay == .none, changed { window?.makeFirstResponder(v) }
-        glow.bind(to: model.activeId.map { engine.runtime($0) }, color: NSColor(hex: space?.color ?? "#B9A9F0"), enabled: store.settings.glow)
+        let glowHex = UI.prefs.glowColor.isEmpty ? (space?.shownColor ?? "#B9A9F0") : UI.prefs.glowColor
+        glow.bind(to: model.activeId.map { engine.runtime($0) }, color: NSColor(hex: glowHex), enabled: store.settings.glow)
+        AppIcon.apply()
         updateUserActivity()
         window?.title = model.activeId.map { store.label($0) } ?? "Héon"
     }
@@ -655,7 +678,7 @@ final class PaneView: NSView {
         super.layout()
         clip.frame = bounds
         clip.subviews.first?.frame = clip.bounds
-        layer?.shadowPath = CGPath(roundedRect: bounds, cornerWidth: rounded ? 10 : 0, cornerHeight: rounded ? 10 : 0, transform: nil)
+        layer?.shadowPath = CGPath(roundedRect: bounds, cornerWidth: rounded ? UI.corner : 0, cornerHeight: rounded ? UI.corner : 0, transform: nil)
     }
     /// Lecteur PDF de Héon au-dessus de la page (nil = la page web).
     func setPDF(_ r: NSView?) {
@@ -671,10 +694,48 @@ final class PaneView: NSView {
         v.autoresizingMask = [.width, .height]
         clip.addSubview(v)
     }
-    private func updateCorners() { clip.layer?.cornerRadius = rounded ? 10 : 0; layer?.shadowOpacity = rounded ? 0.12 : 0 }
+    private var spaceColor = "#B9A9F0"
+    private func updateCorners() {
+        let p = UI.prefs
+        clip.layer?.cornerRadius = rounded ? UI.corner : 0
+        layer?.shadowOpacity = rounded ? Float(0.12 * p.shadow) : 0
+        layer?.shadowRadius = 7 * CGFloat(0.5 + p.shadow / 2)
+        needsLayout = true
+    }
+    /// Apparence changée (arrondi, ombre, contour) ou couleur de l'espace.
+    func restyle(spaceColor: String) {
+        self.spaceColor = spaceColor
+        updateCorners()
+        updateBorder()
+    }
+    /// Contour de la page sélectionnée : style, couleur et épaisseur choisis dans Réglages › Apparence.
     private func updateBorder() {
-        clip.layer?.borderWidth = focused ? 2 : 0.5
-        clip.layer?.borderColor = (focused ? NSColor.labelColor.withAlphaComponent(0.55) : NSColor.black.withAlphaComponent(0.16)).cgColor
+        let p = UI.prefs
+        let on = focused && p.outline != "none"
+        let base: NSColor = p.outlineColor == "space" ? NSColor(hex: spaceColor)
+            : (p.outlineColor.hasPrefix("#") ? NSColor(hex: p.outlineColor) : NSColor.labelColor)
+        let w = CGFloat(p.outlineWidth)
+        switch on ? p.outline : "" {
+        case "thick":
+            clip.layer?.borderWidth = w + 2
+            clip.layer?.borderColor = base.withAlphaComponent(p.outlineColor.isEmpty ? 0.75 : 1).cgColor
+        case "glow":
+            clip.layer?.borderWidth = w
+            clip.layer?.borderColor = base.withAlphaComponent(0.9).cgColor
+        case "subtle":
+            clip.layer?.borderWidth = w
+            clip.layer?.borderColor = base.withAlphaComponent(p.outlineColor.isEmpty ? 0.55 : 0.85).cgColor
+        default:
+            clip.layer?.borderWidth = 0.5
+            clip.layer?.borderColor = NSColor.black.withAlphaComponent(0.16).cgColor
+        }
+        // lueur : l'ombre de la carte prend la couleur du contour
+        if on && p.outline == "glow" {
+            layer?.shadowColor = base.cgColor; layer?.shadowOpacity = 0.85; layer?.shadowRadius = 9 + w * 2; layer?.shadowOffset = .zero
+        } else {
+            layer?.shadowColor = NSColor.black.cgColor; layer?.shadowOffset = CGSize(width: 0, height: -3)
+            layer?.shadowOpacity = rounded ? Float(0.12 * p.shadow) : 0; layer?.shadowRadius = 7 * CGFloat(0.5 + p.shadow / 2)
+        }
     }
     /// Image d'attente (dernier aperçu) au-dessus d'une page qui se recharge, retirée en fondu une fois la page dessinée.
     private var placeholder: NSView?
@@ -703,7 +764,7 @@ final class PaneView: NSView {
         placeholderObs = []
         guard let ph = placeholder else { return }
         placeholder = nil
-        guard animated, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { ph.removeFromSuperview(); return }
+        guard animated, !UI.reduceMotion else { ph.removeFromSuperview(); return }
         NSAnimationContext.runAnimationGroup({ ctx in
             ctx.duration = 0.18
             ph.animator().alphaValue = 0
@@ -711,7 +772,7 @@ final class PaneView: NSView {
     }
     /// Changement d'onglet : la page apparaît en fondu.
     func fadeIn(from: Double = 0.4) {
-        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+        guard !UI.reduceMotion else { return }
         let a = CABasicAnimation(keyPath: "opacity")
         a.fromValue = from
         a.toValue = 1

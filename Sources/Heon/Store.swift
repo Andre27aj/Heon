@@ -259,7 +259,7 @@ struct AddonsConfig: Equatable {
 
     /// Ce que reçoivent les pages (window.__HEON) : pas tout, juste ce qui sert.
     func pagePayload() -> [String: Any] {
-        ["enabled": enabled, "speeds": speeds, "boosts": boosts, "dark": ["all": darkAll, "sites": darkSites], "lang": I18n.lang, "hidden": hiddenSelectors, "ai": AI.shared.available, "selftest": ProcessInfo.processInfo.environment["HEON_SELFTEST"] != nil]
+        ["enabled": enabled, "speeds": speeds, "boosts": boosts, "dark": ["all": darkAll, "sites": darkSites], "lang": I18n.lang, "hidden": hiddenSelectors, "ai": AI.shared.available, "siteFont": Store.shared.state.settings.ui.siteFont, "selftest": ProcessInfo.processInfo.environment["HEON_SELFTEST"] != nil]
     }
 
     func boost(for host: String) -> [String: Any]? {

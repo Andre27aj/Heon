@@ -35,7 +35,7 @@ struct CommandBar: View {
         let items = results()
         VStack(spacing: 0) {
             HStack(spacing: 10) {
-                Image(systemName: "magnifyingglass").font(.system(size: 15)).foregroundStyle(.secondary)
+                Image(systemName: "magnifyingglass").font(.ui(15)).foregroundStyle(.secondary)
                 CommandField(text: $query, completion: completion,
                              placeholder: mode == "split" ? T("Onglet ou URL à ouvrir à côté…") : mode == "edit" ? T("Aller à…") : T("Rechercher ou saisir une URL…"),
                              initial: mode == "edit" ? (store.tab(model.activeId)?.url ?? "") : model.commandPrefill,
@@ -53,7 +53,7 @@ struct CommandBar: View {
                              })
                     .frame(height: 26)
                 if mode != "new" {
-                    Text(mode == "edit" ? T("Onglet actuel") : T("Split view")).font(.system(size: 11, weight: .medium))
+                    Text(mode == "edit" ? T("Onglet actuel") : T("Split view")).font(.ui(11, weight: .medium))
                         .padding(.horizontal, 8).padding(.vertical, 3)
                         .background(Capsule().fill(Color.primary.opacity(0.08)))
                         .foregroundStyle(.secondary)
@@ -67,7 +67,7 @@ struct CommandBar: View {
                         VStack(alignment: .leading, spacing: 2) {
                             ForEach(Array(items.enumerated()), id: \.element.id) { i, it in
                                 if let sec = it.section, i == 0 || items[i - 1].section != sec {
-                                    Text(sec).font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+                                    Text(sec).font(.ui(11, weight: .semibold)).foregroundStyle(.secondary)
                                         .padding(.horizontal, 10).padding(.top, i == 0 ? 2 : 8).padding(.bottom, 2)
                                 }
                                 CmdRow(item: it, selected: i == selected)
@@ -292,7 +292,7 @@ struct CmdRow: View {
         HStack(spacing: 10) {
             Group {
                 switch item.icon {
-                case .symbol(let s): Image(systemName: s).font(.system(size: 13)).frame(width: 18)
+                case .symbol(let s): Image(systemName: s).font(.ui(13)).frame(width: 18)
                 case .tab(let id): FaviconView(tabId: id, size: 16)
                 case .url(let u): URLFavicon(url: u)
                 }
@@ -303,7 +303,7 @@ struct CmdRow: View {
             Spacer()
             if !item.badge.isEmpty { Text(item.badge).font(.caption).foregroundStyle(.secondary) }
         }
-        .font(.system(size: 13))
+        .font(.ui(13))
         .padding(.horizontal, 10).frame(height: 34)
         .background(RoundedRectangle(cornerRadius: 8).fill(selected ? Color.accentColor.opacity(0.18) : .clear))
         .contentShape(Rectangle())
@@ -415,7 +415,7 @@ struct SwitcherView: View {
                             .clipShape(RoundedRectangle(cornerRadius: 8))
                             HStack(spacing: 6) {
                                 FaviconView(tabId: id, size: 14)
-                                Text(store.label(id)).font(.system(size: 12)).lineLimit(1)
+                                Text(store.label(id)).font(.ui(12)).lineLimit(1)
                             }.frame(width: 200, alignment: .leading)
                         }
                         .padding(8)
