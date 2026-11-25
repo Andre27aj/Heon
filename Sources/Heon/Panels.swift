@@ -581,11 +581,15 @@ struct PasswordsView: View {
     @State private var revealed: [String: String] = [:]
     @State private var tick = 0
     @State private var editing: PasswordForm?
+    @State private var checking = false
+    @State private var onlyProblems = false
     struct PasswordForm: Identifiable { var id: String; var oldId: String?; var site = "", username = "", password = "" }
     var body: some View {
         let pw = Passwords.shared
         let list = pw.entries.filter { query.isEmpty || $0.origin.localizedCaseInsensitiveContains(query) || $0.username.localizedCaseInsensitiveContains(query) }
+            .filter { !onlyProblems || !PasswordCheck.problems($0).isEmpty }
             .sorted { $0.origin < $1.origin }
+        let sum = PasswordCheck.summary
         VStack(spacing: 0) {
             HStack {
                 TextField(T("Rechercher"), text: $query).textFieldStyle(.roundedBorder)
@@ -606,12 +610,48 @@ struct PasswordsView: View {
             }
             .id(tick)
             .padding(.horizontal, 12).padding(.bottom, 8)
+            // contrôle de sécurité : fuités (Have I Been Pwned, sans envoyer le mot de passe), réutilisés, faibles
+            HStack(spacing: 8) {
+                let bad = sum.pwned + sum.reused + sum.weak
+                Image(systemName: PasswordCheck.db.checkedAt == 0 ? "shield" : bad == 0 ? "checkmark.shield.fill" : "exclamationmark.shield.fill")
+                    .foregroundStyle(PasswordCheck.db.checkedAt == 0 ? AnyShapeStyle(.secondary) : bad == 0 ? AnyShapeStyle(.green) : AnyShapeStyle(.orange))
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(T("Contrôle de sécurité")).fontWeight(.medium)
+                    Text(PasswordCheck.db.checkedAt == 0 ? T("Jamais lancé : vérifie si tes mots de passe ont fuité, sont réutilisés ou trop simples.")
+                         : bad == 0 ? T("Aucun problème trouvé · vérifié le {0}", Date(timeIntervalSince1970: PasswordCheck.db.checkedAt / 1000).formatted(date: .abbreviated, time: .shortened))
+                         : T("{0} fuité(s) · {1} réutilisé(s) · {2} faible(s)", sum.pwned, sum.reused, sum.weak))
+                        .font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                }
+                Spacer()
+                if bad > 0 { Toggle(T("Problèmes seulement"), isOn: $onlyProblems).toggleStyle(.checkbox).font(.caption) }
+                if checking { ProgressView().controlSize(.small) }
+                Button(T("Vérifier")) {
+                    checking = true
+                    Task { @MainActor in
+                        let n = await PasswordCheck.runAll()
+                        checking = false; tick += 1
+                        if n == nil { let a = NSAlert(); a.messageText = T("Vérification incomplète"); a.informativeText = T("Le service Have I Been Pwned ne répond pas. Réessaie plus tard."); a.runModal() }
+                    }
+                }.disabled(checking || pw.entries.isEmpty)
+                .help(T("Seuls les 5 premiers caractères de l’empreinte de chaque mot de passe sont envoyés : ni le mot de passe, ni son empreinte complète ne quittent ton Mac."))
+            }
+            .padding(.horizontal, 12).padding(.bottom, 8)
             List {
                 ForEach(list, id: \.id) { e in
                     HStack {
                         VStack(alignment: .leading) {
                             Text(URLComponents(string: e.origin)?.host ?? e.origin).font(.headline)
                             Text(e.username.isEmpty ? T("(sans identifiant)") : e.username).foregroundStyle(.secondary)
+                            let probs = PasswordCheck.problems(e)
+                            if !probs.isEmpty {
+                                HStack(spacing: 4) {
+                                    ForEach(probs, id: \.self) { p in
+                                        Text(p).font(.caption2.weight(.semibold)).padding(.horizontal, 6).padding(.vertical, 1)
+                                            .background(Capsule().fill((p == T("Fuité") ? Color.red : Color.orange).opacity(0.18)))
+                                            .foregroundStyle(p == T("Fuité") ? Color.red : Color.orange)
+                                    }
+                                }
+                            }
                         }
                         Spacer()
                         if let r = revealed[e.id] { Text(r).font(.system(.body, design: .monospaced)).textSelection(.enabled) }
@@ -650,7 +690,9 @@ struct PasswordsView: View {
             PasswordEditor(form: f) { site, user, pass in
                 if let old = f.oldId { pw.delete(old) }
                 pw.upsert(origin: site, username: user, password: pass)
+                if let e = pw.entries.first(where: { $0.origin == site && $0.username == user }) { PasswordCheck.checkSaved(id: e.id) }
                 editing = nil; revealed = [:]; tick += 1
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2) { tick += 1 }
             } cancel: { editing = nil }
         }
     }
@@ -662,6 +704,9 @@ struct PasswordsView: View {
         guard p.runModal() == .OK, let u = p.url, let text = try? String(contentsOf: u, encoding: .utf8) else { return }
         let r = Passwords.shared.importCSV(text)
         tick += 1
+        // mots de passe importés : contrôle de sécurité dans la foulée
+        checking = true
+        Task { @MainActor in _ = await PasswordCheck.runAll(); checking = false; tick += 1 }
         PlainFile.offerTrash(u, lead: T("{0} ajoutés, {1} mis à jour depuis « {2} ».", r.added, r.updated, u.lastPathComponent), steps: [])
     }
     func exportCSV() {

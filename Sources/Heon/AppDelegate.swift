@@ -32,6 +32,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WebHost, NSMenuDelegat
     // MARK: lancement
     func applicationDidFinishLaunching(_ n: Notification) {
         SelfTest.runIfAsked()
+        PasswordCheck.weekly()
         // développement : ouvrir un panneau au lancement (captures de la copie de test)
         if let p = ProcessInfo.processInfo.environment["HEON_SHOW_PANEL"] {
             let kinds: [String: PanelKind] = ["settings": .settings, "addons": .addons, "autofill": .autofill, "library": .library]

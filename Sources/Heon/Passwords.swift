@@ -23,6 +23,13 @@ final class SafeStorage {
     /// Clé AES dérivée du secret « … Safe Storage » (créé s'il n'existe pas, pour celle de Héon).
     func aesKey() -> Data? {
         if let key { return key }
+        // copie d'auto-test : clé en mémoire seulement — jamais le trousseau de l'utilisateur (ni sa fenêtre d'autorisation)
+        if create, ProcessInfo.processInfo.environment["HEON_SELFTEST"] != nil {
+            var bytes = [UInt8](repeating: 0, count: 16)
+            _ = SecRandomCopyBytes(kSecRandomDefault, 16, &bytes)
+            key = Data(bytes)
+            return key
+        }
         var secret: Data?
         var q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
                                 kSecAttrAccount as String: account, kSecReturnData as String: true, kSecMatchLimit as String: kSecMatchLimitOne]
@@ -154,7 +161,11 @@ final class Passwords {
     func answer(_ id: String, _ answer: String) {
         guard let p = pending.removeValue(forKey: id) else { return }
         if answer == "never" { if !never.contains(p.origin) { never.append(p.origin) }; save() }
-        else if answer == "save" { upsert(origin: p.origin, username: p.username, password: p.password) }
+        else if answer == "save" {
+            upsert(origin: p.origin, username: p.username, password: p.password)
+            // contrôle de sécurité tout de suite : on prévient si ce mot de passe a fuité
+            if let e = entries.first(where: { $0.origin == p.origin && $0.username == p.username }) { MainActor.assumeIsolated { PasswordCheck.checkSaved(id: e.id) } }
+        }
     }
 
     func upsert(origin: String, username: String, password: String) {

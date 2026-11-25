@@ -659,6 +659,33 @@ enum SelfTest {
         }
         for a in Autofill.shared.addresses where a.family == "Test" { Autofill.shared.deleteAddress(a.id) }
 
+        // 13h. Contrôle de sécurité des mots de passe : fuité (5 caractères d'empreinte seulement envoyés), réutilisé, faible
+        do {
+            var sent: [String] = []
+            let leakSuffix = String(PasswordCheck.sha1("vacances2024").dropFirst(5))
+            let realFetch = PasswordCheck.fetchRange
+            PasswordCheck.fetchRange = { prefix in
+                sent.append(prefix)
+                return "0018A45C4D1DEF81644B54AB7F969B88D65:0\r\n" + (prefix == String(PasswordCheck.sha1("vacances2024").prefix(5)) ? "\(leakSuffix):42\r\n" : "")
+            }
+            let pw = Passwords.shared
+            pw.upsert(origin: "https://a.heon.test", username: "u1", password: "vacances2024")
+            pw.upsert(origin: "https://b-autre.test", username: "u2", password: "vacances2024")
+            pw.upsert(origin: "https://c-autre.test", username: "u3", password: "Xk9#mQ2!vR7zLp")
+            pw.upsert(origin: "https://d-autre.test", username: "u4", password: "azerty")
+            _ = await PasswordCheck.runAll()
+            let byUser = Dictionary(uniqueKeysWithValues: pw.entries.filter { $0.username.hasPrefix("u") && $0.origin.hasSuffix(".test") }.map { ($0.username, PasswordCheck.flags($0)) })
+            let saved = (try? String(contentsOf: Paths.data.appendingPathComponent("password-check.json"), encoding: .utf8)) ?? ""
+            check(byUser["u1"]??.pwned == 42 && byUser["u1"]??.reused == true && byUser["u2"]??.reused == true
+                  && byUser["u3"]??.pwned == 0 && byUser["u3"]??.reused == false && byUser["u3"]??.weak == false && byUser["u4"]??.weak == true
+                  && sent.allSatisfy { $0.count == 5 } && !saved.contains("vacances") && !saved.contains(leakSuffix),
+                  "mots de passe : fuités, réutilisés et faibles repérés, sans envoyer le mot de passe", "\(byUser) envoyé=\(sent)")
+            for e in pw.entries where e.username.hasPrefix("u") && e.origin.hasSuffix(".test") { pw.delete(e.id) }
+            PasswordCheck.fetchRange = realFetch
+            let real = (try? await PasswordCheck.pwnedCount("password")) ?? -1
+            soft(real > 1000, "Have I Been Pwned répond (« password » a fuité)", "\(real)")
+        }
+
         // 14. LanguageTool (réseau) : une faute dans un champ est signalée
         v.loadHTMLString("<title>lt</title><textarea name=msg></textarea>", baseURL: URL(string: "https://heon.test/lt"))
         await wait(1.2)
