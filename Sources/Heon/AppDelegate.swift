@@ -906,6 +906,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WebHost, NSMenuDelegat
     func tidyWithAI(_ spaceId: String) { AI.shared.tidy(spaceId: spaceId, in: main) }
     func askPage(_ q: String?) { AI.shared.askPage(q, in: main) }
     func askAI(_ q: String) { AI.shared.ask(q, in: main) }
+    func browseAI(_ q: String) { AI.shared.ask(q, in: main, browse: true) }
 
     // MARK: ⌃Tab
     func switcherStep(_ d: Int) {

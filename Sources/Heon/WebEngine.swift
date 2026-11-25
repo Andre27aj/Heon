@@ -533,6 +533,8 @@ extension WebEngine: WKNavigationDelegate {
         guard let v = webView as? HeonWebView, let url = v.url else { return }
         let id = v.tabId
         PageTexts.capture(v)
+        // titre court (IA) : quelques secondes après, pour avoir le titre final de la page
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { MainActor.assumeIsolated { AITitles.noteLoaded(tabId: id) } }
         if runtime(id).isPDF || (url.isFileURL && url.pathExtension.lowercased() == "pdf") { PDFReader.prepare(v) }
         Favicons.shared.fetch(for: v) { [weak self] link, image in
             guard let self else { return }
@@ -754,6 +756,19 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
                     push("", done: true)
                 } catch { push("", done: true, err: error.localizedDescription) }
             }
+        case "ai:link-summary":
+            // aperçu d'un lien (⇧ au survol) : Héon lit la page (sans cookies) et l'IA la résume dans une carte
+            guard AI.shared.available, let d = args.first as? [String: Any], let id = d["id"] as? String,
+                  let href = d["href"] as? String, href.hasPrefix("http") else { return replyHandler(false, nil) }
+            replyHandler(true, nil)
+            let world = engine.world
+            LinkPreview.summarize(href) { delta, done, err in
+                let a = [id, delta, done, err as Any].map { $0 is NSNull ? "null" : (try? JSONSerialization.data(withJSONObject: [$0], options: .fragmentsAllowed)).flatMap { String(data: $0, encoding: .utf8) }.map { String($0.dropFirst().dropLast()) } ?? "null" }
+                v.evaluateJavaScript("window.__heonLinkSum && window.__heonLinkSum(\(a.joined(separator: ",")))", in: frame, in: world) { _ in }
+            }
+        case "pw:manage":
+            AppDelegate.shared.openPasswords()
+            replyHandler(nil, nil)
         case "pw:query":
             guard !v.privateMode else { return replyHandler([], nil) }
             replyHandler(Passwords.shared.accounts(for: originString), nil)

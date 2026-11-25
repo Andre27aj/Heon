@@ -127,6 +127,8 @@ const webFrame = {
     "Impossible de lire cette vidéo ici. Elle peut être téléchargée.": "This video can’t be played here. You can download it.",
     "Clique sur ce qu’il faut masquer · ↑ élément plus grand · ↓ plus petit · Échap pour annuler": "Click what to hide · ↑ bigger element · ↓ smaller · Esc to cancel",
     "Expliquer": "Explain",
+    "Lecture de la page…": "Reading the page…",
+    "Gérer les mots de passe…": "Manage passwords…",
     "Traduire": "Translate",
     "Copier": "Copy",
     "IA de Héon": "Héon AI",
@@ -756,6 +758,7 @@ const webFrame = {
       function openMenu(field, list) {
         const m = menuShell(field, T('Héon — mots de passe'));
         for (const a of list.slice(0, 6)) m.box.append(menuItem('🔑', a.username || '(sans identifiant)', a.site, '', () => fill(field, a.id)));
+        m.box.append(menuItem('⚙︎', T('Gérer les mots de passe…'), '⌥⌘P', '', () => { closeMenu(); ipcRenderer.send('pw:manage'); }));
         m.show();
       }
 
@@ -879,6 +882,12 @@ const webFrame = {
         return null;
       }
       const isCardKind = (k) => k && k.startsWith('cc');
+      const PLACE = new Set(['street', 'street2', 'postal', 'city', 'region', 'country']);
+      // le formulaire ressemble à une adresse : un champ de lieu (rue, code postal, ville…) et au moins 3 champs reconnus
+      function addressForm(el, k) {
+        const kinds = new Set(fieldsIn(scopeOf(el)).map(kindOf).filter((x) => x && !isCardKind(x)));
+        return [...kinds].some((x) => PLACE.has(x)) && kinds.size >= 3;
+      }
       const fieldsIn = (scope) => [...scope.querySelectorAll('input, select')].filter((i) => visible(i) && !i.disabled && !i.readOnly);
       function setSelect(sel, candidates) {
         const want = candidates.filter((c) => c !== '' && c != null).map((c) => String(c).toLowerCase());
@@ -976,8 +985,15 @@ const webFrame = {
         }
         const relevant = isPw(el) || (isUserish(el) && (pwFieldFor(el) || /username|email/.test(el.autocomplete || '')));
         if (!relevant) {
+          // champ d'identifiant seul (1re étape d'une connexion, sans mot de passe visible) : les comptes du site
+          if (isUserish(el) && !el.value) {
+            const list = await query();
+            if (list && list.length && document.activeElement === el) { openMenu(el, list); return; }
+          }
           const k = kindOf(el);
-          if (k && k !== 'ccCsc' && !el.value) openAutofillMenu(el, k);
+          // une adresse seulement dans un vrai formulaire d'adresse : un champ e-mail, téléphone ou nom tout seul
+          // (inscription à une lettre, connexion, recherche…) ne propose rien
+          if (k && k !== 'ccCsc' && !el.value && (isCardKind(k) || addressForm(el, k))) openAutofillMenu(el, k);
           return;
         }
         if (el.autocomplete === 'new-password') return;
@@ -2267,6 +2283,97 @@ const webFrame = {
           if (!on && host) host.remove();
         },
         _test: { toggle, videoAt },
+      };
+    })()
+  );
+
+  // =====================================================================
+  // 16. Aperçu d'un lien : ⇧ appuyé sur un lien (sans cliquer) → une carte avec le résumé de la page,
+  //     écrit par l'IA réglée dans Héon, sans ouvrir la page. ⇧+clic garde son rôle (Peek).
+  // =====================================================================
+  modules.push(
+    (() => {
+      let on = false, hovered = null, timer = 0, host = null, root = null, card = null, body = null, cur = null, cardFor = '', leaveT = 0;
+      const css = `
+        :host { all: initial; }
+        .card { position: fixed; z-index: 2147483647; width: 340px; max-width: calc(100vw - 24px); border-radius: 14px;
+          background: #faf9fd; color: #1a1625; border: 1px solid #e7e3f0; box-shadow: 0 14px 44px rgba(20,10,50,.26);
+          font: 13px/1.5 -apple-system, sans-serif; overflow: hidden; opacity: 0; transform: translateY(4px); transition: opacity .14s, transform .14s; }
+        .card.show { opacity: 1; transform: none; }
+        @media (prefers-color-scheme: dark) { .card { background: #1e1b26; color: #ece9f4; border-color: #2b2836; } }
+        .head { display: flex; align-items: center; gap: 8px; padding: 10px 14px 4px; font-size: 11.5px; opacity: .65; }
+        .head img { width: 14px; height: 14px; border-radius: 3px; }
+        .head span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .body { padding: 2px 14px 12px; white-space: pre-wrap; max-height: 260px; overflow: auto; }
+        .body.wait::after { content: "✦ " attr(data-wait); color: #8b7cf6; animation: b 1s infinite; }
+        @keyframes b { 50% { opacity: .3; } }
+        .err { color: #d9534f; }`;
+      const linkOf = (path) => {
+        const a = path.find((n) => n instanceof HTMLAnchorElement || (n instanceof Element && n.localName === 'area'));
+        if (!a || !/^https?:/i.test(a.href || '')) return null;
+        if (a.href.split('#')[0] === location.href.split('#')[0]) return null;
+        return a;
+      };
+      const ensure = () => {
+        if (host && host.isConnected) return;
+        host = mk('heon-linkpreview'); root = host.attachShadow({ mode: 'closed' });
+        root.appendChild(mk('style', { text: css }));
+        (document.body || document.documentElement).appendChild(host);
+        host.addEventListener('mouseenter', () => clearTimeout(leaveT));
+        host.addEventListener('mouseleave', () => scheduleHide());
+      };
+      const hide = () => { clearTimeout(timer); if (card) card.remove(); card = null; cur = null; cardFor = ''; };
+      const scheduleHide = () => { clearTimeout(leaveT); leaveT = setTimeout(hide, 350); };
+      async function show(a) {
+        if (cardFor === a.href) return;
+        hide(); ensure();
+        cardFor = a.href;
+        let u; try { u = new URL(a.href); } catch (_) { return; }
+        card = mk('div', { class: 'card' });
+        const head = mk('div', { class: 'head' }, mk('span', { text: '✦ ' + u.hostname.replace(/^www\./, '') }));
+        body = mk('div', { class: 'body wait', 'data-wait': T('Lecture de la page…') });
+        card.append(head, body); root.appendChild(card);
+        const r = a.getBoundingClientRect(), below = innerHeight - r.bottom > 200;
+        card.style.left = Math.max(12, Math.min(innerWidth - 352, r.left)) + 'px';
+        card.style.top = (below ? r.bottom + 8 : Math.max(12, r.top - 220)) + 'px';
+        requestAnimationFrame(() => card && card.classList.add('show'));
+        const id = Math.random().toString(36).slice(2);
+        cur = id;
+        const ok = await ipcRenderer.invoke('ai:link-summary', { id, href: a.href }).catch(() => false);
+        if (!ok && cur === id && body) { body.className = 'body err'; body.textContent = T('Active une IA dans Réglages › IA.'); }
+      }
+      Object.defineProperty(window, '__heonLinkSum', { value: (id, delta, done, err) => {
+        if (id !== cur || !body) return;
+        if (err) { body.className = 'body err'; body.textContent = err; return; }
+        if (delta) { body.classList.remove('wait'); body.textContent += delta.replace(/\*\*/g, ''); }
+        if (done) body.className = 'body';
+      } });
+      const arm = () => { clearTimeout(timer); if (hovered) { const a = hovered; timer = setTimeout(() => { if (hovered === a) show(a); }, 380); } };
+      const onOver = (e) => {
+        const a = linkOf(e.composedPath());
+        if (a !== hovered) { hovered = a; if (!a && card && !(host && e.composedPath().includes(host))) scheduleHide(); else clearTimeout(leaveT); }
+        if (a && e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey) arm();
+      };
+      const onKey = (e) => {
+        if (e.key === 'Escape' && card) { hide(); return; }
+        if (e.key !== 'Shift' || e.repeat || e.metaKey || e.ctrlKey || e.altKey || typing(e)) return;
+        arm();
+      };
+      const onKeyUp = (e) => { if (e.key === 'Shift') clearTimeout(timer); };
+      const onDown = (e) => { if (card && !(host && e.composedPath().includes(host))) hide(); };
+      const onScroll = (e) => { if (card && !(host && e.composedPath && e.composedPath().includes(host))) hide(); };
+      return {
+        apply(c) {
+          const want = !!c.linkPreview && !!c.ai && window === window.top;
+          if (want === on) return;
+          on = want;
+          const m = on ? 'addEventListener' : 'removeEventListener';
+          document[m]('mouseover', onOver, { capture: true, passive: true });
+          window[m]('keydown', onKey, true); window[m]('keyup', onKeyUp, true);
+          document[m]('mousedown', onDown, true); window[m]('scroll', onScroll, { capture: true, passive: true });
+          if (!on) hide();
+        },
+        _test: { show: (a) => show(a) },
       };
     })()
   );

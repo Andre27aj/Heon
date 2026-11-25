@@ -77,6 +77,7 @@ final class Store {
     func label(_ id: String) -> String {
         guard let t = state.tabs[id] else { return "" }
         if let c = t.customTitle, !c.isEmpty { return c }
+        if let a = MainActor.assumeIsolated({ AITitles.title(for: t.url) }) { return a }
         if t.title.isEmpty { return URLs.hostOf(t.url).nilIfEmpty ?? T("Nouvel onglet") }
         return rules.tidyTitle(url: t.url, title: t.title)
     }
@@ -224,7 +225,7 @@ struct AddonsConfig: Equatable {
     var raw: [String: Any]
 
     static let defaults: [String: Bool] = [
-        "adblock": true, "videoSpeed": true, "ytNoThumbs": false, "ytNoShorts": false, "voiranime": true, "driveMov": true, "ytAddons": true, "ytDislikes": true, "deArrow": true, "languageTool": true, "pdfReader": true, "autoPip": true, "explain": true, "pipButton": true,
+        "adblock": true, "videoSpeed": true, "ytNoThumbs": false, "ytNoShorts": false, "voiranime": true, "driveMov": true, "ytAddons": true, "ytDislikes": true, "deArrow": true, "languageTool": true, "pdfReader": true, "autoPip": true, "explain": true, "pipButton": true, "linkPreview": true,
         "httpsOnly": true, "cleanLinks": true, "phishing": true,
     ]
 

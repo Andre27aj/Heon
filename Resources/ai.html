@@ -201,6 +201,10 @@
       $('#page span').textContent = h.page.host || '';
       input.placeholder = 'Pose une question sur cette page…';
     }
+    if (h.browse) {
+      $('#page').innerHTML = '<div class="page-chip">🌐 <b>Cherche pour moi</b><span>Héon lit plusieurs sites et cite ses sources</span></div>';
+      input.placeholder = 'Une autre question sur ces sources…';
+    }
     const msgs = h.messages || [];
     if (!msgs.length) empty();
     for (const m of msgs) m.role === 'user' ? addUser(m.content) : addAssistant(m.content, m.error);

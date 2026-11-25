@@ -43,6 +43,7 @@ struct CommandBar: View {
                              onEnter: { flags in
                                  // ⌘↩ : demander à l'IA, quel que soit le choix sélectionné
                                  if flags.contains(.command), let ai = items.firstIndex(where: { $0.id == "ai" }) { selected = ai }
+                                 if flags.contains(.option), let b = items.firstIndex(where: { $0.id == "browse" }) { selected = b }
                                  run(items)
                              },
                              onEscape: { close() },
@@ -266,6 +267,10 @@ struct CommandBar: View {
         // l'IA juste sous le premier choix (⌘↩ y va directement)
         if AI.shared.available && m == "new" {
             out.insert(CmdItem(id: "ai", icon: .symbol("sparkles"), title: T("Demander à l’IA : {0}", q), badge: "⌘↩", run: { AppDelegate.shared.askAI(q) }), at: min(1, out.count))
+            // « Cherche pour moi » : Héon lit plusieurs sites et répond avec les sources (⌥↩)
+            if q.count >= 3 {
+                out.insert(CmdItem(id: "browse", icon: .symbol("globe"), title: T("Cherche pour moi : {0}", q), badge: "⌥↩", run: { AppDelegate.shared.browseAI(q) }), at: min(2, out.count))
+            }
         }
         return out
     }

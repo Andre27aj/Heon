@@ -14,6 +14,8 @@ struct AIChat: Codable {
     var page: AIChatPage?
     var messages: [AIChatMessage]
     var privateMode: Bool? = nil
+    var browse: Bool? = nil            // « Cherche pour moi » : Héon cherche et lit des pages avant de répondre
+    var sources: [AIChatPage]? = nil   // pages lues (gardées pour les questions suivantes)
 }
 
 enum AIChats {
@@ -30,12 +32,13 @@ enum AIChats {
         JSONFile.write(Array(keep), file)
     }
     /// Nouvelle conversation (avec une première question, et la page si c'est « demander à la page »).
-    static func create(question: String?, page: AIChatPage?, privateMode: Bool) -> AIChat {
+    static func create(question: String?, page: AIChatPage?, privateMode: Bool, browse: Bool = false) -> AIChat {
         let q = question?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let title = !q.isEmpty ? String(q.prefix(60)) : page.map { T("IA · {0}", $0.title.isEmpty ? $0.host : $0.title) } ?? T("Nouvelle conversation")
         let id = "c_" + String(UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: "").prefix(16))
         let c = AIChat(id: id, title: title, createdAt: nowMs(), page: page,
-                       messages: q.isEmpty ? [] : [AIChatMessage(role: "user", content: q)], privateMode: privateMode ? true : nil)
+                       messages: q.isEmpty ? [] : [AIChatMessage(role: "user", content: q)], privateMode: privateMode ? true : nil,
+                       browse: browse ? true : nil)
         put(c)
         return c
     }
@@ -76,6 +79,7 @@ final class AIScheme: NSObject, WKURLSchemeHandler {
                                         return d
                                     }]
             if let p = c.page { j["page"] = ["title": p.title, "url": p.url, "host": p.host] }
+            if c.browse == true { j["browse"] = true }
             respond(task, (try? JSONSerialization.data(withJSONObject: j)) ?? Data("{}".utf8), "application/json")
         case ("api", "stop"):
             let id = path.count > 1 ? path[1] : ""
@@ -111,29 +115,55 @@ final class AIScheme: NSObject, WKURLSchemeHandler {
         task.didReceive(r)
         let key = ObjectIdentifier(task)
         byChat[id] = key
-        let system = Self.system(for: chat)
         let history = chat.messages.filter { $0.error != true }.map { (role: $0.role, content: $0.content) }
+        let priv = chat.privateMode == true
         running[key] = Task { @MainActor in
-            var acc = ""
+            var chat = chat
+            var shown = ""          // ce qui a été affiché (et sera gardé dans l'historique)
             var failed = false
+            func emit(_ t: String) { guard !t.isEmpty, self.running[key] != nil else { return }; shown += t; task.didReceive(Data(t.utf8)) }
+            let filter = AIMemory.Filter()
             do {
+                // « Cherche pour moi » : la première fois, recherche puis lecture des pages
+                if chat.browse == true, chat.sources == nil, let q = chat.messages.last?.content {
+                    emit("> 🔎 " + T("Recherche sur le web…") + "\n")
+                    let results = try await WebSearch.search(q)
+                    try Task.checkCancellation()
+                    let pages = await WebSearch.read(results)
+                    try Task.checkCancellation()
+                    chat.sources = pages
+                    if var c = AIChats.get(id) { c.sources = pages; AIChats.put(c) }
+                    emit(pages.isEmpty ? "> " + T("Aucune page lisible trouvée : réponse de mémoire.") + "\n\n"
+                         : "> " + T("{0} pages lues : {1}", pages.count, pages.map(\.host).joined(separator: ", ")) + "\n\n")
+                }
+                let system = Self.system(for: chat)
                 try await AI.shared.stream(system: system, messages: history) { delta in
                     guard self.running[key] != nil else { return }
-                    acc += delta
-                    task.didReceive(Data(delta.utf8))
+                    emit(filter.feed(delta))
+                }
+                emit(filter.finish())
+                // sources citées, en liens
+                if chat.browse == true, let src = chat.sources, !src.isEmpty, history.filter({ $0.role == "user" }).count == 1 {
+                    emit("\n\n**" + T("Sources") + "**\n" + src.enumerated().map { "\($0.offset + 1). [\($0.element.title.isEmpty ? $0.element.host : $0.element.title)](\($0.element.url))" }.joined(separator: "\n"))
+                }
+                // mémoire : ce que l'IA a retenu ou oublié, signalé sous la réponse
+                if !priv, AIMemory.enabled {
+                    let p = filter.parsed
+                    for f in p.remember { AIMemory.add(f); emit("\n\n> 🧠 " + T("Retenu : {0}", f)) }
+                    for f in p.forget { let g = AIMemory.forget(f); if !g.isEmpty { emit("\n\n> 🧠 " + T("Oublié : {0}", g.joined(separator: " · "))) } }
                 }
             } catch is CancellationError {
             } catch {
                 failed = true
                 let msg = error.localizedDescription
                 if self.running[key] != nil { task.didReceive(Data(("\u{0}" + msg).utf8)) }
-                acc = msg
+                shown = msg
             }
             if self.running[key] != nil { task.didFinish() }
             self.running[key] = nil
             if self.byChat[id] == key { self.byChat[id] = nil }
-            guard var c = AIChats.get(id), !acc.isEmpty else { return }
-            c.messages.append(AIChatMessage(role: "assistant", content: acc, error: failed ? true : nil))
+            guard var c = AIChats.get(id), !shown.isEmpty else { return }
+            c.messages.append(AIChatMessage(role: "assistant", content: shown, error: failed ? true : nil))
             AIChats.put(c)
         }
     }
@@ -144,6 +174,16 @@ final class AIScheme: NSObject, WKURLSchemeHandler {
         if let p = c.page {
             s += "\n\nThe user is asking about this web page. Base your answers on its text; say so when the page doesn't contain the answer.\nTitle: \(p.title)\nURL: \(p.url)\n<page>\n\(p.text)\n</page>"
         }
+        if c.browse == true {
+            let src = c.sources ?? []
+            if src.isEmpty {
+                s += "\n\nThe web search found nothing readable: answer from your own knowledge and say that you couldn't check online sources."
+            } else {
+                s += "\n\nHéon searched the web for the user and read these pages. Answer the question from them: synthesize (don't summarize each page), compare when useful, give concrete facts, and cite sources inline as [1], [2]… matching the numbers below. Say when sources disagree or don't answer. Don't add a source list at the end (Héon adds it)."
+                for (i, p) in src.enumerated() { s += "\n\n<source n=\"\(i + 1)\" title=\"\(p.title)\" url=\"\(p.url)\">\n\(p.text)\n</source>" }
+            }
+        }
+        s += AIMemory.prompt(privateMode: c.privateMode == true)
         return s
     }
     private func respond(_ task: any WKURLSchemeTask, _ data: Data, _ type: String) {

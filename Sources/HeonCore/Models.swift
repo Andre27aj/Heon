@@ -238,10 +238,12 @@ public struct Settings: Codable, Equatable {
     public var glow = true                        // lueur de chargement
     public var splitView = true                   // split view (deux onglets côte à côte) proposé
     public var searchSuggestions = true           // suggestions du moteur de recherche pendant la frappe
+    public var aiShortTitles = true               // titres d'onglets courts écrits par l'IA (nouveaux onglets)
+    public var aiMemory = true                    // l'IA se souvient de ce que l'utilisateur lui demande de retenir
     public init() {}
     enum K: String, CodingKey {
         case searchEngine, archiveAfterHours, sidebarVisible, sidebarWidth, sleepAfterMinutes, siteZoom, linkRules, externalLinks
-        case keepAlive, sounds, shortcutTips, calendarURL, aiEnabled, aiProvider, aiOpenRouterModel, aiLocalApp, aiLocalModel, syncEnabled, blockerLists, glow, splitView, searchSuggestions
+        case keepAlive, sounds, shortcutTips, calendarURL, aiEnabled, aiProvider, aiOpenRouterModel, aiLocalApp, aiLocalModel, syncEnabled, blockerLists, glow, splitView, searchSuggestions, aiShortTitles, aiMemory
     }
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: K.self)
@@ -258,6 +260,7 @@ public struct Settings: Codable, Equatable {
         sounds = c.v(.sounds, true); shortcutTips = c.v(.shortcutTips, true)
         calendarURL = c.v(.calendarURL, ""); aiEnabled = c.v(.aiEnabled, false); aiProvider = c.v(.aiProvider, "local"); aiOpenRouterModel = c.v(.aiOpenRouterModel, def.aiOpenRouterModel); aiLocalApp = c.v(.aiLocalApp, "ollama"); aiLocalModel = c.v(.aiLocalModel, ""); syncEnabled = c.v(.syncEnabled, false)
         blockerLists = c.o(.blockerLists); glow = c.v(.glow, true); splitView = c.v(.splitView, true); searchSuggestions = c.v(.searchSuggestions, true)
+        aiShortTitles = c.v(.aiShortTitles, true); aiMemory = c.v(.aiMemory, true)
     }
 }
 

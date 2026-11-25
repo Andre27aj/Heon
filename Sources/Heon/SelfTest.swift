@@ -548,6 +548,12 @@ enum SelfTest {
                 }
             }
             check(exOut.lowercased().contains("cat") && exOut.lowercased().contains("sleep"), "traduire la sélection (réponse en flux dans la page)", exOut)
+            // aperçu d'un lien (⇧ au survol) : la page est lue puis résumée dans la carte (réseau)
+            _ = try? await v.evaluateJavaScript("window.__lpOut = ''; window.__lpDone = false; const f = window.__heonLinkSum; window.webkit.messageHandlers.heon.postMessage({ ch: 'ai:link-summary', args: [{ id: 'lp1', href: 'https://example.com/' }] }); 1", in: nil, contentWorld: WebEngine.shared.world)
+            var lpOut = ""
+            LinkPreview.summarize("https://example.com/") { d, done, err in lpOut += err ?? d; if done { lpOut += "⏹" } }
+            for _ in 0..<60 where !lpOut.hasSuffix("⏹") { await wait(0.25) }
+            soft(lpOut.count > 30 && !lpOut.contains("injoignable"), "aperçu d’un lien : page lue et résumée", String(lpOut.prefix(80)))
             // formulaire rempli par l'IA à partir d'un texte (jamais le mot de passe)
             v.loadHTMLString("<title>form</title><form><label>Prénom <input name=prenom></label><label>Nom <input name=nom></label><label>Ville <input name=ville></label><label>Pays <select name=pays><option>France</option><option>Portugal</option><option>Canada</option></select></label><label>Mot de passe <input type=password name=pw></label></form>", baseURL: URL(string: "https://heon.test/form"))
             await wait(1)
@@ -612,6 +618,46 @@ enum SelfTest {
             if a.windows.contains(where: { $0 === w2 }) { w2.window?.close() }
             c.window?.makeKeyAndOrderFront(nil); await wait(0.3)
         }
+
+        // 13f. Fonctions IA reprises d'Arc / Dia (sans réseau ni IA) : lecture des résultats DuckDuckGo, texte d'une page,
+        //      balises de mémoire retirées du flux, titres courts jamais pour un onglet renommé
+        let ddg = "<a rel=nofollow class=\"result__a\" href=\"//duckduckgo.com/y.js?ad_domain=pub.test&u3=x\">Pub</a>"
+            + "<a rel=nofollow class=\"result__a\" href=\"//duckduckgo.com/l/?uddg=https%3A%2F%2Fexemple.fr%2Fvelo&amp;rut=1\">V&eacute;lo <b>électrique</b></a>"
+            + "<a rel=nofollow class=\"result__a\" href=\"https://autre.test/page\">Autre</a>"
+        let res = WebSearch.parse(ddg, max: 5)
+        check(res.count == 2 && res.first?.url == "https://exemple.fr/velo" && res.first?.title == "Vélo électrique",
+              "Cherche pour moi : résultats lus, publicités écartées", "\(res.map { $0.url + " " + $0.title })")
+        let txt = WebText.text("<html><head><title>T</title><meta name=\"description\" content=\"Résumé &amp; prix\"><style>.x{}</style></head><body><nav>menu</nav><script>var a=1</script><p>Le prix est de 1&nbsp;299&#160;€.</p><footer>pied</footer></body></html>")
+        check(txt.hasPrefix("Résumé & prix") && txt.contains("Le prix est de 1 299 €.") && !txt.contains("menu") && !txt.contains("var a") && !txt.contains("pied"),
+              "lecture d’une page sans l’ouvrir (texte propre)", txt)
+        let mf = AIMemory.Filter()
+        let memShown = ["Avec plaisir ! ", "Note bien <rem", "ember>Aime le thé vert</remember>"].map { mf.feed($0) }.joined() + mf.finish()
+        check(memShown == "Avec plaisir ! Note bien " && mf.parsed.remember == ["Aime le thé vert"],
+              "mémoire de l’IA : la balise n’apparaît jamais dans la réponse", "affiché=\(memShown) retenu=\(mf.parsed.remember)")
+        AIMemory.add("Test : aime le thé vert"); AIMemory.add("Test : aime le thé vert")
+        let memOK = AIMemory.items.filter { $0.text == "Test : aime le thé vert" }.count == 1 && AIMemory.prompt(privateMode: true).isEmpty
+            && AIMemory.prompt(privateMode: false).contains("aime le thé vert")
+        AIMemory.forget("thé vert")
+        check(memOK && !AIMemory.items.contains { $0.text.contains("thé vert") }, "mémoire : ajout sans doublon, jamais en privé, « oublie » efface")
+
+        // 13g. Pré-remplissage : un champ e-mail seul ne propose pas d'adresse ; un vrai formulaire d'adresse oui
+        Autofill.shared.upsertAddress(AddressCard(given: "Marie", family: "Test", email: "marie@exemple.test", street: "1 rue de Test", postal: "75001", city: "Paris", country: "France"))
+        c.open(page("<title>af</title>x")); await wait(0.5)
+        if let av = c.activeWebView {
+            func menuAfterFocus(_ html: String) async -> Bool {
+                av.loadHTMLString(html, baseURL: URL(string: "https://heon.test/af")); await wait(0.9)
+                _ = try? await av.evaluateJavaScript("document.getElementById('e').focus(); 1", in: nil, contentWorld: .page)
+                await wait(0.7)
+                let has = (try? await av.evaluateJavaScript("!!document.querySelector('arco-pw')", in: nil, contentWorld: .page)) as? Bool ?? false
+                _ = try? await av.evaluateJavaScript("document.activeElement && document.activeElement.blur(); 1", in: nil, contentWorld: .page)
+                return has
+            }
+            let lone = await menuAfterFocus("<title>af</title><form><input type=email id=e name=email placeholder='Ton e-mail'><button>S’inscrire</button></form>")
+            let full = await menuAfterFocus("<title>af</title><form><input id=e name=email type=email><input name=address autocomplete=street-address><input name=postal autocomplete=postal-code><input name=city autocomplete=address-level2></form>")
+            check(!lone && full, "pré-remplissage : pas d’adresse sur un e-mail seul, oui dans un formulaire d’adresse", "e-mail seul=\(lone) formulaire=\(full)")
+            if let id = c.activeTab { c.close(id) }
+        }
+        for a in Autofill.shared.addresses where a.family == "Test" { Autofill.shared.deleteAddress(a.id) }
 
         // 14. LanguageTool (réseau) : une faute dans un champ est signalée
         v.loadHTMLString("<title>lt</title><textarea name=msg></textarea>", baseURL: URL(string: "https://heon.test/lt"))

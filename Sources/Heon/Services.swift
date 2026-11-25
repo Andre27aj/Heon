@@ -716,9 +716,9 @@ final class AI {
     }
 
     /// Question libre depuis ⌘T : une conversation dans un nouvel onglet ; la réponse s'écrit au fil de l'eau.
-    func ask(_ q: String, in c: BrowserWindowController) {
+    func ask(_ q: String, in c: BrowserWindowController, browse: Bool = false) {
         let priv = c.space?.isPrivate ?? false
-        let chat = AIChats.create(question: q, page: nil, privateMode: priv)
+        let chat = AIChats.create(question: q, page: nil, privateMode: priv, browse: browse)
         let id = Store.shared.createTab(url: AIChats.url(chat.id), title: chat.title, spaceId: c.model.spaceId, after: c.activeTab)
         c.select(id)
     }

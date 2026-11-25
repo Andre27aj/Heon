@@ -137,8 +137,9 @@ struct SettingsView: View {
     @State private var openRouterWaiting = false
     @State private var localModels: [String]? = nil
     @State private var syncPass = ""
+    @State private var memTick = 0
 
-    enum Pane: CaseIterable { case general, tabs, links, calendar, sync, ai, data }
+    enum Pane: CaseIterable { case general, tabs, links, calendar, passwords, sync, ai, data }
     @State private var pane = ProcessInfo.processInfo.environment["HEON_AI_PROVIDER"] == nil ? Pane.general : Pane.ai
     private func info(_ p: Pane) -> (title: String, icon: String) {
         switch p {
@@ -148,6 +149,7 @@ struct SettingsView: View {
         case .calendar: return (T("Agenda en direct"), "calendar")
         case .sync: return (T("Synchro iCloud (chiffrée)"), "icloud")
         case .ai: return (T("IA (facultatif)"), "sparkles")
+        case .passwords: return (T("Mots de passe"), "key")
         case .data: return (T("Données"), "externaldrive")
         }
     }
@@ -277,6 +279,32 @@ struct SettingsView: View {
                     Text(T("Ranger et renommer les onglets, résumer une page, poser une question dans ⌘T. Rien n’est envoyé tant que ce n’est pas activé, et seulement quand tu le demandes.")).font(.caption).foregroundStyle(.secondary)
                     Toggle(T("Activer les fonctions IA"), isOn: bind(\.aiEnabled))
                 }
+                Section(title: T("Onglets et liens"), icon: "text.badge.star") {
+                    Toggle(T("Titres d’onglets courts (écrits par l’IA)"), isOn: bind(\.aiShortTitles))
+                    Text(T("Les nouveaux onglets aux titres à rallonge reçoivent un titre de 2 à 5 mots. Un onglet que tu as renommé n’est jamais touché.")).font(.caption).foregroundStyle(.secondary)
+                    Toggle(T("Aperçu des liens (⇧ au survol)"), isOn: Binding(get: { store.addons.on("linkPreview") }, set: { v in
+                        store.addons.enabled["linkPreview"] = v; WebEngine.shared.addonsChanged(); memTick += 1 }))
+                    Text(T("Garde ⇧ appuyé sur un lien : Héon lit la page (sans tes cookies) et l’IA la résume, sans l’ouvrir.")).font(.caption).foregroundStyle(.secondary)
+                    Text(T("Cherche pour moi : tape ta question dans ⌘T puis ⌥↩. Héon cherche sur DuckDuckGo, lit les meilleurs sites et répond en citant ses sources.")).font(.caption).foregroundStyle(.secondary)
+                }
+                Section(title: T("Mémoire"), icon: "brain") {
+                    Toggle(T("L’IA se souvient de toi"), isOn: bind(\.aiMemory))
+                    Text(T("Dis-lui « retiens que… » (ou parle-lui de tes préférences) : elle s’en souvient dans les conversations suivantes. Rien n’est retenu dans un espace privé.")).font(.caption).foregroundStyle(.secondary)
+                    let mem = AIMemory.items
+                    if mem.isEmpty {
+                        Text(T("Rien de retenu pour l’instant.")).font(.callout).foregroundStyle(.secondary)
+                    } else {
+                        ForEach(mem) { m in
+                            HStack(alignment: .top) {
+                                Text(m.text).font(.callout).textSelection(.enabled)
+                                Spacer()
+                                Button { AIMemory.remove(m.id); memTick += 1 } label: { Image(systemName: "trash") }.buttonStyle(.borderless).help(T("Oublier"))
+                            }
+                        }
+                        Button(T("Tout oublier"), role: .destructive) { AIMemory.clear(); memTick += 1 }
+                    }
+                }
+                .id(memTick)
                 Section(title: T("Modèle"), icon: "cpu") {
                     Picker(T("Fournisseur"), selection: bind(\.aiProvider)) {
                         Text(T("Sur ce Mac")).tag("local")
@@ -377,6 +405,16 @@ struct SettingsView: View {
                         Text(T("Anthropic n’autorise pas les applications tierces à utiliser un abonnement Claude Pro ou Max : l’IA de Héon passe donc par une clé de l’API Claude, facturée à l’usage.")).font(.caption).foregroundStyle(.secondary)
                     }
                 }
+        case .passwords:
+                Section(title: T("Mots de passe"), icon: "key") {
+                    Text(T("{0} mots de passe enregistrés, chiffrés avec le trousseau macOS. Touch ID est demandé pour les afficher ou les copier.", Passwords.shared.entries.count)).font(.caption).foregroundStyle(.secondary)
+                    HStack {
+                        Button(T("Ouvrir les mots de passe… (⌥⌘P)")) { AppDelegate.shared.openPasswords() }
+                        Button(T("Adresses et cartes…")) { Panels.show(.autofill) }
+                        Spacer()
+                    }
+                    Text(T("Tu y retrouves aussi l’import (Mots de passe d’Apple, Chrome, Firefox, Bitwarden, 1Password) et l’export. Sur un site, le menu des identifiants propose « Gérer les mots de passe… ».")).font(.caption).foregroundStyle(.secondary)
+                }
         case .data:
                 Section(title: T("Données"), icon: "externaldrive") {
                     HStack {
@@ -469,6 +507,7 @@ struct AddonsView: View {
                     }
                     toggle("pipButton", T("Bouton « Image dans l’image »"), T("Au survol d’une vidéo, sur tous les sites (même ceux qui l’ont désactivée)."))
                     toggle("explain", T("Expliquer / traduire la sélection"), T("Un petit bouton près du texte sélectionné ; la réponse vient de l’IA réglée dans Héon."))
+                    toggle("linkPreview", T("Aperçu des liens (⇧ au survol)"), T("Garde ⇧ appuyé sur un lien : un résumé de la page s’affiche sans l’ouvrir."))
                 }
                 Section(title: T("Listes du bloqueur"), icon: "shield.lefthalf.filled") {
                     Text(T("Téléchargées depuis leurs sources officielles, mises à jour tous les 3 jours.")).font(.caption).foregroundStyle(.secondary)
@@ -541,6 +580,8 @@ struct PasswordsView: View {
     @State private var query = ""
     @State private var revealed: [String: String] = [:]
     @State private var tick = 0
+    @State private var editing: PasswordForm?
+    struct PasswordForm: Identifiable { var id: String; var oldId: String?; var site = "", username = "", password = "" }
     var body: some View {
         let pw = Passwords.shared
         let list = pw.entries.filter { query.isEmpty || $0.origin.localizedCaseInsensitiveContains(query) || $0.username.localizedCaseInsensitiveContains(query) }
@@ -548,6 +589,7 @@ struct PasswordsView: View {
         VStack(spacing: 0) {
             HStack {
                 TextField(T("Rechercher"), text: $query).textFieldStyle(.roundedBorder)
+                Button { editing = PasswordForm(id: "new") } label: { Label(T("Ajouter"), systemImage: "plus") }
                 Menu(T("Importer / exporter")) {
                     Button(T("Importer un fichier CSV (Mots de passe d’Apple, Chrome, Firefox, Bitwarden, 1Password)…")) { importCSV() }
                     Button(T("Exporter pour l’app Mots de passe d’Apple…")) { exportCSV() }
@@ -585,6 +627,14 @@ struct PasswordsView: View {
                                 DispatchQueue.main.asyncAfter(deadline: .now() + 60) { if NSPasteboard.general.string(forType: .string) == p { NSPasteboard.general.clearContents() } }
                             }
                         }
+                        Button(T("Modifier")) {
+                            pw.unlock(T("modifier un mot de passe")) { ok in
+                                guard ok else { return }
+                                editing = PasswordForm(id: e.id, oldId: e.id, site: e.origin, username: e.username, password: pw.password(of: e) ?? "")
+                            }
+                        }
+                        Button { if let u = URL(string: e.origin) { AppDelegate.shared.main.open(u.absoluteString) } } label: { Image(systemName: "arrow.up.forward.square") }
+                            .buttonStyle(.borderless).help(T("Ouvrir le site"))
                         Button(role: .destructive) { pw.delete(e.id); tick += 1 } label: { Image(systemName: "trash") }.buttonStyle(.borderless)
                     }
                 }
@@ -595,6 +645,13 @@ struct PasswordsView: View {
             }
             .id(tick)
             Text(T("{0} mots de passe · chiffrés avec le trousseau macOS · Touch ID pour les afficher", pw.entries.count)).font(.caption).foregroundStyle(.secondary).padding(8)
+        }
+        .sheet(item: $editing) { f in
+            PasswordEditor(form: f) { site, user, pass in
+                if let old = f.oldId { pw.delete(old) }
+                pw.upsert(origin: site, username: user, password: pass)
+                editing = nil; revealed = [:]; tick += 1
+            } cancel: { editing = nil }
         }
     }
     func importCSV() {
@@ -627,6 +684,44 @@ struct PasswordsView: View {
                 T("3. Une fois l’import terminé, mets le fichier à la corbeille."),
             ])
         }
+    }
+}
+
+/// Ajouter / modifier un identifiant à la main.
+struct PasswordEditor: View {
+    let form: PasswordsView.PasswordForm
+    let save: (String, String, String) -> Void
+    let cancel: () -> Void
+    @State private var site = ""
+    @State private var user = ""
+    @State private var pass = ""
+    @State private var show = false
+    private var origin: String? {
+        var t = site.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !t.contains("://") { t = "https://" + t }
+        guard let u = URLComponents(string: t), let h = u.host, h.contains(".") || h == "localhost" else { return nil }
+        return "\(u.scheme ?? "https")://\(h)" + (u.port.map { ":\($0)" } ?? "")
+    }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(form.oldId == nil ? T("Nouveau mot de passe") : T("Modifier le mot de passe")).font(.headline)
+            TextField(T("Site (ex. exemple.fr)"), text: $site).textFieldStyle(.roundedBorder)
+            TextField(T("Identifiant ou e-mail"), text: $user).textFieldStyle(.roundedBorder)
+            HStack {
+                if show { TextField(T("Mot de passe"), text: $pass).textFieldStyle(.roundedBorder).font(.system(.body, design: .monospaced)) }
+                else { SecureField(T("Mot de passe"), text: $pass).textFieldStyle(.roundedBorder) }
+                Button { show.toggle() } label: { Image(systemName: show ? "eye.slash" : "eye") }.buttonStyle(.borderless)
+                Button(T("Générer")) { pass = strongPassword(); show = true }
+            }
+            HStack {
+                Spacer()
+                Button(T("Annuler"), action: cancel).keyboardShortcut(.cancelAction)
+                Button(T("Enregistrer")) { if let o = origin { save(o, user.trimmingCharacters(in: .whitespaces), pass) } }
+                    .keyboardShortcut(.defaultAction).disabled(origin == nil || pass.isEmpty)
+            }
+        }
+        .padding(20).frame(width: 420)
+        .onAppear { site = form.site; user = form.username; pass = form.password }
     }
 }
 
