@@ -699,7 +699,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WebHost, NSMenuDelegat
         Tips.shown("split")
     }
     @objc func toggleReader() { if let v = main.activeWebView { Reader.toggle(v) } }
+    /// ⌥⌘T : traduit la page sur place avec l'IA réglée dans Héon (la mise en page reste), ou remet l'original.
+    /// Sans IA : Google Traduction, comme avant.
     @objc func translate() {
+        guard let v = main.activeWebView, let u = v.url?.absoluteString, u.hasPrefix("http") else { return }
+        guard AI.shared.available else { translateWithGoogle(); return }
+        v.evaluateJavaScript("window.__heonTranslate ? window.__heonTranslate('toggle') : 'none'", in: nil, in: engine.world) { [weak self] r in
+            if case .success(let s) = r, s as? String == "none" { self?.translateWithGoogle() }
+        }
+    }
+    func translateWithGoogle() {
         guard let u = main.activeTab.flatMap({ store.tab($0)?.url }), u.hasPrefix("http") else { return }
         let target = I18n.lang == "en" ? "en" : "fr"
         let t = "https://translate.google.com/translate?sl=auto&tl=\(target)&u=" + (u.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? u)

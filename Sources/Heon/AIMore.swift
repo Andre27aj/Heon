@@ -289,3 +289,50 @@ enum WebSearch {
         }
     }
 }
+
+// MARK: - Traduction de page (⌥⌘T) : la page envoie ses textes par lots, l'IA les renvoie traduits dans le même ordre
+@MainActor
+enum PageTranslate {
+    private static var cache: [String: String] = [:]   // « langue|texte » → traduction (en mémoire seulement)
+
+    static func system(_ to: String) -> String {
+        let lang = to == "en" ? "English" : "French"
+        return """
+        You translate the text of a web page into \(lang). The user sends a JSON array of strings: separate text fragments \
+        of the same page, in reading order. Reply with ONLY a JSON array of exactly the same length, where item i is the \
+        translation of item i. Never merge, split, drop or reorder items. Keep punctuation, numbers, URLs, emoji and symbols. \
+        If a fragment is already in \(lang), or is a name, a brand or code, return it unchanged. No comments, no Markdown.
+        """
+    }
+
+    /// Lit le tableau JSON renvoyé par l'IA (même entouré de texte ou d'un bloc ```json).
+    static func parse(_ reply: String, count: Int) -> [String]? {
+        guard let a = reply.firstIndex(of: "["), let b = reply.lastIndex(of: "]"), a < b,
+              let arr = try? JSONSerialization.jsonObject(with: Data(reply[a...b].utf8)) as? [Any], arr.count == count else { return nil }
+        return arr.map { ($0 as? String) ?? "\($0)" }
+    }
+
+    /// Traduit les textes ; nil seulement si l'IA ne répond pas du tout.
+    static func translate(_ texts: [String], to: String, depth: Int = 0) async -> [String]? {
+        var out = texts.map { cache["\(to)|\($0)"] }
+        let todo = out.indices.filter { out[$0] == nil }
+        if todo.isEmpty { return out.map { $0 ?? "" } }
+        let ask = todo.map { texts[$0] }
+        let json = String(decoding: (try? JSONSerialization.data(withJSONObject: ask)) ?? Data("[]".utf8), as: UTF8.self)
+        guard let reply = try? await AI.shared.complete(system: system(to), user: json, effort: "low", maxTokens: 8000) else { return nil }
+        if let got = parse(reply, count: ask.count) {
+            for (k, i) in todo.enumerated() { out[i] = got[k]; cache["\(to)|\(texts[i])"] = got[k] }
+        } else if ask.count > 1, depth < 4 {
+            // mauvais nombre d'éléments : on coupe le lot en deux
+            let half = ask.count / 2
+            let a = await translate(Array(ask[..<half]), to: to, depth: depth + 1)
+            let b = await translate(Array(ask[half...]), to: to, depth: depth + 1)
+            let got = (a ?? Array(ask[..<half])) + (b ?? Array(ask[half...]))
+            for (k, i) in todo.enumerated() { out[i] = got[k] }
+        } else {
+            for i in todo { out[i] = texts[i] }     // laissé tel quel
+        }
+        if cache.count > 20_000 { cache.removeAll() }
+        return out.map { $0 ?? "" }
+    }
+}

@@ -14,7 +14,7 @@ codesign --force -s - --entitlements "$ROOT/build/entitlements.native.plist" "$A
 set +e
 HEON_DATA_DIR="$WORK/data" HEON_SELFTEST=1 "$APP/Contents/MacOS/Heon" > "$WORK/run.log" 2>&1 &
 PID=$!
-for _ in $(seq 1 180); do kill -0 $PID 2>/dev/null || break; sleep 1; done
-if kill -0 $PID 2>/dev/null; then kill $PID; echo "✗ auto-test : délai dépassé (3 min)"; RC=1; else wait $PID; RC=$?; fi
+for _ in $(seq 1 240); do kill -0 $PID 2>/dev/null || break; sleep 1; done
+if kill -0 $PID 2>/dev/null; then kill $PID; echo "✗ auto-test : délai dépassé (4 min)"; RC=1; else wait $PID; RC=$?; fi
 grep -a "✓\|✗\|⚠\|AUTO-TEST" "$WORK/run.log"
 exit $RC

@@ -768,5 +768,20 @@
  "Bouton « Image dans l’image »": "“Picture in picture” button",
  "Au survol d’une vidéo, sur tous les sites (même ceux qui l’ont désactivée).": "When hovering a video, on every site (even those that disabled it).",
  "Expliquer / traduire la sélection": "Explain / translate selection",
- "Un petit bouton près du texte sélectionné ; la réponse vient de l’IA réglée dans Héon.": "A small button next to selected text; the answer comes from the AI set in Héon."
+ "Un petit bouton près du texte sélectionné ; la réponse vient de l’IA réglée dans Héon.": "A small button next to selected text; the answer comes from the AI set in Héon.",
+ "YouTube : sauter les intros et génériques": "YouTube: skip intros and credits",
+ "Avec SponsorBlock : les intros, génériques et écrans de fin signalés par la communauté sont passés (bouton « Revoir »).": "With SponsorBlock: intros, credits and end screens flagged by the community are skipped (“Rewatch” button).",
+ "L’IA n’a pas pu traduire cette page.": "The AI couldn’t translate this page.",
+ "Google Traduction": "Google Translate",
+ "Réglages rapides": "Quick settings",
+ "Couleurs": "Colors",
+ "Aucune": "None",
+ "Police": "Font",
+ "Éléments": "Elements",
+ "Masquer un élément de la page… (⇧⌘H)": "Hide an element on the page… (⇧⌘H)",
+ "Celle du site": "Site’s own",
+ "Système (San Francisco)": "System (San Francisco)",
+ "Serif (New York)": "Serif (New York)",
+ "Arrondie": "Rounded",
+ "Monospace": "Monospace"
 }

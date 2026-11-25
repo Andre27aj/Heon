@@ -766,6 +766,15 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
                 let a = [id, delta, done, err as Any].map { $0 is NSNull ? "null" : (try? JSONSerialization.data(withJSONObject: [$0], options: .fragmentsAllowed)).flatMap { String(data: $0, encoding: .utf8) }.map { String($0.dropFirst().dropLast()) } ?? "null" }
                 v.evaluateJavaScript("window.__heonLinkSum && window.__heonLinkSum(\(a.joined(separator: ",")))", in: frame, in: world) { _ in }
             }
+        case "ai:translate":
+            // traduction de la page : un lot de textes → le même lot traduit (dans le même ordre)
+            guard AI.shared.available, let d = args.first as? [String: Any], let texts = d["texts"] as? [String], !texts.isEmpty,
+                  texts.count <= 200 else { return replyHandler(nil, nil) }
+            let to = d["to"] as? String == "en" ? "en" : "fr"
+            Task { @MainActor in replyHandler(await PageTranslate.translate(texts, to: to), nil) }
+        case "translate:fallback":
+            AppDelegate.shared.main.model.show(T("L’IA n’a pas pu traduire cette page."), action: T("Google Traduction"), seconds: 6) { AppDelegate.shared.translateWithGoogle() }
+            replyHandler(nil, nil)
         case "pw:manage":
             AppDelegate.shared.openPasswords()
             replyHandler(nil, nil)

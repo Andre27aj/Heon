@@ -46,7 +46,7 @@ enum Panels {
         case .extensions: view = AnyView(ExtensionsView())
         case .welcome: view = AnyView(WelcomeView()); size = NSSize(width: 640, height: 600)
         case .space(let id): view = AnyView(SpaceEditor(spaceId: id)); size = NSSize(width: 460, height: 640)
-        case .boost(let h): view = AnyView(BoostEditor(host: h)); size = NSSize(width: 560, height: 520)
+        case .boost(let h): view = AnyView(BoostEditor(host: h)); size = NSSize(width: 560, height: 600)
         }
         if case .settings = kind { size = NSSize(width: 780, height: 600) }
         let w = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled, .closable, .resizable, .miniaturizable, .fullSizeContentView], backing: .buffered, defer: false)
@@ -492,6 +492,7 @@ struct AddonsView: View {
                     toggle("ytNoShorts", T("YouTube sans Shorts"), T("Retirés partout ; un lien /shorts/ s’ouvre en vidéo normale."))
                     toggle("voiranime", "Voiranime+", T("Thème sombre, grand lecteur, lecteur préféré retenu, ⇧← / ⇧→ pour changer d’épisode."))
                     toggle("ytAddons", "SponsorBlock", T("YouTube : saute les passages sponsorisés, autopromos et rappels d’abonnement (segments signalés par la communauté SponsorBlock). Bouton « Revoir » pour revenir en arrière."))
+                    toggle("ytIntro", T("YouTube : sauter les intros et génériques"), T("Avec SponsorBlock : les intros, génériques et écrans de fin signalés par la communauté sont passés (bouton « Revoir »)."))
                     toggle("ytDislikes", "Return YouTube Dislike", T("YouTube : réaffiche le nombre de « je n’aime pas » à côté du bouton."))
                     toggle("deArrow", "DeArrow", T("YouTube : titres et miniatures « putaclic » remplacés par ceux proposés par la communauté DeArrow."))
                     toggle("languageTool", "LanguageTool", T("Correcteur d’orthographe et de grammaire dans les champs de texte (pastille en bas à droite du champ). Le texte est envoyé à languagetool.org ; jamais en navigation privée, ni dans les mots de passe ou les cartes."))
@@ -1108,13 +1109,37 @@ struct BoostEditor: View {
     @State private var css = ""
     @State private var js = ""
     @State private var enabled = true
+    @State private var hue = 0.0
+    @State private var font = ""
+    static let fonts: [(String, String)] = [("", "Celle du site"), ("system", "Système (San Francisco)"), ("serif", "Serif (New York)"),
+                                            ("rounded", "Arrondie"), ("mono", "Monospace")]
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Toggle(T("Boost actif"), isOn: $enabled)
+            Toggle(T("Boost actif"), isOn: $enabled).onChange(of: enabled) { live() }
+            GroupBox(T("Réglages rapides")) {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Text(T("Couleurs")).frame(width: 70, alignment: .leading)
+                        Slider(value: $hue, in: 0...359, step: 1) { EmptyView() }
+                            .onChange(of: hue) { live() }
+                        Circle().fill(Color(hue: (270 + hue).truncatingRemainder(dividingBy: 360) / 360, saturation: 0.6, brightness: 0.9)).frame(width: 14, height: 14)
+                        Button(T("Aucune")) { hue = 0 }.disabled(hue == 0)
+                    }
+                    HStack {
+                        Text(T("Police")).frame(width: 70, alignment: .leading)
+                        Picker("", selection: $font) { ForEach(Self.fonts, id: \.0) { Text(T($0.1)).tag($0.0) } }
+                            .labelsHidden().onChange(of: font) { live() }
+                    }
+                    HStack {
+                        Text(T("Éléments")).frame(width: 70, alignment: .leading)
+                        Button(T("Masquer un élément de la page… (⇧⌘H)")) { save(delete: false); AppDelegate.shared.hideElement() }
+                    }
+                }.padding(4)
+            }
             Text("CSS").font(.headline)
-            TextEditor(text: $css).font(.system(.body, design: .monospaced)).frame(minHeight: 140).border(Color.primary.opacity(0.15))
+            TextEditor(text: $css).font(.system(.body, design: .monospaced)).frame(minHeight: 110).border(Color.primary.opacity(0.15))
             Text(T("JavaScript (exécuté à chaque chargement, dans la page)")).font(.headline)
-            TextEditor(text: $js).font(.system(.body, design: .monospaced)).frame(minHeight: 120).border(Color.primary.opacity(0.15))
+            TextEditor(text: $js).font(.system(.body, design: .monospaced)).frame(minHeight: 90).border(Color.primary.opacity(0.15))
             HStack {
                 if store.addons.boost(for: host) != nil { Button(T("Supprimer le Boost"), role: .destructive) { save(delete: true) } }
                 Spacer()
@@ -1125,10 +1150,22 @@ struct BoostEditor: View {
         .onAppear {
             let b = store.addons.boosts[host] ?? [:]
             css = b["css"] as? String ?? ""; js = b["js"] as? String ?? ""; enabled = b["enabled"] as? Bool ?? true
+            hue = (b["hue"] as? NSNumber)?.doubleValue ?? 0; font = b["font"] as? String ?? ""
         }
     }
+    private var value: [String: Any]? {
+        css.isEmpty && js.isEmpty && hue == 0 && font.isEmpty ? nil : ["css": css, "js": js, "enabled": enabled, "hue": Int(hue), "font": font]
+    }
+    /// Couleurs, police : appliquées tout de suite à la page (le CSS et le JS, à l'enregistrement).
+    private func live() {
+        var v = store.addons.boosts[host] ?? [:]
+        v["enabled"] = enabled; v["hue"] = Int(hue); v["font"] = font
+        let empty = (v["css"] as? String ?? "").isEmpty && (v["js"] as? String ?? "").isEmpty && hue == 0 && font.isEmpty
+        store.addons.boosts[host] = empty ? nil : v
+        WebEngine.shared.addonsChanged()
+    }
     func save(delete: Bool) {
-        if delete || (css.isEmpty && js.isEmpty) { store.addons.boosts[host] = nil } else { store.addons.boosts[host] = ["css": css, "js": js, "enabled": enabled] }
+        store.addons.boosts[host] = delete ? nil : value
         WebEngine.shared.addonsChanged()
         Panels.close(.boost(host))
     }

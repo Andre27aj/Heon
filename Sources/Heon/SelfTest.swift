@@ -554,6 +554,22 @@ enum SelfTest {
             LinkPreview.summarize("https://example.com/") { d, done, err in lpOut += err ?? d; if done { lpOut += "⏹" } }
             for _ in 0..<60 where !lpOut.hasSuffix("⏹") { await wait(0.25) }
             soft(lpOut.count > 30 && !lpOut.contains("injoignable"), "aperçu d’un lien : page lue et résumée", String(lpOut.prefix(80)))
+            // traduction de la page (⌥⌘T) : les textes sont remplacés sur place, la structure reste ; « Original » les remet
+            v.loadHTMLString("<title>tr</title><h1>The weather is nice today</h1><p>I would like a cup of <b>coffee</b>, please.</p><ul><li>Open the door</li></ul>",
+                             baseURL: URL(string: "https://heon.test/tr"))
+            await wait(1.2)
+            _ = try? await v.callAsyncJavaScript("return window.__heonTranslate('toggle')", contentWorld: world)
+            var trText = "", trState = ""
+            for _ in 0..<120 {
+                await wait(0.5)
+                trState = (try? await v.callAsyncJavaScript("return window.__heonTranslate('state')", contentWorld: world)) as? String ?? ""
+                if trState == "on" { break }
+            }
+            trText = (try? await v.evaluateJavaScript("document.body.innerText + '|' + document.querySelectorAll('h1,p,b,li').length", in: nil, contentWorld: .page)) as? String ?? ""
+            _ = try? await v.callAsyncJavaScript("return window.__heonTranslate('toggle')", contentWorld: world)
+            let back = (try? await v.evaluateJavaScript("document.querySelector('h1').textContent", in: nil, contentWorld: .page)) as? String ?? ""
+            soft(trState == "on" && !trText.contains("weather") && trText.hasSuffix("|4") && back == "The weather is nice today",
+                 "traduction de la page sur place, puis original", "\(trState) \(trText.prefix(90)) → \(back)")
             // formulaire rempli par l'IA à partir d'un texte (jamais le mot de passe)
             v.loadHTMLString("<title>form</title><form><label>Prénom <input name=prenom></label><label>Nom <input name=nom></label><label>Ville <input name=ville></label><label>Pays <select name=pays><option>France</option><option>Portugal</option><option>Canada</option></select></label><label>Mot de passe <input type=password name=pw></label></form>", baseURL: URL(string: "https://heon.test/form"))
             await wait(1)
@@ -699,6 +715,25 @@ enum SelfTest {
             if lt > 0 { break }
         }
         soft(lt >= 2, "LanguageTool signale les fautes", "fautes=\(lt)")
+
+        // 13i. Traduction : réponse de l'IA relue (même entourée de texte), textes de la page repérés sans le code ni les champs ;
+        //      Boost rapide : teinte et police appliquées à la page
+        do {
+            let p1 = PageTranslate.parse("Voici :\n```json\n[\"Bonjour\", \"Le monde\"]\n```", count: 2)
+            let p2 = PageTranslate.parse("[\"a\"]", count: 2)
+            v.loadHTMLString("<title>bt</title><h1>Hello world</h1><p>Some <b>bold</b> text</p><pre>let x = 1</pre><code>foo()</code><textarea>typed</textarea><span translate=no>Brand</span><p>42</p>",
+                             baseURL: URL(string: "https://boost.heon.test/x"))
+            await wait(1.0)
+            let found = (try? await v.callAsyncJavaScript("return window.__heonTranslate ? String(window.__heonTranslate('count')) : 'absent'", contentWorld: world)) as? String ?? ""
+            s.addons.boosts["boost.heon.test"] = ["css": "", "js": "", "enabled": true, "hue": 120, "font": "mono"]
+            WebEngine.shared.addonsChanged(); await wait(0.6)
+            let st = (try? await v.evaluateJavaScript("getComputedStyle(document.documentElement).filter + '|' + getComputedStyle(document.querySelector('h1')).fontFamily", in: nil, contentWorld: .page)) as? String ?? ""
+            s.addons.boosts["boost.heon.test"] = nil
+            WebEngine.shared.addonsChanged(); await wait(0.4)
+            let off = (try? await v.evaluateJavaScript("getComputedStyle(document.documentElement).filter", in: nil, contentWorld: .page)) as? String ?? ""
+            check(p1 == ["Bonjour", "Le monde"] && p2 == nil && found == "4" && st.contains("hue-rotate(120deg)") && st.lowercased().contains("mono") && off == "none",
+                  "traduction (réponse relue) et Boost rapide (couleurs, police)", "p1=\(String(describing: p1)) p2=\(String(describing: p2)) \(found) style=\(st) après=\(off)")
+        }
 
         // 15. YouTube (réseau) : SponsorBlock et Return YouTube Dislike
         // profil de test vierge : la fenêtre de consentement de YouTube (Europe) cache la page ; « tout refuser » d'avance

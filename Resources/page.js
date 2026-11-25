@@ -118,6 +118,12 @@ const webFrame = {
     "passé": "skipped",
     "Autopromo": "Self-promotion",
     "Rappel d’abonnement": "Subscribe reminder",
+    "Intro": "Intro",
+    "Générique de fin": "End credits",
+    "Traduction…": "Translating…",
+    "Traduit par l’IA": "Translated by AI",
+    "Original": "Original",
+    "Fermer": "Close",
     "Ignorer": "Ignore",
     "Fautes trouvées par LanguageTool": "Mistakes found by LanguageTool",
     "Héon — adresses": "Héon — addresses",
@@ -1021,13 +1027,29 @@ const webFrame = {
   // =====================================================================
   // 5. Boost : CSS / JS perso du site (réglé dans Héon, page principale seulement)
   // =====================================================================
+  // réglages rapides du Boost : teinte des couleurs (les images et vidéos gardent les leurs) et police
+  const BOOST_FONTS = {
+    system: '-apple-system, system-ui, "Helvetica Neue", sans-serif',
+    serif: '"New York", ui-serif, Georgia, serif',
+    rounded: 'ui-rounded, "SF Pro Rounded", -apple-system, sans-serif',
+    mono: 'ui-monospace, "SF Mono", Menlo, monospace',
+  };
+  const quick = (b) => {
+    let out = '';
+    const h = Math.round(Number(b.hue) || 0) % 360;
+    if (h) out += `html { filter: hue-rotate(${h}deg) !important; }
+      img, video, picture, canvas, iframe, embed, object, svg image { filter: hue-rotate(-${h}deg) !important; }\n`;
+    const f = BOOST_FONTS[b.font];
+    if (f) out += `body, body :not(code):not(pre):not(kbd):not(samp):not(i):not([class*="icon"]):not([class*="Icon"]):not([class*="symbol"]) { font-family: ${f} !important; }\n`;
+    return out;
+  };
   if (isTop) {
     let boostCss = '';
     let jsDone = false;
     modules.push({
       apply(c) {
         const b = c.boost && c.boost.enabled !== false ? c.boost : null;
-        const css = (b && b.css) || '';
+        const css = (b ? quick(b) : '') + ((b && b.css) || '');
         if (css !== boostCss) {
           setCSS('boost', false);
           if (css) setCSS('boost', true, css);
@@ -1337,10 +1359,13 @@ const webFrame = {
           .heon-sb-bar { position: absolute; inset: 0; pointer-events: none; z-index: 40; }
           .heon-sb-bar i { position: absolute; top: 0; bottom: 0; background: #00d400; opacity: .85; }
           .heon-sb-bar i.selfpromo { background: #ffff00; } .heon-sb-bar i.interaction { background: #cc00ff; }
+          .heon-sb-bar i.intro { background: #00ffff; } .heon-sb-bar i.outro { background: #0202ed; }
           .heon-ryd { margin-left: 6px; font: 500 14px/1 Roboto, Arial, sans-serif; white-space: nowrap; }
         `;
-        const CATS = ['sponsor', 'selfpromo', 'interaction'];
-        const NAMES = { sponsor: 'Sponsor', selfpromo: 'Autopromo', interaction: 'Rappel d’abonnement' };
+        const CATS = ['sponsor', 'selfpromo', 'interaction', 'intro', 'outro'];
+        const NAMES = { sponsor: 'Sponsor', selfpromo: 'Autopromo', interaction: 'Rappel d’abonnement', intro: 'Intro', outro: 'Générique de fin' };
+        // intros et génériques : sautés seulement si l'option est active
+        const wanted = (s) => (s.cat !== 'intro' && s.cat !== 'outro') || !!c.ytIntro;
         let c = {};
         let vid = '';
         let segs = [];
@@ -1378,7 +1403,7 @@ const webFrame = {
           if (!c.ytAddons || !v || !segs.length || adShowing() || (v.paused && v.currentTime === 0)) return;
           const t = v.currentTime;
           for (const s of segs) {
-            if (unskipped.has(s.id) || t < s.a || t >= s.b - 0.3) continue;
+            if (!wanted(s) || unskipped.has(s.id) || t < s.a || t >= s.b - 0.3) continue;
             v.currentTime = s.b;
             toast(T(NAMES[s.cat] || 'Sponsor') + ' ' + T('passé'), () => { unskipped.add(s.id); v.currentTime = s.a; });
             break;
@@ -1389,7 +1414,7 @@ const webFrame = {
           const v = video, bar = document.querySelector('.ytp-progress-bar');
           if (!c.ytAddons || !segs.length || !v || !bar || !(v.duration > 0)) return;
           const layer = mk('div', { class: 'heon-sb-bar' });
-          for (const s of segs) {
+          for (const s of segs.filter(wanted)) {
             const i = mk('i', { class: s.cat });
             i.style.left = (s.a / v.duration) * 100 + '%';
             i.style.width = Math.max(0.2, ((s.b - s.a) / v.duration) * 100) + '%';
@@ -2377,6 +2402,146 @@ const webFrame = {
       };
     })()
   );
+
+  // =====================================================================
+  // 17. Traduction de la page par l'IA réglée dans Héon (⌥⌘T) : seuls les textes sont remplacés,
+  //     la mise en page reste. L'écran visible d'abord, puis le reste, puis ce qui apparaît ensuite.
+  //     « Original » remet chaque texte tel qu'il était.
+  // =====================================================================
+  if (window === window.top)
+    modules.push(
+      (() => {
+        const SKIP = 'script,style,noscript,code,pre,kbd,samp,var,textarea,input,select,option,svg,math,template,[contenteditable=""],[contenteditable="true"],[translate="no"],.notranslate';
+        const orig = new Map();   // nœud texte → texte d'origine
+        let done = new WeakSet();
+        let state = 'off', gen = 0, total = 0, finished = 0, obs = null, newT = 0, queued = [];
+        let host = null, root = null, pill = null, label = null, btn = null;
+        const css = `
+          :host { all: initial; }
+          .pill { position: fixed; right: 16px; bottom: 16px; z-index: 2147483647; display: flex; gap: 10px; align-items: center;
+            padding: 7px 8px 7px 13px; border-radius: 999px; background: #faf9fd; color: #1a1625; border: 1px solid #e7e3f0;
+            box-shadow: 0 8px 28px rgba(20,10,50,.2); font: 500 12.5px/1.2 -apple-system, sans-serif; }
+          @media (prefers-color-scheme: dark) { .pill { background: #1e1b26; color: #ece9f4; border-color: #2b2836; } }
+          button { all: unset; cursor: pointer; padding: 5px 10px; border-radius: 999px; background: rgba(139,124,246,.16); color: #6d5ce8; font-weight: 600; }
+          @media (prefers-color-scheme: dark) { button { color: #b3a8ff; } }
+          .x { background: transparent; opacity: .55; padding: 5px 7px; }`;
+        const target = () => (LANG === 'en' ? 'en' : 'fr');
+        const usable = (n) => {
+          const t = n.nodeValue;
+          if (!t || t.trim().length < 2 || !/\p{L}/u.test(t) || done.has(n)) return false;
+          const p = n.parentElement;
+          return !!p && !p.closest(SKIP) && !p.closest('heon-translate');
+        };
+        const collect = (rootEl) => {
+          const out = [];
+          if (!rootEl) return out;
+          if (rootEl.nodeType === 3) { if (usable(rootEl)) out.push(rootEl); return out; }
+          const w = document.createTreeWalker(rootEl, NodeFilter.SHOW_TEXT);
+          for (let n = w.nextNode(); n; n = w.nextNode()) if (usable(n)) out.push(n);
+          return out;
+        };
+        const onScreen = (n) => {
+          const r = n.parentElement.getBoundingClientRect();
+          return r.bottom > -200 && r.top < innerHeight + 400 && r.width > 0;
+        };
+        function ui() {
+          if (state === 'off') { if (host) host.remove(); host = null; return; }
+          if (!host || !host.isConnected) {
+            host = mk('heon-translate'); root = host.attachShadow({ mode: 'closed' });
+            label = mk('span');
+            btn = mk('button', { type: 'button' });
+            const x = mk('button', { type: 'button', class: 'x', text: '✕', title: T('Fermer') });
+            btn.addEventListener('click', () => (state === 'off' ? start() : restore()));
+            x.addEventListener('click', () => { if (host) host.remove(); });
+            pill = mk('div', { class: 'pill' }, label, btn, x);
+            root.append(mk('style', { text: css }), pill);
+            (document.body || document.documentElement).appendChild(host);
+          }
+          const pct = total ? Math.min(99, Math.round((finished / total) * 100)) : 0;
+          label.textContent = state === 'running' ? '✦ ' + T('Traduction…') + (total ? ' ' + pct + ' %' : '') : '✦ ' + T('Traduit par l’IA');
+          btn.textContent = T('Original');
+        }
+        async function send(nodes, g) {
+          const texts = nodes.map((n) => n.nodeValue.trim());
+          let res = null;
+          try { res = await ipcRenderer.invoke('ai:translate', { texts, to: target() }); } catch (_) { res = null; }
+          if (g !== gen) return false;
+          if (!Array.isArray(res)) return false;
+          nodes.forEach((n, i) => {
+            const tr = res[i];
+            if (typeof tr !== 'string' || !tr.trim() || !n.isConnected) return;
+            const old = n.nodeValue, lead = old.match(/^\s*/)[0], trail = old.match(/\s*$/)[0];
+            if (!orig.has(n)) orig.set(n, old);
+            done.add(n);
+            n.nodeValue = lead + tr.trim() + trail;
+          });
+          finished += nodes.length;
+          ui();
+          return true;
+        }
+        const batches = (nodes) => {
+          const out = [];
+          let cur = [], size = 0;
+          for (const n of nodes) {
+            const l = n.nodeValue.length;
+            if (cur.length && (cur.length >= 40 || size + l > 2400)) { out.push(cur); cur = []; size = 0; }
+            cur.push(n); size += l;
+          }
+          if (cur.length) out.push(cur);
+          return out;
+        };
+        async function run(nodes) {
+          const g = gen;
+          nodes.forEach((n) => done.add(n));   // pas deux fois en même temps
+          total += nodes.length;
+          ui();
+          const list = batches(nodes);
+          let failed = 0;
+          const worker = async () => { while (list.length && g === gen) if (!(await send(list.shift(), g))) failed++; };
+          await Promise.all([worker(), worker()]);
+          if (g !== gen) return;
+          if (failed && !orig.size) { state = 'off'; ui(); toastErr(); return; }
+          if (!queued.length) { state = 'on'; ui(); }
+        }
+        function toastErr() { ipcRenderer.send('translate:fallback'); }
+        function onMut(muts) {
+          if (state === 'off') return;
+          for (const m of muts) for (const a of m.addedNodes) queued.push(a);
+          clearTimeout(newT);
+          newT = setTimeout(() => {
+            const nodes = queued.flatMap((a) => (a.isConnected ? collect(a) : []));
+            queued = [];
+            if (nodes.length) { state = 'running'; run(nodes); }
+          }, 600);
+        }
+        function start() {
+          if (state !== 'off') return;
+          state = 'running'; gen++; total = 0; finished = 0;
+          const all = collect(document.body);
+          const first = all.filter(onScreen), rest = all.filter((n) => !first.includes(n));
+          if (!all.length) { state = 'off'; return; }
+          run(first.concat(rest));
+          obs = new MutationObserver(onMut);
+          obs.observe(document.body, { childList: true, subtree: true });
+        }
+        function restore() {
+          gen++; state = 'off';
+          if (obs) obs.disconnect(); obs = null; queued = [];
+          for (const [n, t] of orig) if (n.isConnected) n.nodeValue = t;
+          done = new WeakSet();
+          orig.clear();
+          ui();
+        }
+        // appelé par Héon (menu, ⌥⌘T) : traduit, ou remet l'original si la page est déjà traduite
+        Object.defineProperty(window, '__heonTranslate', { value: (cmd) => {
+          if (cmd === 'state') return state;
+          if (cmd === 'count') return collect(document.body).length;
+          if (state === 'off') { start(); return state; }
+          restore(); return state;
+        } });
+        return { apply() {}, _test: { collect, restore } };
+      })()
+    );
 
   // ---------- démarrage + mises à jour à chaud ----------
   const applyAll = () => modules.forEach((m) => m.apply(cfg));
