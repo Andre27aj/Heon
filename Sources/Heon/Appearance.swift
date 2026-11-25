@@ -220,7 +220,7 @@ struct NewTabPage: View {
                     let sites = Self.topSites(store)
                     if !sites.isEmpty {
                         HStack(spacing: 14) {
-                            ForEach(sites, id: \.self) { u in ShortcutTile(url: u, dark: theme.dark || onImage) }
+                            ForEach(sites, id: \.self) { u in ShortcutTile(url: u, icon: Self.icon(store, u), dark: theme.dark || onImage) }
                         }.padding(.top, 10)
                     }
                 }
@@ -235,6 +235,26 @@ struct NewTabPage: View {
         }
         .environment(\.colorScheme, theme.dark ? .dark : .light)
     }
+    /// Icône du site : celle d'un onglet ou de l'historique (déjà connue de Héon, rien n'est demandé au site).
+    static func icon(_ store: Store, _ url: String) -> String {
+        let h = URL(string: url)?.host ?? ""
+        let same: (String) -> Bool = { URL(string: $0)?.host == h }
+        if let t = store.state.tabs.values.first(where: { same($0.url) && !$0.favicon.isEmpty }) { return t.favicon }
+        return store.history.first(where: { same($0.url) && !$0.favicon.isEmpty })?.favicon ?? ""
+    }
+    /// Le site est déjà dans les favoris ou ouvert dans l'espace : on y va au lieu d'ouvrir un nouvel onglet.
+    @MainActor static func go(_ url: String) {
+        guard let c = AppDelegate.shared.focused else { return }
+        let store = Store.shared
+        let host = (URL(string: url)?.host ?? "").replacingOccurrences(of: "www.", with: "")
+        let match: (String) -> Bool = { id in
+            guard let u = store.tab(id)?.url, let h = URL(string: u)?.host else { return false }
+            return h.replacingOccurrences(of: "www.", with: "") == host
+        }
+        if let id = store.state.favorites.first(where: match) ?? store.state.spaceTabIds(c.model.spaceId).first(where: match) {
+            c.select(id)
+        } else { c.open(url) }
+    }
     /// Les sites les plus visités (6 au plus).
     static func topSites(_ store: Store) -> [String] {
         var by: [String: Int] = [:]
@@ -248,16 +268,17 @@ struct NewTabPage: View {
 
 struct ShortcutTile: View {
     let url: String
+    let icon: String
     let dark: Bool
     @State private var hover = false
     var body: some View {
         let host = (URL(string: url)?.host ?? url).replacingOccurrences(of: "www.", with: "")
         let name = host.components(separatedBy: ".").dropLast().last.map { $0.capitalized } ?? host
-        Button { AppDelegate.shared.focused?.open(url) } label: {
+        Button { NewTabPage.go(url) } label: {
             VStack(spacing: 6) {
                 ZStack {
                     RoundedRectangle(cornerRadius: 14, style: .continuous).fill(dark ? Color.white.opacity(hover ? 0.22 : 0.14) : Color.white.opacity(hover ? 0.95 : 0.75))
-                    AsyncImage(url: URL(string: "\(url)/favicon.ico")) { img in img.resizable().interpolation(.high).frame(width: 26, height: 26) } placeholder: {
+                    AsyncImage(url: URL(string: icon.isEmpty ? "\(url)/favicon.ico" : icon)) { img in img.resizable().interpolation(.high).frame(width: 26, height: 26) } placeholder: {
                         Text(String(host.prefix(1)).uppercased()).font(.ui(20, weight: .semibold)).foregroundStyle(dark ? Color.white : Color.black.opacity(0.7))
                     }
                 }
@@ -267,6 +288,8 @@ struct ShortcutTile: View {
             }
         }
         .buttonStyle(.plain)
+        .focusable(false)
+        .focusEffectDisabled()
         .onHover { hover = $0 }
         .help(host)
     }

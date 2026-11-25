@@ -778,6 +778,18 @@ enum SelfTest {
                   "décodé=\(String(describing: bad)) code=\(code?.color ?? "-") pages=\(wf) sidebar=\(sbf) largeur=\(rootW) contour=\(border) lueur=\(glowOp) nuit=\(nightColor) police=\(ff) icône=\(icon)")
         }
 
+        // 13k. Nouvel onglet : un raccourci vers un site déjà ouvert (ou en favori) y va, sans ouvrir de nouvel onglet
+        do {
+            NewTabPage.go("https://heon-raccourci.test/"); await wait(0.4)
+            let first = c.activeTab ?? ""
+            let n = s.state.tabs.count
+            c.select(nil); await wait(0.2)
+            NewTabPage.go("https://www.heon-raccourci.test"); await wait(0.4)
+            check(s.state.tabs.count == n && c.activeTab == first && !first.isEmpty,
+                  "nouvel onglet : un raccourci rouvre l’onglet existant", "onglets \(n) → \(s.state.tabs.count), actif=\(c.activeTab ?? "-") attendu=\(first)")
+            if !first.isEmpty { c.close(first) }
+        }
+
         // 15. YouTube (réseau) : SponsorBlock et Return YouTube Dislike
         // profil de test vierge : la fenêtre de consentement de YouTube (Europe) cache la page ; « tout refuser » d'avance
         if let ck = HTTPCookie(properties: [.domain: ".youtube.com", .path: "/", .name: "SOCS", .value: "CAI", .secure: "TRUE",
