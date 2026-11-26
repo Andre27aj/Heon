@@ -658,7 +658,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WebHost, NSMenuDelegat
         let list = store.state.spaces.filter { !$0.isPrivate }
         if n - 1 < list.count { main.switchSpace(list[n - 1].id) }
     }
-    @objc func newWindowAction() { newWindow(spaceId: main.model.spaceId).showWindow(nil) }
+    // pas `main` ici : sans fenêtre ouverte, il en crée une (⌘N en ouvrait alors deux)
+    @objc func newWindowAction() { newWindow(spaceId: focused?.model.spaceId ?? store.state.activeSpaceId).showWindow(nil) }
     @objc func newPrivateWindow() {
         let id = store.createSpace(name: T("Navigation privée"), emoji: "🕶️", color: "#2B2D42", isPrivate: true)
         store.updateSpace(id) { $0.look.theme = "dark" }

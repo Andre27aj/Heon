@@ -635,6 +635,19 @@ enum SelfTest {
             c.window?.makeKeyAndOrderFront(nil); await wait(0.3)
         }
 
+        // 13e bis. ⌘N quand aucune fenêtre n'a le focus (dernière fenêtre fermée) : une seule fenêtre s'ouvre, pas deux
+        do {
+            let keep = a.focused, before = a.windows.count
+            a.focused = nil
+            a.newWindowAction(); await wait(0.6)
+            let added = a.windows.filter { w in w !== c && w !== keep }
+            check(a.windows.count == before + 1, "⌘N sans fenêtre ouvre une seule fenêtre", "avant=\(before) après=\(a.windows.count)")
+            for w in added { w.window?.close() }
+            await wait(0.3)
+            a.focused = keep ?? c
+            c.window?.makeKeyAndOrderFront(nil); await wait(0.3)
+        }
+
         // 13f. Fonctions IA reprises d'Arc / Dia (sans réseau ni IA) : lecture des résultats DuckDuckGo, texte d'une page,
         //      balises de mémoire retirées du flux, titres courts jamais pour un onglet renommé
         let ddg = "<a rel=nofollow class=\"result__a\" href=\"//duckduckgo.com/y.js?ad_domain=pub.test&u3=x\">Pub</a>"
