@@ -60,8 +60,13 @@ function main() {
   // tests avant de toucher à quoi que ce soit : un échec n'abîme rien
   step('Tests');
   sh('npm', ['test', '--silent']);
-  step('Auto-test de l’interface (fermeture, split, son, Peek, Little Héon…)');
-  sh(path.join(ROOT, 'scripts', 'selftest.sh'), []);
+  // HEON_TEST=<nom> : seulement le scénario de la fonction modifiée (ex. pip) ; HEON_TEST=all : tout (≈ 4 min) ;
+  // HEON_TEST=none : pas d'auto-test d'interface. Sans HEON_TEST : tout.
+  const only = process.env.HEON_TEST || 'all';
+  if (only !== 'none') {
+    step(only === 'all' ? 'Auto-test complet de l’interface' : `Auto-test ciblé : ${only}`);
+    sh(path.join(ROOT, 'scripts', 'selftest.sh'), only === 'all' ? [] : [only]);
+  }
 
   step(`Version ${pkg.version} → ${version}`);
   pkg.version = version;

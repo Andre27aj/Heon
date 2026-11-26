@@ -122,6 +122,11 @@ final class WebEngine: NSObject {
         c.defaultWebpagePreferences.allowsContentJavaScript = true
         c.mediaTypesRequiringUserActionForPlayback = []
         c.allowsAirPlayForMediaPlayback = true
+        // image dans l'image : désactivée par défaut dans WKWebView depuis macOS 27 (webkitSupportsPresentationMode → false,
+        // requestPictureInPicture → NotSupportedError) ; sans ça, PiP auto, bouton PiP, mini-lecteur et bouton des sites échouent
+        if c.preferences.responds(to: Selector(("_setAllowsPictureInPictureMediaPlayback:"))) {
+            c.preferences.setValue(true, forKey: "allowsPictureInPictureMediaPlayback")
+        }
         c.upgradeKnownHostsToHTTPS = true
         if #available(macOS 15.4, *) { Extensions.shared.attach(to: c) }
         let priv = spaceId.flatMap { Store.shared.space($0) }?.isPrivate ?? false

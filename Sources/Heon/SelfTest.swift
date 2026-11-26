@@ -34,9 +34,45 @@ enum SelfTest {
         }
     }
 
+    /// Diagnostic PiP (HEON_SELFTEST_ONLY=pip, HEON_PIP_VIDEO=<fichier mp4>) : journal des changements d'état de la vidéo.
+    private static func pipProbe(_ c: BrowserWindowController) async {
+        NSApp.activate(ignoringOtherApps: true); c.window?.makeKeyAndOrderFront(nil); await wait(0.5)
+        let file = ProcessInfo.processInfo.environment["HEON_PIP_VIDEO"] ?? ""
+        let dir = URL(fileURLWithPath: file).deletingLastPathComponent()
+        let html = dir.appendingPathComponent("pip.html")
+        try? """
+        <title>pip</title><video id=v src="\(URL(fileURLWithPath: file).lastPathComponent)" autoplay muted loop playsinline style="width:640px;height:360px"></video>
+        <script>window.__log = []; const v = document.getElementById('v'); const t0 = performance.now();
+        const op = HTMLMediaElement.prototype.pause; HTMLMediaElement.prototype.pause = function () { L('pause() appelé hidden=' + document.hidden + ' ' + (new Error().stack || '').split('\\n').slice(1, 6).join(' <- ')); return op.apply(this, arguments) };
+        document.addEventListener('visibilitychange', () => L('visibility hidden=' + document.hidden));
+        const L = (s) => __log.push(Math.round(performance.now() - t0) + 'ms ' + s);
+        ['webkitpresentationmodechanged','enterpictureinpicture','leavepictureinpicture','pause','play','emptied','waiting'].forEach(e => v.addEventListener(e, () => L(e + ' mode=' + v.webkitPresentationMode)));
+        new MutationObserver(m => m.forEach(r => L('mut ' + r.type + ' ' + (r.attributeName || '') + ' ' + (r.target.id || r.target.tagName)))).observe(document.documentElement, {attributes: true, childList: true, subtree: true});
+        </script>
+        """.write(to: html, atomically: true, encoding: .utf8)
+        c.open("about:blank"); await wait(0.5)
+        guard let wv = c.activeWebView else { Log.w("✗ pas de page"); return }
+        wv.loadFileURL(html, allowingReadAccessTo: dir); await wait(2)
+        let st = (try? await wv.evaluateJavaScript("(() => { const v=document.getElementById('v'); return [v.paused, v.readyState, v.videoWidth, v.webkitSupportsPresentationMode && v.webkitSupportsPresentationMode('picture-in-picture'), document.documentElement.getAttribute('style'), [...document.querySelectorAll('style')].map(s=>s.id||s.textContent.slice(0,80)).join(' | '), 'hidden=' + document.hidden].join(' ; ') })()", in: nil, contentWorld: .page)) as? String
+        Log.w("PIP état : \(st ?? "-")")
+        _ = try? await wv.callAsyncJavaScript("await document.getElementById('v').play().catch(e => __log.push('play refusé ' + e))", arguments: [:], in: nil, contentWorld: .page)
+        await wait(1)
+        _ = try? await wv.evaluateJavaScript("__log.push('--- demande PiP paused=' + document.getElementById('v').paused + ' hidden=' + document.hidden); document.getElementById('v').webkitSetPresentationMode('picture-in-picture'); 1", in: nil, contentWorld: .page)
+        for i in 0..<10 {
+            await wait(0.5)
+            let m = (try? await wv.evaluateJavaScript("document.getElementById('v').webkitPresentationMode", in: nil, contentWorld: .page)) as? String
+            Log.w("PIP t=\(Double(i + 1) * 0.5)s mode=\(m ?? "-")")
+        }
+        let fin = (try? await wv.evaluateJavaScript("document.getElementById('v').webkitPresentationMode", in: nil, contentWorld: .page)) as? String
+        check(fin == "picture-in-picture", "vidéo passée et restée en image dans l’image", "mode=\(fin ?? "-")")
+        let log = (try? await wv.evaluateJavaScript("__log.join('\\n')", in: nil, contentWorld: .page)) as? String
+        Log.w("PIP journal :\n\(log ?? "-")")
+    }
+
     private static func run() async {
         let a = AppDelegate.shared!, s = Store.shared, e = WebEngine.shared
         let c = a.main
+        if ProcessInfo.processInfo.environment["HEON_SELFTEST_ONLY"] == "pip" { await pipProbe(c); return }
         // 0. au lancement : aucune page ouverte d'office
         check(c.activeTab == nil, "lancement sans page ouverte", "actif=\(c.activeTab ?? "-")")
 
@@ -393,6 +429,9 @@ enum SelfTest {
             await wait(1.5)
             let vt = mv.tabId
             let plays = (try? await mv.evaluateJavaScript("!document.getElementById('v').paused", in: nil, contentWorld: .page)) as? Bool ?? false
+            // image dans l'image permise par WebKit (désactivée par défaut depuis macOS 27 : tout le PiP échouait)
+            let pipOK = (try? await mv.evaluateJavaScript("document.getElementById('v').webkitSupportsPresentationMode('picture-in-picture')", in: nil, contentWorld: .page)) as? Bool ?? false
+            check(pipOK, "image dans l’image autorisée par WebKit")
             WebEngine.shared.runtime(vt).playing = true
             c.open(page("<title>ailleurs</title>")); await wait(1.2)
             let inMini = c.model.miniTab == vt && !(mv.superview?.superview is PaneView)
