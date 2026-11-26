@@ -183,6 +183,38 @@ enum SelfTest {
         check(closed.count == 3 && c.window?.isVisible == true, "Échap ferme Réglages, mots de passe, téléchargements (pas la fenêtre)", "fermées=\(closed)")
     }
 
+    /// Diagnostic : ce que WebKit et la page disent du son d'un site (HEON_PROBE_URL).
+    private static func mediaProbe(_ c: BrowserWindowController) async {
+        // un site « en lecture » silencieux (Gemini) ne doit pas passer pour un lecteur ; un vrai son, si
+        let son = "<title>son</title><video id=v playsinline></video><script>const a = new AudioContext(); const o = a.createOscillator(); const g = a.createGain(); g.gain.value = 0.02; const d = a.createMediaStreamDestination(); o.connect(g); g.connect(d); o.start(); const v = document.getElementById('v'); v.srcObject = d.stream;</script>"
+        NSApp.activate(ignoringOtherApps: true); c.window?.makeKeyAndOrderFront(nil)
+        c.open("https://gemini.google.com/"); await wait(9)
+        let gem = c.activeTab ?? ""
+        let silent = !WebEngine.shared.runtime(gem).playing && !WebEngine.shared.runtime(gem).hasMedia
+        c.open("about:blank"); await wait(0.5)
+        if let sv = c.activeWebView {
+            sv.loadHTMLString(son, baseURL: URL(string: "https://son.test/")); await wait(1.2)
+            _ = try? await sv.callAsyncJavaScript("await document.getElementById('v').play().catch(() => {})", arguments: [:], in: nil, contentWorld: .page)
+            await wait(5)
+            let heard = WebEngine.shared.runtime(sv.tabId).playing
+            if !heard { soft(false, "lecteur : son de test non entendu ici (environnement)", "") }
+            check(silent, "Gemini silencieux : pas de lecteur", "playing=\(WebEngine.shared.runtime(gem).playing) hasMedia=\(WebEngine.shared.runtime(gem).hasMedia)")
+            if heard { check(true, "un vrai son reste détecté") }
+        }
+        if ProcessInfo.processInfo.environment["HEON_PROBE_URL"] == nil { return }
+        let u = ProcessInfo.processInfo.environment["HEON_PROBE_URL"]!
+        NSApp.activate(ignoringOtherApps: true); c.window?.makeKeyAndOrderFront(nil)
+        c.open(u); await wait(8)
+        guard let v = c.activeWebView else { return }
+        for i in 0..<3 {
+            let st: WKMediaPlaybackState = await withCheckedContinuation { k in v.requestMediaPlaybackState { k.resume(returning: $0) } }
+            let audio = v.responds(to: NSSelectorFromString("_isPlayingAudio")) ? "\(v.value(forKey: "_isPlayingAudio") ?? "-")" : "n/a"
+            let page = (try? await v.evaluateJavaScript("JSON.stringify({media: [...document.querySelectorAll('video,audio')].map(m => [m.tagName, m.paused, m.muted, m.volume, m.readyState, (m.currentSrc||'').slice(0,60)]), ms: navigator.mediaSession && navigator.mediaSession.playbackState, meta: !!(navigator.mediaSession && navigator.mediaSession.metadata), frames: document.querySelectorAll('iframe').length})", in: nil, contentWorld: .page)) as? String ?? "-"
+            Log.w("MEDIA \(i) état=\(st.rawValue) (0 aucun,1 lecture,2 pause,3 suspendu) isPlayingAudio=\(audio) page=\(page)")
+            await wait(2)
+        }
+    }
+
     private static func run() async {
         let a = AppDelegate.shared!, s = Store.shared, e = WebEngine.shared
         let c = a.main
@@ -193,6 +225,7 @@ enum SelfTest {
         case "screentime": await screenTimeProbe(c); return
         case "duck": await duckProbe(c); return
         case "escape": await escapeProbe(c); return
+        case "media": await mediaProbe(c); return
         case "features": await popupProbe(c); await audioProbe(c); await screenTimeProbe(c); await duckProbe(c); await escapeProbe(c); return
         default: break
         }

@@ -323,9 +323,12 @@ final class WebEngine: NSObject {
         for (id, v) in views {
             v.requestMediaPlaybackState { st in
                 let r = self.runtime(id)
-                let playing = st == .playing
+                // « en lecture » pour WebKit ne veut pas dire qu'on entend quelque chose : Gemini (moteur audio du mode vocal)
+                // est « en lecture » en silence. On demande aussi à WebKit si du son sort vraiment (_isPlayingAudio).
+                let audible = v.responds(to: NSSelectorFromString("_isPlayingAudio")) ? (v.value(forKey: "_isPlayingAudio") as? Bool ?? true) : true
+                let playing = st == .playing && audible
                 if r.playing != playing { r.playing = playing }
-                if st != .none, !r.hasMedia { r.hasMedia = true }
+                if playing, !r.hasMedia { r.hasMedia = true }
             }
         }
     }
