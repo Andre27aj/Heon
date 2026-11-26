@@ -62,6 +62,10 @@ final class HeonWebView: WKWebView {
     var frames: [WKFrameInfo] = []
     var lastContext: [String: String] = [:]
     weak var host: WebHost?
+    /// dernier appui sur une vidéo (ou un calque posé dessus) : un onglet ouvert juste après est presque toujours une pub
+    var videoPressAt: Date = .distantPast
+    /// onglet ouvert vide par une page (opener = site de la page) : sa première vraie adresse est vérifiée
+    var popupFrom: (site: String, at: Date)?
 
     override func willOpenMenu(_ menu: NSMenu, with event: NSEvent) {
         super.willOpenMenu(menu, with: event)
@@ -72,6 +76,8 @@ final class HeonWebView: WKWebView {
 
 final class WebEngine: NSObject {
     static let shared = WebEngine()
+    /// pop-ups de pub refusées depuis le lancement
+    var popupsBlocked = 0
     let world = WKContentWorld.world(name: "heon")
     private(set) var views: [String: HeonWebView] = [:]
     private var runtimes: [String: TabRuntime] = [:]
@@ -412,6 +418,19 @@ extension WebEngine: WKNavigationDelegate {
         guard let v = webView as? HeonWebView, let url = action.request.url else { return decisionHandler(.allow, preferences) }
         let scheme = url.scheme?.lowercased() ?? ""
         let mainFrame = action.targetFrame?.isMainFrame ?? true
+        // onglet ouvert vide par une page puis envoyé vers une pub (ruse des régies) : refermé aussitôt
+        if mainFrame, let from = v.popupFrom, scheme.hasPrefix("http") {
+            v.popupFrom = nil
+            let h = url.host ?? ""
+            if Store.shared.addons.on("popupGuard"), Date().timeIntervalSince(from.at) < 8, PopupGuard.isAd(h) {
+                decisionHandler(.cancel, preferences)
+                let id = v.tabId
+                Log.w("onglet de pub refermé : \(h)")
+                popupsBlocked += 1
+                DispatchQueue.main.async { [weak self] in self?.host?.closeTabFromPage(id) }
+                return
+            }
+        }
 
         // liens internes de Héon (pages d'erreur)
         if scheme == "heon-internal" {
@@ -631,11 +650,31 @@ extension WebEngine: WKUIDelegate {
             openFromPage(url, from: opener.tabId, background: !m.contains(.shift))
             return nil
         }
+        // pop-ups de pub (lecteurs vidéo, régies) : jamais ouvertes
+        let openerTop = URLs.hostOf(opener.url?.absoluteString ?? "")
+        let src = action.sourceFrame
+        if Store.shared.addons.on("popupGuard"), !openerTop.isEmpty,
+           PopupGuard.shouldBlock(target: url == "about:blank" ? "" : url, openerTop: openerTop, frameHost: src.securityOrigin.host,
+                                  frameIsMain: src.isMainFrame, pressOnVideo: Date().timeIntervalSince(opener.videoPressAt) < 1.5) {
+            popupBlocked(url, from: opener)
+            return nil
+        }
         markOpened(from: opener.tabId)
         let id = Store.shared.createTab(url: url.isEmpty ? "about:blank" : url, spaceId: Store.shared.state.spaceOf(opener.tabId), after: opener.tabId)
         let v = makePopup(configuration: configuration, id: id)
+        if url.isEmpty || url == "about:blank" { v.popupFrom = (openerTop, Date()) }
         host?.adoptPopup(v, from: opener.tabId, url: url)
         return v
+    }
+    /// Pop-up refusée : un message discret, avec de quoi l'ouvrir quand même.
+    func popupBlocked(_ url: String, from opener: HeonWebView) {
+        Log.w("pop-up bloquée : \(url.isEmpty ? "(vide)" : url)")
+        popupsBlocked += 1
+        guard let c = AppDelegate.shared.controller(forTab: opener.tabId) else { return }
+        let h = URLs.hostOf(url)
+        if url.hasPrefix("http") {
+            c.model.show(T("Pop-up de pub bloquée ({0})", h), action: T("Ouvrir"), seconds: 4) { [weak self] in self?.openFromPage(url, from: opener.tabId, background: false) }
+        } else { c.model.show(T("Pop-up de pub bloquée")) }
     }
 
     func webViewDidClose(_ webView: WKWebView) {
@@ -718,6 +757,26 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
         switch ch {
         case "frame":
             if !v.frames.contains(where: { $0 == frame }) { v.frames.append(frame) }
+            replyHandler(nil, nil)
+        case "alias:new":
+            // adresse privée @duck.com : jamais en navigation privée, seulement depuis une page https
+            guard !v.privateMode, DuckAlias.shared.connected, origin.protocol == "https" else { return replyHandler(nil, nil) }
+            let site = URLs.hostOf(v.url?.absoluteString ?? "")
+            Task { @MainActor in
+                do { replyHandler(["address": try await DuckAlias.shared.newAlias(for: site)], nil) }
+                catch {
+                    replyHandler(nil, nil)
+                    AppDelegate.shared.controller(forTab: v.tabId)?.model.show(T("Adresse privée impossible : {0}", error.localizedDescription), seconds: 4)
+                }
+            }
+        case "screentime:snooze":
+            if frame.isMainFrame, let h = args.first as? String { ScreenTime.shared.snooze(h) }
+            replyHandler(nil, nil)
+        case "screentime:close":
+            if frame.isMainFrame { AppDelegate.shared.closeTabFromPage(v.tabId) }
+            replyHandler(nil, nil)
+        case "popup:video-press":
+            v.videoPressAt = Date()
             replyHandler(nil, nil)
         case "ctx":
             v.lastContext = (args.first as? [String: String]) ?? [:]

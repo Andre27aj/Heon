@@ -13,9 +13,9 @@ APP="$WORK/app/Heon.app"
 /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier dev.heon.selftest" -c "Set :CFBundleShortVersionString 99.0.0" "$APP/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Delete :CFBundleURLTypes" "$APP/Contents/Info.plist" 2>/dev/null || true
 codesign --force -s - --entitlements "$ROOT/build/entitlements.native.plist" "$APP" 2>/dev/null
-if [ "$ONLY" = pip ]; then ffmpeg -loglevel error -y -f lavfi -i "testsrc2=size=1280x720:rate=30,eq=brightness='0.4*sin(t*3)'" -t 20 -pix_fmt yuv420p -c:v libx264 "$WORK/v.mp4"; export HEON_PIP_VIDEO="$WORK/v.mp4"; fi
+if [ "$ONLY" = pip ] || [ "$ONLY" = audio ] || [ "$ONLY" = features ]; then ffmpeg -loglevel error -y -f lavfi -i "testsrc2=size=1280x720:rate=30,eq=brightness='0.4*sin(t*3)'" -t 20 -pix_fmt yuv420p -c:v libx264 "$WORK/v.mp4"; export HEON_PIP_VIDEO="$WORK/v.mp4"; fi
 set +e
-HEON_DATA_DIR="$WORK/data" HEON_SELFTEST=1 HEON_SELFTEST_ONLY="$ONLY" "$APP/Contents/MacOS/Heon" > "$WORK/run.log" 2>&1 &
+HEON_DATA_DIR="$WORK/data" HEON_SELFTEST=1 HEON_DUCK_FAKE=1 HEON_SELFTEST_ONLY="$ONLY" "$APP/Contents/MacOS/Heon" > "$WORK/run.log" 2>&1 &
 PID=$!
 for _ in $(seq 1 240); do kill -0 $PID 2>/dev/null || break; sleep 1; done
 if kill -0 $PID 2>/dev/null; then kill $PID; echo "✗ auto-test : délai dépassé (4 min)"; RC=1; else wait $PID; RC=$?; fi

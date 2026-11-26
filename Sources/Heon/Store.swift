@@ -225,7 +225,7 @@ struct AddonsConfig: Equatable {
     var raw: [String: Any]
 
     static let defaults: [String: Bool] = [
-        "adblock": true, "videoSpeed": true, "ytNoThumbs": false, "ytNoShorts": false, "voiranime": true, "driveMov": true, "ytAddons": true, "ytIntro": true, "ytDislikes": true, "deArrow": true, "languageTool": true, "pdfReader": true, "autoPip": true, "explain": true, "pipButton": true, "linkPreview": true,
+        "adblock": true, "videoSpeed": true, "ytNoThumbs": false, "ytNoShorts": false, "voiranime": true, "driveMov": true, "ytAddons": true, "ytIntro": true, "ytDislikes": true, "deArrow": true, "languageTool": true, "pdfReader": true, "autoPip": true, "explain": true, "pipButton": true, "linkPreview": true, "popupGuard": true,
         "httpsOnly": true, "cleanLinks": true, "phishing": true,
     ]
 
@@ -251,6 +251,20 @@ struct AddonsConfig: Equatable {
         set { raw["chromeUA"] = newValue }
     }
     func wantsChrome(_ host: String) -> Bool { chromeUA.contains { URLs.hostMatches(host, $0) } }
+    /// Son par site : volume (1 = 100 %, jusqu'à 4), voix plus claire, basses.
+    var audio: [String: [String: Any]] {
+        get { raw["audio"] as? [String: [String: Any]] ?? [:] }
+        set { raw["audio"] = newValue }
+    }
+    func audio(for host: String) -> (gain: Double, voice: Bool, bass: Bool) {
+        var best: (String, [String: Any])? = nil
+        for (k, a) in audio where URLs.hostMatches(host, k) && (best == nil || k.count > best!.0.count) { best = (k, a) }
+        let a = best?.1 ?? [:]
+        return (a["gain"] as? Double ?? 1, a["voice"] as? Bool ?? false, a["bass"] as? Bool ?? false)
+    }
+    mutating func setAudio(_ host: String, gain: Double, voice: Bool, bass: Bool) {
+        audio[host] = abs(gain - 1) < 0.01 && !voice && !bass ? nil : ["gain": gain, "voice": voice, "bass": bass]
+    }
 
     static func == (a: AddonsConfig, b: AddonsConfig) -> Bool {
         a.enabled == b.enabled && a.speeds == b.speeds && a.adblockAllow == b.adblockAllow && a.darkAll == b.darkAll && a.darkSites == b.darkSites
@@ -259,7 +273,7 @@ struct AddonsConfig: Equatable {
 
     /// Ce que reçoivent les pages (window.__HEON) : pas tout, juste ce qui sert.
     func pagePayload() -> [String: Any] {
-        ["enabled": enabled, "speeds": speeds, "boosts": boosts, "dark": ["all": darkAll, "sites": darkSites], "lang": I18n.lang, "hidden": hiddenSelectors, "ai": AI.shared.available, "siteFont": Store.shared.state.settings.ui.siteFont, "selftest": ProcessInfo.processInfo.environment["HEON_SELFTEST"] != nil]
+        ["enabled": enabled, "speeds": speeds, "boosts": boosts, "dark": ["all": darkAll, "sites": darkSites], "lang": I18n.lang, "hidden": hiddenSelectors, "ai": AI.shared.available, "siteFont": Store.shared.state.settings.ui.siteFont, "audio": audio, "duck": DuckAlias.shared.connected, "selftest": ProcessInfo.processInfo.environment["HEON_SELFTEST"] != nil]
     }
 
     func boost(for host: String) -> [String: Any]? {

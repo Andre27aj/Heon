@@ -5,6 +5,34 @@ import SwiftUI
 import WebKit
 import HeonCore
 
+// MARK: - Son du site : volume au-delà de 100 %, voix plus claire, basses (page.js module 18)
+struct SiteSound: View {
+    let host: String
+    @State private var gain = 1.0
+    @State private var voice = false
+    @State private var bass = false
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Label(T("Volume"), systemImage: gain > 1.01 ? "speaker.wave.3.fill" : "speaker.wave.2")
+                Slider(value: $gain, in: 0.25...4, step: 0.25) { _ in commit() }
+                Text("\(Int(gain * 100)) %").monospacedDigit().frame(width: 48, alignment: .trailing)
+            }
+            HStack(spacing: 14) {
+                Toggle(T("Voix plus claire"), isOn: $voice).onChange(of: voice) { commit() }
+                Toggle(T("Basses"), isOn: $bass).onChange(of: bass) { commit() }
+                Spacer()
+                if gain != 1 || voice || bass { Button(T("Réinitialiser")) { gain = 1; voice = false; bass = false; commit() }.buttonStyle(.link) }
+            }.toggleStyle(.checkbox)
+        }
+        .onAppear { let a = Store.shared.addons.audio(for: host); gain = a.gain; voice = a.voice; bass = a.bass }
+    }
+    private func commit() {
+        Store.shared.addons.setAudio(host, gain: gain, voice: voice, bass: bass)
+        WebEngine.shared.addonsChanged()
+    }
+}
+
 // MARK: - Centre de contrôle du site (idée d'Arc : tout ce qui concerne le site au même endroit)
 struct ControlCenter: View {
     @Environment(Store.self) var store
@@ -45,6 +73,14 @@ struct ControlCenter: View {
                 Button { AppDelegate.shared.zoom(-1) } label: { Image(systemName: "minus") }
                 Text("\(Int(round(pow(1.2, store.zoomLevel(for: url)) * 100))) %").monospacedDigit().frame(width: 48)
                 Button { AppDelegate.shared.zoom(1) } label: { Image(systemName: "plus") }
+            }
+            if !host.isEmpty { SiteSound(host: host) }
+            if !host.isEmpty, url.hasPrefix("http") {
+                HStack {
+                    Label(T("Aujourd’hui : {0}", ScreenTime.format(ScreenTime.shared.seconds(host))), systemImage: "hourglass")
+                    Spacer()
+                    LimitPicker(host: host)
+                }
             }
             HStack {
                 Label(T("Boost"), systemImage: "paintbrush")

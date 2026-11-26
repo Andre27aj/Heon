@@ -69,10 +69,129 @@ enum SelfTest {
         Log.w("PIP journal :\n\(log ?? "-")")
     }
 
+    private static func tabsIn(_ c: BrowserWindowController) -> Int { Store.shared.state.tabs.count }
+
+    /// Onglets de pub : régie connue, clic sur le lecteur, même site, lien ordinaire.
+    private static func popupProbe(_ c: BrowserWindowController) async {
+        NSApp.activate(ignoringOtherApps: true); c.window?.makeKeyAndOrderFront(nil)
+        c.open("about:blank"); await wait(0.5)
+        guard let v = c.activeWebView else { return check(false, "pop-ups : pas de page") }
+        v.loadHTMLString("<title>lecteur</title><video id=v style='width:640px;height:360px;background:#000'></video><div id=o style='position:absolute;left:0;top:0;width:640px;height:360px'></div>", baseURL: URL(string: "https://voiranime.test/ep1"))
+        await wait(1.2)
+        let open = { (u: String, press: Bool) async -> Int in
+            let before = tabsIn(c)
+            if press { _ = try? await v.evaluateJavaScript("document.getElementById('o').dispatchEvent(new PointerEvent('pointerdown', {bubbles: true, clientX: 100, clientY: 100})); 1", in: nil, contentWorld: .page); await wait(0.3) }
+            _ = try? await v.evaluateJavaScript("window.open('\(u)', '_blank'); 1", in: nil, contentWorld: .page)
+            await wait(0.8)
+            let n = tabsIn(c) - before
+            if n > 0, let a = c.activeTab, a != v.tabId { c.close(a); await wait(0.3) }
+            c.select(v.tabId); await wait(0.3)
+            v.videoPressAt = .distantPast
+            return n
+        }
+        let ad = await open("https://www.popads.net/pop?id=1", false)
+        let onVideo = await open("https://casino-gagnant.example/land", true)
+        let same = await open("https://voiranime.test/ep2", true)
+        let normal = await open("https://lemonde.example/article", false)
+        check(ad == 0 && onVideo == 0 && same == 1 && normal == 1, "onglets de pub bloqués, liens normaux ouverts",
+              "régie=\(ad) clic-vidéo=\(onVideo) même-site=\(same) lien=\(normal)")
+        c.close(v.tabId)
+    }
+
+    /// Son du site : volume 250 % + voix claire appliqués à la vidéo qui joue (son généré dans la page, sans fichier).
+    private static func audioProbe(_ c: BrowserWindowController) async {
+        c.open("about:blank"); await wait(0.5)
+        guard let v = c.activeWebView else { return check(false, "son : pas de page") }
+        v.loadHTMLString("<title>son</title><video id=v playsinline></video><script>const a = new AudioContext(); const o = a.createOscillator(); const d = a.createMediaStreamDestination(); o.connect(d); o.start(); const v = document.getElementById('v'); v.srcObject = d.stream;</script>", baseURL: URL(string: "https://son.test/"))
+        await wait(1.2)
+        _ = try? await v.callAsyncJavaScript("await document.getElementById('v').play().catch(() => {})", arguments: [:], in: nil, contentWorld: .page)
+        await wait(0.5)
+        let keep = Store.shared.addons.audio
+        Store.shared.addons.setAudio("son.test", gain: 2.5, voice: true, bass: false)
+        WebEngine.shared.addonsChanged(); await wait(1)
+        let st = (try? await v.evaluateJavaScript("JSON.stringify(window.__heonAudio ? window.__heonAudio() : null)", in: nil, contentWorld: WebEngine.shared.world)) as? String ?? "-"
+        let paused = (try? await v.evaluateJavaScript("document.getElementById('v').paused", in: nil, contentWorld: .page)) as? Bool ?? true
+        if paused && !st.contains("\"wired\":1") { soft(false, "son : non testé (la vidéo de test ne joue pas ici)", st) }
+        else { check(st.contains("\"wired\":1") && st.contains("\"gain\":2.5"), "son : volume 250 % et voix claire appliqués", st) }
+        Store.shared.addons.audio = keep; WebEngine.shared.addonsChanged()
+        c.close(v.tabId)
+    }
+
+    /// Temps d'écran : compte, limite, écran « limite atteinte », report de 15 min.
+    private static func screenTimeProbe(_ c: BrowserWindowController) async {
+        let st = ScreenTime.shared, h = "limite.test"
+        st.add(h, 1900)
+        st.setLimit(h, minutes: 30)
+        let over = st.overLimit(h)
+        c.open("about:blank"); await wait(0.5)
+        guard let v = c.activeWebView else { return check(false, "temps d’écran : pas de page") }
+        v.loadHTMLString("<title>t</title><p>page</p>", baseURL: URL(string: "https://limite.test/"))
+        await wait(1)
+        st.showBlock(v, host: h, minutes: 30); await wait(0.4)
+        let shown = (try? await v.evaluateJavaScript("!!document.getElementById('heon-limit')", in: nil, contentWorld: .page)) as? Bool ?? false
+        st.snooze(h)
+        let after = st.overLimit(h)
+        let top = st.topSites().first?.host
+        check(over && shown && !after && top == h && ScreenTime.format(1900) == "31 min", "temps d’écran : limite, écran de pause, report",
+              "dépassé=\(over) écran=\(shown) après report=\(after) top=\(top ?? "-") format=\(ScreenTime.format(1900))")
+        st.setLimit(h, minutes: nil)
+        c.close(v.tabId)
+    }
+
+    /// Adresse privée : menu sur le champ e-mail d'une inscription, adresse créée par le pont (mode factice).
+    private static func duckProbe(_ c: BrowserWindowController) async {
+        guard DuckAlias.fake else { return soft(false, "adresse privée : lancer avec HEON_DUCK_FAKE=1") }
+        WebEngine.shared.addonsChanged()
+        NSApp.activate(ignoringOtherApps: true); c.window?.makeKeyAndOrderFront(nil)
+        c.open("about:blank"); await wait(0.5)
+        guard let v = c.activeWebView else { return check(false, "adresse privée : pas de page") }
+        v.loadHTMLString("<title>inscription</title><form><input id=e type=email name=email><input type=password autocomplete=new-password name=pw></form><form id=f2><input id=l type=email name=email><input type=password name=pw autocomplete=current-password></form>", baseURL: URL(string: "https://inscription.test/"))
+        await wait(1.2)
+        c.window?.makeFirstResponder(v)
+        _ = try? await v.evaluateJavaScript("document.getElementById('e').focus(); 1", in: nil, contentWorld: .page); await wait(0.6)
+        let menu = (try? await v.evaluateJavaScript("!!document.querySelector('arco-pw')", in: nil, contentWorld: .page)) as? Bool ?? false
+        _ = try? await v.evaluateJavaScript("document.getElementById('e').blur(); document.getElementById('l').focus(); 1", in: nil, contentWorld: .page); await wait(0.6)
+        let loginMenu = (try? await v.evaluateJavaScript("!!document.querySelector('arco-pw')", in: nil, contentWorld: .page)) as? Bool ?? true
+        let r = try? await v.callAsyncJavaScript("return await window.webkit.messageHandlers.heon.postMessage({ ch: 'alias:new', args: ['x'] })", arguments: [:], in: nil, contentWorld: WebEngine.shared.world)
+        let addr = (r as? [String: Any])?["address"] as? String ?? ""
+        let fromPage = try? await v.callAsyncJavaScript("return await window.webkit.messageHandlers.heonPage.postMessage({ ch: 'alias:new', args: ['x'] })", arguments: [:], in: nil, contentWorld: .page)
+        check(menu && !loginMenu && addr.hasSuffix("@duck.com") && fromPage as? [String: Any] == nil, "adresse privée : menu à l’inscription, pas à la connexion, refusée au site",
+              "menu=\(menu) connexion=\(loginMenu) adresse=\(addr) site=\(String(describing: fromPage))")
+        c.close(v.tabId)
+    }
+
+    /// Échap ferme les fenêtres secondaires (vraie touche envoyée au processus), mais pas la fenêtre de Héon.
+    private static func escapeProbe(_ c: BrowserWindowController) async {
+        let esc = { (w: NSWindow) async in
+            NSApp.activate(ignoringOtherApps: true); w.makeKeyAndOrderFront(nil); await wait(0.5)
+            for down in [true, false] { CGEvent(keyboardEventSource: nil, virtualKey: 53, keyDown: down)?.postToPid(getpid()) }
+            await wait(0.6)
+        }
+        var closed: [String] = []
+        for k in [PanelKind.settings, .passwords, .downloads] {
+            Panels.show(k); await wait(0.6)
+            guard let w = Panels.open[k] else { continue }
+            await esc(w)
+            if Panels.open[k] == nil && !w.isVisible { closed.append(k.title) }
+            else { Log.w("Échap : \(k.title) reste ouverte — répondeur=\(String(describing: w.firstResponder.map { type(of: $0) })) délégué=\(String(describing: (w.firstResponder as? NSTextView)?.delegate.map { type(of: $0) })) texte=\((w.firstResponder as? NSTextView)?.string ?? "-") feuille=\(w.attachedSheet != nil) clé=\(w.isKeyWindow)"); w.close() }
+        }
+        if let mw = c.window { await esc(mw) }
+        check(closed.count == 3 && c.window?.isVisible == true, "Échap ferme Réglages, mots de passe, téléchargements (pas la fenêtre)", "fermées=\(closed)")
+    }
+
     private static func run() async {
         let a = AppDelegate.shared!, s = Store.shared, e = WebEngine.shared
         let c = a.main
-        if ProcessInfo.processInfo.environment["HEON_SELFTEST_ONLY"] == "pip" { await pipProbe(c); return }
+        switch ProcessInfo.processInfo.environment["HEON_SELFTEST_ONLY"] ?? "" {
+        case "pip": await pipProbe(c); return
+        case "popup": await popupProbe(c); return
+        case "audio": await audioProbe(c); return
+        case "screentime": await screenTimeProbe(c); return
+        case "duck": await duckProbe(c); return
+        case "escape": await escapeProbe(c); return
+        case "features": await popupProbe(c); await audioProbe(c); await screenTimeProbe(c); await duckProbe(c); await escapeProbe(c); return
+        default: break
+        }
         // 0. au lancement : aucune page ouverte d'office
         check(c.activeTab == nil, "lancement sans page ouverte", "actif=\(c.activeTab ?? "-")")
 

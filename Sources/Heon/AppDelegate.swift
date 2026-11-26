@@ -75,6 +75,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WebHost, NSMenuDelegat
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [self] in engine.warmFrequentSites(spaceId: main.model.spaceId) }
         Migration.runIfNeeded()
         LiveFolders.shared.start()
+        if ProcessInfo.processInfo.environment["HEON_SELFTEST"] == nil { ScreenTime.shared.start() }
         LiveCalendar.shared.start()
         SyncService.shared.start()
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) { Passkeys.askOnceIfNeeded() }
@@ -113,6 +114,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WebHost, NSMenuDelegat
         for sp in store.state.spaces where sp.isPrivate { store.deleteSpace(sp.id) }
         windows.first?.saveFrame()
         Session.markClean()
+        ScreenTime.shared.save()
         store.flush()
         SyncService.shared.pushNow()
     }
@@ -960,6 +962,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WebHost, NSMenuDelegat
     private var switcherWarm: DispatchWorkItem?
     func switcherCancel() { if main.model.overlay == .switcher { withAnimation(.easeOut(duration: 0.12)) { main.model.overlay = .none } } }
 
+    static func closesOnEscape(_ w: NSWindow) -> Bool {
+        guard !(w is HeonWindow), !(w is Peek), !(w is LittleWindow), !w.isSheet, w.attachedSheet == nil,
+              w.styleMask.contains(.closable), !w.styleMask.contains(.fullScreen) else { return false }
+        // saisie en cours (accents, japonais…) ou champ de recherche non vide : Échap leur revient d'abord
+        if let t = w.firstResponder as? NSTextView {
+            if t.hasMarkedText() { return false }
+            if t.delegate is NSSearchField, !t.string.isEmpty { return false }
+        }
+        return true
+    }
     private func installKeyMonitor() {
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .flagsChanged]) { [weak self] e in
             guard let self else { return e }
@@ -988,6 +1000,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WebHost, NSMenuDelegat
                 return nil
             }
             // Échap ferme la barre de commande
+            // Échap dans une fenêtre secondaire (Réglages, mots de passe, téléchargements, source…) : elle se ferme.
+            // Pas dans la fenêtre de Héon, Peek ou Little Héon (les pages s'en servent), ni avec une feuille ouverte.
+            if e.keyCode == 53, mods.isEmpty, Panels.escapeCloses, let w = e.window, Self.closesOnEscape(w) { w.performClose(nil); return nil }
             if e.keyCode == 53, let c = self.focused, e.window === c.window, c.model.overlay != .none { c.model.overlay = .none; return nil }
             if e.keyCode == 53, let c = self.focused, e.window === c.window, c.model.aiPanel != nil || c.model.aiBusy {
                 withAnimation(.easeOut(duration: 0.15)) { c.model.aiPanel = nil; c.model.aiBusy = false; c.model.aiRequest = nil; c.model.aiQuestion = nil }

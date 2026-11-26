@@ -32,6 +32,8 @@ const ipcRenderer = (() => {
       hidden: best(G.hidden, h) || [],
       ai: !!G.ai,
       siteFont: G.siteFont || '',
+      audio: best(G.audio, h),
+      duck: !!G.duck,
     });
   };
   Object.defineProperty(window, '__heonEmit', {
@@ -128,6 +130,9 @@ const webFrame = {
     "Ignorer": "Ignore",
     "Fautes trouvées par LanguageTool": "Mistakes found by LanguageTool",
     "Héon — adresses": "Héon — addresses",
+    "Héon — adresse privée": "Héon — private address",
+    "Créer une adresse privée @duck.com": "Create a private @duck.com address",
+    "Les e-mails arrivent dans ta vraie boîte": "Emails still reach your real inbox",
     "Chargement…": "Loading…",
     "Télécharger": "Download",
     "Lecteur de Drive": "Drive player",
@@ -944,6 +949,15 @@ const webFrame = {
           }));
         m.show();
       }
+      function openAliasMenu(el) {
+        const m = menuShell(el, T('Héon — adresse privée'));
+        m.box.append(menuItem('🦆', T('Créer une adresse privée @duck.com'), T('Les e-mails arrivent dans ta vraie boîte'), '', async () => {
+          const r = await ipcRenderer.invoke('alias:new', location.hostname).catch(() => null);
+          if (r && r.address) setValue(el, r.address);
+          closeMenu();
+        }));
+        m.show();
+      }
       // formulaire envoyé : Héon propose d'enregistrer une carte ou une adresse nouvelle
       let afSent = '';
       function captureAutofill(scope) {
@@ -988,6 +1002,11 @@ const webFrame = {
         if (!(el instanceof HTMLInputElement) || el.readOnly || el.disabled) return;
         if (isNewPw(el)) {
           if (!el.value || el.value === generated) openGenMenu(el);
+          return;
+        }
+        // inscription (ou lettre d'info) : une adresse privée @duck.com au lieu de la vraie
+        if (cfg.duck && !el.value && kindOf(el) === 'email' && !fieldsIn(scopeOf(el)).some((i) => isPw(i) && !isNewPw(i))) {
+          openAliasMenu(el);
           return;
         }
         const relevant = isPw(el) || (isUserish(el) && (pwFieldFor(el) || /username|email/.test(el.autocomplete || '')));
@@ -2544,6 +2563,92 @@ const webFrame = {
         return { apply() {}, _test: { collect, restore } };
       })()
     );
+
+  // =====================================================================
+  // 18. Son de la page, réglé par site (centre de contrôle) : volume jusqu'à 400 %, voix plus claire, basses.
+  //     Web Audio sur chaque <video>/<audio>. Une vidéo d'un autre site servie sans CORS deviendrait muette
+  //     une fois branchée : celles-là restent telles quelles (WebKit ne les laisse pas traiter).
+  // =====================================================================
+  modules.push(
+    (() => {
+      let ctx = null, chain = null, want = null, listening = false;
+      const wired = new WeakSet();
+      const usable = (m) => {
+        if (m.srcObject) return true;
+        const src = m.currentSrc || m.src || '';
+        if (!src || /^(blob|data):/.test(src)) return true;
+        try { return new URL(src, location.href).origin === location.origin || m.crossOrigin != null; } catch (_) { return false; }
+      };
+      function build() {
+        ctx = new (window.AudioContext || window.webkitAudioContext)();
+        const hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 20;
+        const voice = ctx.createBiquadFilter(); voice.type = 'peaking'; voice.frequency.value = 2600; voice.Q.value = 0.9; voice.gain.value = 0;
+        const bass = ctx.createBiquadFilter(); bass.type = 'lowshelf'; bass.frequency.value = 140; bass.gain.value = 0;
+        const gain = ctx.createGain();
+        // au-delà de 100 % : un limiteur évite que le son sature
+        const lim = ctx.createDynamicsCompressor(); lim.threshold.value = 0; lim.knee.value = 0; lim.ratio.value = 1; lim.attack.value = 0.003; lim.release.value = 0.25;
+        hp.connect(voice); voice.connect(bass); bass.connect(gain); gain.connect(lim); lim.connect(ctx.destination);
+        chain = { input: hp, hp, voice, bass, gain, lim };
+        const wake = () => ctx && ctx.state === 'suspended' && ctx.resume().catch(() => {});
+        window.addEventListener('pointerdown', wake, true); window.addEventListener('keydown', wake, true);
+      }
+      function tune() {
+        if (!chain) return;
+        const w = want || {}, t = ctx.currentTime;
+        const g = Math.max(0, Math.min(4, Number(w.gain) || 1));
+        chain.gain.gain.setTargetAtTime(g, t, 0.05);
+        chain.voice.gain.setTargetAtTime(w.voice ? 7 : 0, t, 0.05);
+        chain.hp.frequency.setTargetAtTime(w.voice ? 110 : 20, t, 0.05);
+        chain.bass.gain.setTargetAtTime(w.bass ? 8 : 0, t, 0.05);
+        chain.lim.threshold.value = g > 1 || w.bass ? -3 : 0; chain.lim.ratio.value = g > 1 || w.bass ? 20 : 1;
+      }
+      function wire(m) {
+        if (wired.has(m) || !usable(m)) return;
+        if (!ctx) build();
+        try { ctx.createMediaElementSource(m).connect(chain.input); wired.add(m); } catch (_) { return; }
+        if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+        tune();
+      }
+      const onPlay = (e) => { if (want && (e.target instanceof HTMLMediaElement)) wire(e.target); };
+      const active = (a) => a && ((Number(a.gain) || 1) !== 1 || a.voice || a.bass);
+      if ((window.__HEON || {}).selftest)
+        window.__heonAudio = () => ({ ctx: ctx ? ctx.state : 'none', gain: chain ? chain.gain.gain.value : 1, voice: chain ? chain.voice.gain.value : 0,
+          wired: [...document.querySelectorAll('video, audio')].filter((m) => wired.has(m)).length });
+      return {
+        apply(c) {
+          want = active(c.audio) ? c.audio : null;
+          if (want && !listening) { listening = true; document.addEventListener('play', onPlay, true); }
+          if (want) document.querySelectorAll('video, audio').forEach((m) => !m.paused && wire(m));
+          tune();
+        },
+      };
+    })()
+  );
+
+  // =====================================================================
+  // 19. Pop-ups de pub : Héon doit savoir si le clic qui ouvre un onglet était sur une vidéo (ou sur un calque
+  //     transparent posé dessus, la ruse des lecteurs de streaming). Il décide ensuite d'ouvrir ou non.
+  // =====================================================================
+  modules.push(
+    (() => {
+      let on = false;
+      const onDown = (e) => {
+        try {
+          const under = document.elementsFromPoint(e.clientX, e.clientY);
+          if (under.some((el) => el.tagName === 'VIDEO' || (el.tagName === 'IFRAME' && el.offsetWidth >= 240 && el.offsetHeight >= 135 && /player|embed|video|stream/i.test(el.src + el.id + el.className))))
+            ipcRenderer.send('popup:video-press');
+        } catch (_) {}
+      };
+      return {
+        apply(c) {
+          const want = c.popupGuard !== false;
+          if (want === on) return;
+          on = want;
+          window[on ? 'addEventListener' : 'removeEventListener']('pointerdown', onDown, true);
+        },
+      };
+    })()
+  );
 
   // ---------- démarrage + mises à jour à chaud ----------
   const applyAll = () => modules.forEach((m) => m.apply(cfg));

@@ -29,6 +29,8 @@ enum PanelKind: Hashable {
 
 enum Panels {
     static var open: [PanelKind: NSWindow] = [:]
+    /// Échap ferme les fenêtres secondaires (Réglages, mots de passe…) ; coupé pendant l'enregistrement d'un raccourci
+    static var escapeCloses = true
 
     static func show(_ kind: PanelKind) {
         if let w = open[kind] { w.makeKeyAndOrderFront(nil); return }
@@ -139,8 +141,10 @@ struct SettingsView: View {
     @State private var syncPass = ""
     @State private var memTick = 0
 
-    enum Pane: CaseIterable { case general, appearance, tabs, links, calendar, passwords, sync, ai, data }
+    enum Pane: CaseIterable { case general, appearance, tabs, links, calendar, passwords, screenTime, sync, ai, data }
     @State private var pane = ProcessInfo.processInfo.environment["HEON_SETTINGS_PANE"] == "appearance" ? Pane.appearance
+        : ProcessInfo.processInfo.environment["HEON_SETTINGS_PANE"] == "screentime" ? Pane.screenTime
+        : ProcessInfo.processInfo.environment["HEON_SETTINGS_PANE"] == "passwords" ? Pane.passwords
         : (ProcessInfo.processInfo.environment["HEON_AI_PROVIDER"] == nil ? Pane.general : Pane.ai)
     private func info(_ p: Pane) -> (title: String, icon: String) {
         switch p {
@@ -152,6 +156,7 @@ struct SettingsView: View {
         case .sync: return (T("Synchro iCloud (chiffrée)"), "icloud")
         case .ai: return (T("IA (facultatif)"), "sparkles")
         case .passwords: return (T("Mots de passe"), "key")
+        case .screenTime: return (T("Temps d’écran"), "hourglass")
         case .data: return (T("Données"), "externaldrive")
         }
     }
@@ -419,6 +424,11 @@ struct SettingsView: View {
                     }
                     Text(T("Tu y retrouves aussi l’import (Mots de passe d’Apple, Chrome, Firefox, Bitwarden, 1Password) et l’export. Sur un site, le menu des identifiants propose « Gérer les mots de passe… ».")).font(.caption).foregroundStyle(.secondary)
                 }
+                Section(title: T("Adresses e-mail privées"), icon: "envelope.badge.shield.half.filled") {
+                    DuckAliasSection()
+                }
+        case .screenTime:
+                ScreenTimePane()
         case .data:
                 Section(title: T("Données"), icon: "externaldrive") {
                     HStack {
@@ -513,6 +523,7 @@ struct AddonsView: View {
                     toggle("pipButton", T("Bouton « Image dans l’image »"), T("Au survol d’une vidéo, sur tous les sites (même ceux qui l’ont désactivée)."))
                     toggle("explain", T("Expliquer / traduire la sélection"), T("Un petit bouton près du texte sélectionné ; la réponse vient de l’IA réglée dans Héon."))
                     toggle("linkPreview", T("Aperçu des liens (⇧ au survol)"), T("Garde ⇧ appuyé sur un lien : un résumé de la page s’affiche sans l’ouvrir."))
+                    toggle("popupGuard", T("Bloquer les onglets de pub"), T("Les lecteurs vidéo (streaming…) et régies qui ouvrent un onglet de pub à chaque clic : l’onglet n’est pas ouvert (message avec « Ouvrir » au cas où). Les connexions Google, Apple, PayPal… restent permises."))
                 }
                 Section(title: T("Listes du bloqueur"), icon: "shield.lefthalf.filled") {
                     Text(T("Téléchargées depuis leurs sources officielles, mises à jour tous les 3 jours.")).font(.caption).foregroundStyle(.secondary)
@@ -968,6 +979,7 @@ struct ShortcutsView: View {
     func record(_ cmd: String) {
         stop()
         recording = cmd
+        Panels.escapeCloses = false
         // les raccourcis du menu sont coupés pendant l'enregistrement
         let saved = NSApp.mainMenu
         NSApp.mainMenu = NSMenu()
@@ -980,7 +992,7 @@ struct ShortcutsView: View {
             return nil
         }
     }
-    func stop() { if let m = monitor { NSEvent.removeMonitor(m) }; monitor = nil; recording = nil }
+    func stop() { if let m = monitor { NSEvent.removeMonitor(m) }; monitor = nil; recording = nil; DispatchQueue.main.async { Panels.escapeCloses = true } }
     func set(_ cmd: String, _ a: String?) {
         let freed = AppDelegate.shared.shortcuts.set(cmd, a)
         AppDelegate.shared.buildMenu()
