@@ -162,8 +162,10 @@ enum SelfTest {
 
     /// Échap ferme les fenêtres secondaires (vraie touche envoyée au processus), mais pas la fenêtre de Héon.
     private static func escapeProbe(_ c: BrowserWindowController) async {
+        var notKey = 0
         let esc = { (w: NSWindow) async in
-            NSApp.activate(ignoringOtherApps: true); w.makeKeyAndOrderFront(nil); await wait(0.5)
+            for _ in 0..<8 where !w.isKeyWindow { NSApp.activate(ignoringOtherApps: true); w.makeKeyAndOrderFront(nil); await wait(0.25) }
+            if !w.isKeyWindow { notKey += 1; return }
             for down in [true, false] { CGEvent(keyboardEventSource: nil, virtualKey: 53, keyDown: down)?.postToPid(getpid()) }
             await wait(0.6)
         }
@@ -172,10 +174,12 @@ enum SelfTest {
             Panels.show(k); await wait(0.6)
             guard let w = Panels.open[k] else { continue }
             await esc(w)
+            if notKey > 0 { w.close(); continue }
             if Panels.open[k] == nil && !w.isVisible { closed.append(k.title) }
             else { Log.w("Échap : \(k.title) reste ouverte — répondeur=\(String(describing: w.firstResponder.map { type(of: $0) })) délégué=\(String(describing: (w.firstResponder as? NSTextView)?.delegate.map { type(of: $0) })) texte=\((w.firstResponder as? NSTextView)?.string ?? "-") feuille=\(w.attachedSheet != nil) clé=\(w.isKeyWindow)"); w.close() }
         }
         if let mw = c.window { await esc(mw) }
+        if notKey > 0 { return soft(false, "Échap : non testé (la fenêtre de test n’a pas pu passer au premier plan)", "fermées=\(closed)") }
         check(closed.count == 3 && c.window?.isVisible == true, "Échap ferme Réglages, mots de passe, téléchargements (pas la fenêtre)", "fermées=\(closed)")
     }
 
