@@ -979,5 +979,10 @@
  "Désactivé": "Off",
  "Activer l’agent IA (⌥⌘A)": "Turn on the AI agent (⌥⌘A)",
  "Fonctions expérimentales : utiles mais encore fragiles. Elles restent désactivées tant que tu ne les actives pas ici.": "Experimental features: useful but still fragile. They stay off until you turn them on here.",
- "Tu confies une tâche, l’IA réglée dans Héon pilote un onglet visible. Elle te demande avant de payer, envoyer, s’abonner ou supprimer, et ne tape jamais de mot de passe. Échoue souvent sur les sites compliqués.": "You hand over a task and Héon’s AI drives a visible tab. It asks before paying, sending, subscribing or deleting, and never types passwords. Often fails on complex sites."
+ "Tu confies une tâche, l’IA réglée dans Héon pilote un onglet visible. Elle te demande avant de payer, envoyer, s’abonner ou supprimer, et ne tape jamais de mot de passe. Échoue souvent sur les sites compliqués.": "You hand over a task and Héon’s AI drives a visible tab. It asks before paying, sending, subscribing or deleting, and never types passwords. Often fails on complex sites.",
+ "« {0} » s’ouvre dans le panneau latéral de Chrome, que Héon (comme Safari) n’a pas : elle ne peut pas fonctionner ici.": "“{0}” opens in Chrome’s side panel, which Héon (like Safari) doesn’t have: it can’t work here.",
+ "⚠︎ Elle utilise des fonctions propres à Chrome que Héon (comme Safari) n’a pas : {0}. Elle risque de ne pas marcher, ou seulement en partie.": "⚠︎ It uses Chrome-only features that Héon (like Safari) doesn’t have: {0}. It may not work, or only partly.",
+ "Ajouter quand même": "Add anyway",
+ "Fonctions de Chrome absentes de Héon : {0}": "Chrome features missing in Héon: {0}",
+ "Extensions au format WebExtension. Beaucoup d’extensions Chrome marchent ; celles qui dépendent de fonctions propres à Chrome (panneau latéral, débogueur…) ne peuvent pas marcher, Héon te le signale.": "WebExtension-format extensions. Many Chrome extensions work; those that depend on Chrome-only features (side panel, debugger…) can’t, and Héon tells you."
 }

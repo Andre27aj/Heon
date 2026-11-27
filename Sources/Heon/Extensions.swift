@@ -12,6 +12,8 @@ struct ExtensionItem: Identifiable, Hashable {
     var name: String
     var version: String
     var icon: NSImage?
+    var missing: [String] = []        // fonctions propres à Chrome demandées (absentes de Héon)
+    var sidePanelOnly = false         // interface dans le panneau latéral de Chrome : l'icône ne peut rien ouvrir
     static func == (a: ExtensionItem, b: ExtensionItem) -> Bool { a.id == b.id && a.name == b.name }
     func hash(into h: inout Hasher) { h.combine(id) }
 }
@@ -57,7 +59,9 @@ final class Extensions: NSObject, WKWebExtensionControllerDelegate {
             contexts[dir.lastPathComponent] = ctx
             let icon = ext.icon(for: NSSize(width: 32, height: 32))
             items.removeAll { $0.id == dir.lastPathComponent }
-            items.append(ExtensionItem(id: dir.lastPathComponent, name: ext.displayName ?? dir.lastPathComponent, version: ext.version ?? "", icon: icon))
+            let manifest = (try? JSONSerialization.jsonObject(with: Data(contentsOf: dir.appendingPathComponent("manifest.json")))) as? [String: Any] ?? [:]
+            items.append(ExtensionItem(id: dir.lastPathComponent, name: ext.displayName ?? dir.lastPathComponent, version: ext.version ?? "", icon: icon,
+                                       missing: ExtensionCompat.missing(manifest), sidePanelOnly: ExtensionCompat.sidePanelOnly(manifest)))
             return nil
         } catch {
             Log.w("extension \(dir.lastPathComponent) : \(error.localizedDescription)")
@@ -76,6 +80,10 @@ final class Extensions: NSObject, WKWebExtensionControllerDelegate {
     /// Clic sur l'icône d'une extension : son action (fenêtre surgissante ou événement).
     func performAction(_ id: String) {
         guard let ctx = contexts[id] else { return }
+        // interface prévue pour le panneau latéral de Chrome : rien ne peut s'ouvrir, on le dit
+        if let it = items.first(where: { $0.id == id }), it.sidePanelOnly {
+            AppDelegate.shared.focused?.model.show(T("« {0} » s’ouvre dans le panneau latéral de Chrome, que Héon (comme Safari) n’a pas : elle ne peut pas fonctionner ici.", it.name), seconds: 6)
+        }
         ctx.performAction(for: AppDelegate.shared.focused?.model.activeId.map { ExtTab.of($0) })
     }
 
@@ -107,7 +115,12 @@ final class Extensions: NSObject, WKWebExtensionControllerDelegate {
         let a = NSAlert()
         a.messageText = T("Ajouter « {0} » à Héon ?", name)
         a.informativeText = perms.isEmpty ? T("Cette extension ne demande aucune permission particulière.") : T("Elle demande : {0}", perms)
-        a.addButton(withTitle: T("Ajouter")); a.addButton(withTitle: T("Annuler"))
+        let missing = ExtensionCompat.missing(manifest)
+        if !missing.isEmpty {
+            a.alertStyle = .warning
+            a.informativeText += "\n\n" + T("⚠︎ Elle utilise des fonctions propres à Chrome que Héon (comme Safari) n’a pas : {0}. Elle risque de ne pas marcher, ou seulement en partie.", missing.joined(separator: ", "))
+        }
+        a.addButton(withTitle: missing.isEmpty ? T("Ajouter") : T("Ajouter quand même")); a.addButton(withTitle: T("Annuler"))
         guard a.runModal() == .alertFirstButtonReturn else { try? FileManager.default.removeItem(at: dest); return ["error": "cancel"] }
         if let err = await load(dest) { try? FileManager.default.removeItem(at: dest); return ["error": err] }
         return ["path": dest.path]
@@ -196,7 +209,7 @@ struct ExtensionsView: View {
     var body: some View {
         if #available(macOS 15.4, *) {
             VStack(alignment: .leading, spacing: 12) {
-                Text(T("Extensions au format WebExtension (la plupart des extensions Chrome récentes fonctionnent).")).foregroundStyle(.secondary)
+                Text(T("Extensions au format WebExtension. Beaucoup d’extensions Chrome marchent ; celles qui dépendent de fonctions propres à Chrome (panneau latéral, débogueur…) ne peuvent pas marcher, Héon te le signale.")).foregroundStyle(.secondary)
                 HStack {
                     TextField(T("Lien de l’extension sur le Chrome Web Store"), text: $link).textFieldStyle(.roundedBorder)
                     Button(T("Installer")) {
@@ -220,7 +233,12 @@ struct ExtensionsView: View {
                 List(Extensions.shared.items) { e in
                     HStack {
                         if let i = e.icon { Image(nsImage: i).resizable().frame(width: 24, height: 24) }
-                        VStack(alignment: .leading) { Text(e.name); Text(e.version).font(.caption).foregroundStyle(.secondary) }
+                        VStack(alignment: .leading) {
+                            Text(e.name); Text(e.version).font(.caption).foregroundStyle(.secondary)
+                            if !e.missing.isEmpty {
+                                Text(T("Fonctions de Chrome absentes de Héon : {0}", e.missing.joined(separator: ", "))).font(.caption).foregroundStyle(.orange)
+                            }
+                        }
                         Spacer()
                         Button(T("Retirer"), role: .destructive) { Extensions.shared.remove(e.id); tick += 1 }
                     }
