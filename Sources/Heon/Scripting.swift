@@ -4,7 +4,8 @@ import HeonCore
 
 extension AppDelegate {
     func application(_ sender: NSApplication, delegateHandlesKey key: String) -> Bool {
-        ["scriptActiveURL", "scriptActiveTitle", "scriptActiveSpace", "scriptSpaceNames", "scriptTabURLs", "scriptLoading"].contains(key)
+        ["scriptActiveURL", "scriptActiveTitle", "scriptActiveSpace", "scriptSpaceNames", "scriptTabURLs", "scriptLoading",
+         "scriptPlayerState", "scriptNowTitle", "scriptNowArtist", "scriptNowArtwork", "scriptNowSite"].contains(key)
     }
     @objc var scriptActiveURL: String { main.activeTab.flatMap { store.tab($0)?.url } ?? "" }
     @objc var scriptActiveTitle: String { main.activeTab.map { store.label($0) } ?? "" }
@@ -52,6 +53,14 @@ final class HeonSimpleCommand: NSScriptCommand {
         case "go forward": a.goForward()
         case "close tab": a.closeTab()
         case "new private window": a.newPrivateWindow()
+        case "playpause": if let id = a.scriptMediaTab { Player.run(id, WebEngine.shared.runtime(id).playing ? "pause" : "play") }
+        case "next track": if let id = a.scriptMediaTab { Player.run(id, "nexttrack") }
+        case "previous track": if let id = a.scriptMediaTab { Player.run(id, "previoustrack") }
+        case "next space": a.nextSpace()
+        case "previous space": a.prevSpace()
+        case "toggle mute":
+            if let id = a.scriptMediaTab ?? a.main.activeTab { WebEngine.shared.setMuted(id, !WebEngine.shared.runtime(id).muted) }
+        case "open assistant": NSApp.activate(); a.main.window?.makeKeyAndOrderFront(nil); a.askPage(nil)
         default: break
         }
         return nil

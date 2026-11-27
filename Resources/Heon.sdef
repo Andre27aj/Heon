@@ -13,6 +13,11 @@
       <property name="space names" code="HsNM" access="r" description="Noms des espaces."><type type="text" list="yes"/><cocoa key="scriptSpaceNames"/></property>
       <property name="tab URLs" code="HtUR" access="r" description="Adresses des onglets de l’espace affiché."><type type="text" list="yes"/><cocoa key="scriptTabURLs"/></property>
       <property name="loading" code="HLoa" type="boolean" access="r" description="L’onglet affiché est-il en cours de chargement ?"><cocoa key="scriptLoading"/></property>
+      <property name="player state" code="HpSt" type="text" access="r" description="Média des onglets : playing, paused ou stopped."><cocoa key="scriptPlayerState"/></property>
+      <property name="now playing title" code="HpTi" type="text" access="r" description="Titre de ce qui joue (ou de l’onglet)."><cocoa key="scriptNowTitle"/></property>
+      <property name="now playing artist" code="HpAr" type="text" access="r" description="Artiste (ou site) de ce qui joue."><cocoa key="scriptNowArtist"/></property>
+      <property name="now playing artwork" code="HpAw" type="text" access="r" description="Adresse de la pochette de ce qui joue."><cocoa key="scriptNowArtwork"/></property>
+      <property name="now playing site" code="HpSi" type="text" access="r" description="Site de l’onglet qui joue."><cocoa key="scriptNowSite"/></property>
     </class-extension>
     <command name="open tab" code="HeonOpTb" description="Ouvre une adresse (ou une recherche) dans un nouvel onglet.">
       <cocoa class="HeonOpenTabCommand"/>
@@ -29,5 +34,12 @@
     <command name="go forward" code="HeonFwrd" description="Page suivante."><cocoa class="HeonSimpleCommand"/></command>
     <command name="close tab" code="HeonClTb" description="Ferme l’onglet affiché."><cocoa class="HeonSimpleCommand"/></command>
     <command name="new private window" code="HeonPriv" description="Ouvre une fenêtre de navigation privée."><cocoa class="HeonSimpleCommand"/></command>
+    <command name="playpause" code="HeonPlPa" description="Lecture / pause du média qui joue (ou vient de jouer)."><cocoa class="HeonSimpleCommand"/></command>
+    <command name="next track" code="HeonNxTr" description="Piste suivante (ou +10 s)."><cocoa class="HeonSimpleCommand"/></command>
+    <command name="previous track" code="HeonPvTr" description="Piste précédente (ou −10 s)."><cocoa class="HeonSimpleCommand"/></command>
+    <command name="next space" code="HeonNxSp" description="Espace suivant."><cocoa class="HeonSimpleCommand"/></command>
+    <command name="previous space" code="HeonPvSp" description="Espace précédent."><cocoa class="HeonSimpleCommand"/></command>
+    <command name="toggle mute" code="HeonMute" description="Coupe / rétablit le son de l’onglet qui joue (sinon de l’onglet affiché)."><cocoa class="HeonSimpleCommand"/></command>
+    <command name="open assistant" code="HeonAsst" description="Ouvre l’IA de Héon sur la page affichée."><cocoa class="HeonSimpleCommand"/></command>
   </suite>
 </dictionary>

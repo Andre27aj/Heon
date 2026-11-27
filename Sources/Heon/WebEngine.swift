@@ -192,7 +192,7 @@ final class WebEngine: NSObject {
     private var warmBudget = (n: 0, t: Date.distantPast)
     /// Pas ouvert dans le délai (`closeAfter`, en secondes) : la page préparée est refermée (l'onglet reste en veille).
     func warm(_ id: String, force: Bool = false, closeAfter: TimeInterval = 30) {
-        guard views[id] == nil, let t = Store.shared.tab(id), t.url.hasPrefix("http") else { return }
+        guard force || !MainActor.assumeIsolated({ BatteryMode.shared.active }), views[id] == nil, let t = Store.shared.tab(id), t.url.hasPrefix("http") else { return }
         if !force {
             if Date().timeIntervalSince(warmBudget.t) > 5 { warmBudget = (0, Date()) }
             warmBudget.n += 1
@@ -327,8 +327,14 @@ final class WebEngine: NSObject {
                 // est « en lecture » en silence. On demande aussi à WebKit si du son sort vraiment (_isPlayingAudio).
                 let audible = v.responds(to: NSSelectorFromString("_isPlayingAudio")) ? (v.value(forKey: "_isPlayingAudio") as? Bool ?? true) : true
                 let playing = st == .playing && audible
-                if r.playing != playing { r.playing = playing }
+                if r.playing != playing {
+                    r.playing = playing
+                    MainActor.assumeIsolated { MusicTint.shared.update() }
+                    PlayerInfo.changed()
+                }
                 if playing, !r.hasMedia { r.hasMedia = true }
+                // titre / artiste / pochette (Media Session ou image de la page) tant que ça joue
+                if playing { Player.refreshInfo(id) }
             }
         }
     }

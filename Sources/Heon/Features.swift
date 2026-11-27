@@ -474,6 +474,7 @@ final class Prerender {
     }
     /// Vaut-il la peine de préparer cette adresse ? (site visité au moins 3 fois)
     static func worth(_ url: String) -> Bool {
+        if MainActor.assumeIsolated({ BatteryMode.shared.active }) { return false }   // mode batterie : rien de préparé d'avance
         let host = URLs.hostOf(url)
         guard !host.isEmpty else { return false }
         return Store.shared.history.lazy.filter { URLs.hostOf($0.url) == host }.reduce(0) { $0 + $1.visits } >= 3

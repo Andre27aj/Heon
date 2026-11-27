@@ -245,11 +245,24 @@ enum Player {
     }
     static func refreshInfo(_ id: String) {
         guard let v = WebEngine.shared.existing(id) else { return }
-        let js = "(() => { const m = navigator.mediaSession && navigator.mediaSession.metadata; return m ? { t: m.title || '', a: m.artist || '' } : null; })()"
+        // pochette : la plus grande de Media Session, sinon miniature YouTube, image de partage de la page, affiche de la vidéo
+        let js = """
+        (() => { const m = navigator.mediaSession && navigator.mediaSession.metadata;
+          let art = '';
+          if (m && m.artwork && m.artwork.length) art = [...m.artwork].sort((a, b) => parseInt(b.sizes || '0') - parseInt(a.sizes || '0'))[0].src || '';
+          if (!art) { const y = /[?&]v=([\\w-]{6,})/.exec(location.search); if (y && /youtube\\.com$/.test(location.hostname)) art = 'https://i.ytimg.com/vi/' + y[1] + '/hqdefault.jpg'; }
+          if (!art) { const o = document.querySelector('meta[property="og:image"]'); if (o) art = o.content || ''; }
+          if (!art) { const v = document.querySelector('video[poster]'); if (v) art = v.poster; }
+          try { if (art) art = new URL(art, location.href).href; } catch (_) { art = ''; }
+          return { t: m ? m.title || '' : '', a: m ? m.artist || '' : '', art }; })()
+        """
         v.evaluateJavaScript(js, in: nil, in: .page) { r in
             if case .success(let d) = r, let d = d as? [String: String] {
                 let rt = WebEngine.shared.runtime(id)
+                if rt.mediaTitle != d["t"] ?? "" || rt.mediaArtist != d["a"] ?? "" { PlayerInfo.changed() }
                 rt.mediaTitle = d["t"] ?? ""; rt.mediaArtist = d["a"] ?? ""
+                let art = d["art"] ?? ""
+                if art != rt.mediaArtwork { rt.mediaArtwork = art; MainActor.assumeIsolated { MusicTint.shared.update() } }
             }
         }
     }

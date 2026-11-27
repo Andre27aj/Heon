@@ -215,6 +215,84 @@ enum SelfTest {
         }
     }
 
+    /// Mode batterie (batterie simulée à 18 %) : actif, onglet caché inactif mis en veille, rien de préparé d'avance, gain calculé.
+    private static func batteryProbe(_ c: BrowserWindowController) async {
+        let b = BatteryMode.shared
+        b.refresh()
+        c.open(page("<title>cache</title>")); await wait(0.8)
+        let hidden = c.activeTab ?? ""
+        c.open(page("<title>devant</title>")); await wait(0.8)
+        Store.shared.update(hidden) { $0.lastActive = nowMs() - 300_000 }
+        WebEngine.shared.runtime(hidden).warmedAt = 0
+        b.refresh(); await wait(0.5)
+        let slept = WebEngine.shared.existing(hidden) == nil
+        let t0 = Date()
+        let r = BatteryMode.rate([(t0, 50), (t0.addingTimeInterval(1200), 46)]) ?? -1
+        check(b.active && slept && !Prerender.worth("https://exemple.fr") && abs(r - 12) < 0.01,
+              "mode batterie : actif, onglet caché en veille, pas de préchargement, décharge mesurée", "actif=\(b.active) veille=\(slept) taux=\(r) — \(b.status)")
+        if let a = c.activeTab { c.close(a) }
+        c.close(hidden)
+    }
+
+    /// Couleur de la musique : pochette lue sur la page, couleur dominante, fenêtre teintée ; ce que voit AppleScript (NotchIsland).
+    private static func musicProbe(_ c: BrowserWindowController) async {
+        let red = NSImage(size: NSSize(width: 40, height: 40), flipped: false) { r in NSColor(red: 0.85, green: 0.1, blue: 0.15, alpha: 1).setFill(); r.fill(); return true }
+        let hex = MusicTint.dominant(red) ?? "-"
+        let h = NSColor(hex: hex).usingColorSpace(.deviceRGB)?.hueComponent ?? 0.5
+        MusicTint.shared.set("#AA3344")
+        let tinted = Store.shared.space(c.model.spaceId)?.shownColor == "#AA3344"
+        MusicTint.shared.set(nil)
+        let back = Store.shared.space(c.model.spaceId)?.shownColor != "#AA3344"
+        check((h < 0.05 || h > 0.95) && tinted && back, "couleur de la musique : teinte de la pochette, fenêtre teintée puis rendue", "couleur=\(hex) teinte=\(h)")
+        // page qui joue avec une pochette (Media Session) : pochette, titre et état visibles par AppleScript
+        c.open("about:blank"); await wait(0.5)
+        guard let v = c.activeWebView else { return }
+        v.loadHTMLString("<title>musique</title><video id=v playsinline></video><script>const a = new AudioContext(); const o = a.createOscillator(); const g = a.createGain(); g.gain.value = 0.02; const d = a.createMediaStreamDestination(); o.connect(g); g.connect(d); o.start(); const v = document.getElementById('v'); v.srcObject = d.stream; navigator.mediaSession.metadata = new MediaMetadata({ title: 'Chanson test', artist: 'Artiste test', artwork: [{ src: 'https://pochette.test/petite.jpg', sizes: '96x96' }, { src: 'https://pochette.test/grande.jpg', sizes: '512x512' }] });</script>", baseURL: URL(string: "https://musique.test/"))
+        await wait(1.2)
+        _ = try? await v.callAsyncJavaScript("await document.getElementById('v').play().catch(() => {})", arguments: [:], in: nil, contentWorld: .page)
+        await wait(6)
+        let rt = WebEngine.shared.runtime(v.tabId), a = AppDelegate.shared!
+        if !rt.playing { soft(false, "musique : son de test non entendu ici (environnement)") }
+        else {
+            check(rt.mediaArtwork == "https://pochette.test/grande.jpg" && a.scriptPlayerState == "playing" && a.scriptNowTitle == "Chanson test" && a.scriptNowArtist == "Artiste test",
+                  "musique : pochette, titre et état lisibles par AppleScript (NotchIsland)", "pochette=\(rt.mediaArtwork) état=\(a.scriptPlayerState) titre=\(a.scriptNowTitle)")
+        }
+        c.close(v.tabId)
+    }
+
+    /// Agent (réponses scriptées, sans IA) : écrit, clique, refuse le champ mot de passe, demande avant « Payer » et s'arrête au refus.
+    private static func agentProbe(_ c: BrowserWindowController) async {
+        c.open("about:blank"); await wait(0.5)
+        guard let v = c.activeWebView else { return }
+        v.loadHTMLString("<title>boutique</title><input id=q placeholder='Recherche'><button id=go onclick=\"document.title='cherche:' + document.getElementById('q').value\">Rechercher</button><button id=pay onclick=\"document.title='PAYE'\">Payer 120 €</button><input id=pw type=password placeholder='Mot de passe'>", baseURL: URL(string: "https://boutique.test/"))
+        await wait(1.2)
+        let ag = Agent.shared
+        ag.tabId = v.tabId
+        ag.scripted = [
+            #"{"thought":"je cherche","action":"type","id":0,"text":"vol"}"#,
+            #"{"thought":"je lance","action":"click","id":1}"#,
+            #"{"thought":"connexion","action":"type","id":3,"text":"secret123"}"#,
+            #"{"thought":"je paie","action":"click","id":2}"#,
+            #"{"action":"done","answer":"fini"}"#,
+        ]
+        ag.task = "test"
+        ag.start()
+        var asked = ""
+        for _ in 0..<60 {
+            await wait(0.3)
+            if let cf = ag.confirm { asked = cf.question; cf.reply(false); break }
+            if !ag.running { break }
+        }
+        for _ in 0..<20 where ag.running { await wait(0.3) }
+        let title = v.title ?? ""
+        let pw = (try? await v.evaluateJavaScript("document.getElementById('pw').value", in: nil, contentWorld: .page)) as? String ?? "?"
+        check(title == "cherche:vol" && pw.isEmpty && asked.contains("Payer") && !ag.running,
+              "agent : écrit et clique, jamais de mot de passe, demande avant de payer et s’arrête au refus",
+              "titre=\(title) mdp=\(pw) question=\(asked) étapes=\(ag.steps.map(\.text))")
+        ag.scripted = nil
+        c.close(v.tabId)
+    }
+
     private static func run() async {
         let a = AppDelegate.shared!, s = Store.shared, e = WebEngine.shared
         let c = a.main
@@ -226,6 +304,10 @@ enum SelfTest {
         case "duck": await duckProbe(c); return
         case "escape": await escapeProbe(c); return
         case "media": await mediaProbe(c); return
+        case "battery": await batteryProbe(c); return
+        case "music": await musicProbe(c); return
+        case "agent": await agentProbe(c); return
+        case "integrations": await batteryProbe(c); await musicProbe(c); await agentProbe(c); return
         case "features": await popupProbe(c); await audioProbe(c); await screenTimeProbe(c); await duckProbe(c); await escapeProbe(c); return
         default: break
         }

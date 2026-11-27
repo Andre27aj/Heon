@@ -223,6 +223,7 @@ struct SettingsView: View {
                             Text(T("Jamais")).tag(0.0); Text("12 h").tag(12.0); Text(T("24 h")).tag(24.0); Text(T("7 jours")).tag(168.0); Text(T("30 jours")).tag(720.0)
                         }.labelsHidden().frame(width: 120)
                     }
+                    BatterySection()
                     HStack {
                         Text(T("Mettre en veille les onglets inactifs après"))
                         Picker("", selection: bind(\.sleepAfterMinutes)) {
