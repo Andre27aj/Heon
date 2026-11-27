@@ -53,7 +53,6 @@ final class Night: @unchecked Sendable {
 extension Space {
     /// Couleur affichée maintenant (celle de nuit, si le thème de nuit est actif).
     var shownColor: String {
-        if let m = MusicTint.current { return m }   // couleur de la pochette de ce qui joue
         return Night.shared.isNight && !look.nightColor.isEmpty ? look.nightColor : color
     }
     var shownLook: Look {
@@ -313,10 +312,6 @@ struct AppearancePane: View {
         Section(title: T("Icône de l’app"), icon: "app.badge") {
             Picker(T("Icône dans le Dock"), selection: b(\.appIcon)) { ForEach(AppIcon.styles, id: \.0) { Text(T($0.1)).tag($0.0) } }
             Text(T("L’icône change pendant que Héon est ouvert. « Couleur de l’espace » suit l’espace affiché.")).font(.caption).foregroundStyle(.secondary)
-        }
-        Section(title: T("Musique"), icon: "music.note") {
-            Toggle(T("La fenêtre prend la couleur de ce qui joue"), isOn: Binding(get: { MusicTint.shared.enabled }, set: { MusicTint.shared.enabled = $0 }))
-            Text(T("Pendant qu’un onglet joue de la musique ou une vidéo, la teinte vient de sa pochette ; elle revient à celle de l’espace ensuite.")).font(.caption).foregroundStyle(.secondary)
         }
         Section(title: T("Pages"), icon: "rectangle.on.rectangle") {
             slider(T("Arrondi des coins"), b(\.corner), 0...24, "\(Int(p.corner)) pt")

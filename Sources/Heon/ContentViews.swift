@@ -262,7 +262,7 @@ enum Player {
                 if rt.mediaTitle != d["t"] ?? "" || rt.mediaArtist != d["a"] ?? "" { PlayerInfo.changed() }
                 rt.mediaTitle = d["t"] ?? ""; rt.mediaArtist = d["a"] ?? ""
                 let art = d["art"] ?? ""
-                if art != rt.mediaArtwork { rt.mediaArtwork = art; MainActor.assumeIsolated { MusicTint.shared.update() } }
+                if art != rt.mediaArtwork { rt.mediaArtwork = art; PlayerInfo.changed() }
             }
         }
     }

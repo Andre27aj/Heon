@@ -756,7 +756,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WebHost, NSMenuDelegat
     @objc func openExtensions() { Panels.show(.extensions) }
     @objc func importArc() { Importers.importArc(window: main.window) }
     @objc func aiFillForm() { AIFill.run(in: main) }
-    @objc func openAgent() { MainActor.assumeIsolated { Agent.open() } }
+    @objc func openAgent() { MainActor.assumeIsolated { if Labs.agent { Agent.open() } else { Panels.show(.settings) } } }
 
     /// Ajoute un passage / un lien au carnet de l'espace (et l'ouvre dans la barre latérale).
     func addToNotes(_ text: String, spaceId: String) {
@@ -1172,13 +1172,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WebHost, NSMenuDelegat
                 sep(),
                 item(T("Rechercher dans tous les onglets…"), "Alt+CmdOrCtrl+F", "find-all-tabs", #selector(searchAllTabs)),
             ]),
+        ] + (MainActor.assumeIsolated { Labs.agent } ? [item(T("Agent IA…"), "Alt+CmdOrCtrl+A", "agent", #selector(openAgent))] : []) + [
             sub(T("Remplissage automatique"), [
                 item(T("Mots de passe…"), "Alt+CmdOrCtrl+P", "passwords", #selector(openPasswords)),
                 item(T("Adresses et cartes…"), nil, "autofill", #selector(openAutofill)),
                 sep(),
                 item(T("Remplir le formulaire avec l’IA…"), "Alt+CmdOrCtrl+I", "ai-fill", #selector(aiFillForm)),
             ]),
-            item(T("Agent IA…"), "Alt+CmdOrCtrl+A", "agent", #selector(openAgent)),
             sub(T("Orthographe et grammaire"), [
                 plain(T("Afficher l’orthographe et la grammaire"), #selector(NSText.showGuessPanel(_:)), ":"),
                 plain(T("Vérifier le document maintenant"), #selector(NSText.checkSpelling(_:)), ";"),
@@ -1338,7 +1338,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WebHost, NSMenuDelegat
                 },
                 a("find", "magnifyingglass", T("Rechercher dans la page"), "⌘F") { self.find() },
                 a("ai-fill", "wand.and.stars", T("Remplir le formulaire avec l’IA"), "⌥⌘I") { self.aiFillForm() },
-                a("agent", "figure.walk.motion", T("Agent IA : confier une tâche"), "⌥⌘A") { self.openAgent() },
                 a("save-page", "square.and.arrow.down", T("Enregistrer la page sous…"), "⇧⌘S") { self.savePage() },
                 a("print", "printer", T("Imprimer"), "⌘P") { self.print() },
             ]

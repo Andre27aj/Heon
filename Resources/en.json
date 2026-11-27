@@ -974,5 +974,10 @@
  "Ta réponse": "Your answer",
  "Répondre": "Reply",
  "L’agent pilote un onglet visible. Il te demande avant de payer, envoyer, s’abonner ou supprimer, et ne tape jamais de mot de passe ni de carte.": "The agent drives a visible tab. It asks you before paying, sending, subscribing or deleting, and never types passwords or cards.",
- "Page précédente": "Previous page"
+ "Page précédente": "Previous page",
+ "Labs (expérimental)": "Labs (experimental)",
+ "Désactivé": "Off",
+ "Activer l’agent IA (⌥⌘A)": "Turn on the AI agent (⌥⌘A)",
+ "Fonctions expérimentales : utiles mais encore fragiles. Elles restent désactivées tant que tu ne les actives pas ici.": "Experimental features: useful but still fragile. They stay off until you turn them on here.",
+ "Tu confies une tâche, l’IA réglée dans Héon pilote un onglet visible. Elle te demande avant de payer, envoyer, s’abonner ou supprimer, et ne tape jamais de mot de passe. Échoue souvent sur les sites compliqués.": "You hand over a task and Héon’s AI drives a visible tab. It asks before paying, sending, subscribing or deleting, and never types passwords. Often fails on complex sites."
 }

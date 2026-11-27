@@ -218,7 +218,8 @@ enum SelfTest {
     /// Mode batterie (batterie simulée à 18 %) : actif, onglet caché inactif mis en veille, rien de préparé d'avance, gain calculé.
     private static func batteryProbe(_ c: BrowserWindowController) async {
         let b = BatteryMode.shared
-        b.refresh()
+        let off = b.setting == "off"      // Labs : désactivé par défaut
+        b.setting = "auto"
         c.open(page("<title>cache</title>")); await wait(0.8)
         let hidden = c.activeTab ?? ""
         c.open(page("<title>devant</title>")); await wait(0.8)
@@ -228,22 +229,14 @@ enum SelfTest {
         let slept = WebEngine.shared.existing(hidden) == nil
         let t0 = Date()
         let r = BatteryMode.rate([(t0, 50), (t0.addingTimeInterval(1200), 46)]) ?? -1
-        check(b.active && slept && !Prerender.worth("https://exemple.fr") && abs(r - 12) < 0.01,
+        check(off && b.active && slept && !Prerender.worth("https://exemple.fr") && abs(r - 12) < 0.01,
               "mode batterie : actif, onglet caché en veille, pas de préchargement, décharge mesurée", "actif=\(b.active) veille=\(slept) taux=\(r) — \(b.status)")
         if let a = c.activeTab { c.close(a) }
         c.close(hidden)
     }
 
-    /// Couleur de la musique : pochette lue sur la page, couleur dominante, fenêtre teintée ; ce que voit AppleScript (NotchIsland).
+    /// Ce que voit AppleScript (NotchIsland) : pochette, titre et état de ce qui joue.
     private static func musicProbe(_ c: BrowserWindowController) async {
-        let red = NSImage(size: NSSize(width: 40, height: 40), flipped: false) { r in NSColor(red: 0.85, green: 0.1, blue: 0.15, alpha: 1).setFill(); r.fill(); return true }
-        let hex = MusicTint.dominant(red) ?? "-"
-        let h = NSColor(hex: hex).usingColorSpace(.deviceRGB)?.hueComponent ?? 0.5
-        MusicTint.shared.set("#AA3344")
-        let tinted = Store.shared.space(c.model.spaceId)?.shownColor == "#AA3344"
-        MusicTint.shared.set(nil)
-        let back = Store.shared.space(c.model.spaceId)?.shownColor != "#AA3344"
-        check((h < 0.05 || h > 0.95) && tinted && back, "couleur de la musique : teinte de la pochette, fenêtre teintée puis rendue", "couleur=\(hex) teinte=\(h)")
         // page qui joue avec une pochette (Media Session) : pochette, titre et état visibles par AppleScript
         c.open("about:blank"); await wait(0.5)
         guard let v = c.activeWebView else { return }

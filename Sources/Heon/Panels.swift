@@ -141,7 +141,7 @@ struct SettingsView: View {
     @State private var syncPass = ""
     @State private var memTick = 0
 
-    enum Pane: CaseIterable { case general, appearance, tabs, links, calendar, passwords, screenTime, sync, ai, data }
+    enum Pane: CaseIterable { case general, appearance, tabs, links, calendar, passwords, screenTime, sync, ai, data, labs }
     @State private var pane = ProcessInfo.processInfo.environment["HEON_SETTINGS_PANE"] == "appearance" ? Pane.appearance
         : ProcessInfo.processInfo.environment["HEON_SETTINGS_PANE"] == "screentime" ? Pane.screenTime
         : ProcessInfo.processInfo.environment["HEON_SETTINGS_PANE"] == "passwords" ? Pane.passwords
@@ -157,6 +157,7 @@ struct SettingsView: View {
         case .ai: return (T("IA (facultatif)"), "sparkles")
         case .passwords: return (T("Mots de passe"), "key")
         case .screenTime: return (T("Temps d’écran"), "hourglass")
+        case .labs: return (T("Labs (expérimental)"), "flask")
         case .data: return (T("Données"), "externaldrive")
         }
     }
@@ -223,7 +224,6 @@ struct SettingsView: View {
                             Text(T("Jamais")).tag(0.0); Text("12 h").tag(12.0); Text(T("24 h")).tag(24.0); Text(T("7 jours")).tag(168.0); Text(T("30 jours")).tag(720.0)
                         }.labelsHidden().frame(width: 120)
                     }
-                    BatterySection()
                     HStack {
                         Text(T("Mettre en veille les onglets inactifs après"))
                         Picker("", selection: bind(\.sleepAfterMinutes)) {
@@ -430,6 +430,8 @@ struct SettingsView: View {
                 }
         case .screenTime:
                 ScreenTimePane()
+        case .labs:
+                LabsPane()
         case .data:
                 Section(title: T("Données"), icon: "externaldrive") {
                     HStack {

@@ -329,7 +329,6 @@ final class WebEngine: NSObject {
                 let playing = st == .playing && audible
                 if r.playing != playing {
                     r.playing = playing
-                    MainActor.assumeIsolated { MusicTint.shared.update() }
                     PlayerInfo.changed()
                 }
                 if playing, !r.hasMedia { r.hasMedia = true }

@@ -1,12 +1,12 @@
-// Héon — mode batterie (moins de travail en arrière-plan sur batterie faible, gain mesuré), couleur de la fenêtre
-// prise sur la pochette de ce qui joue, et ce que Héon joue exposé à AppleScript (NotchIsland, MacDeck…).
+// Héon — mode batterie (Labs : moins de travail en arrière-plan sur batterie faible, gain mesuré)
+// et ce que Héon joue exposé à AppleScript (NotchIsland, Raccourcis…).
 import AppKit
 import IOKit.ps
 import WebKit
 import HeonCore
 
 // MARK: - Mode batterie
-/// Réglage dans addons.json (raw « batteryMode ») : "auto" (sur batterie sous 30 %), "battery" (dès qu'on est sur batterie), "off".
+/// Labs. Réglage dans addons.json (raw « batteryMode ») : "off" (par défaut), "auto" (sur batterie sous 30 %), "battery" (dès qu'on est sur batterie).
 /// Actif : onglets en arrière-plan mis en veille après 2 min, vidéos muettes des onglets cachés en pause, YouTube en 480p,
 /// plus de pages préparées d'avance. Le gain affiché est mesuré (vitesse de décharge avant / après), jamais inventé.
 @MainActor
@@ -26,7 +26,7 @@ final class BatteryMode {
 
     static let threshold = 30.0
     var setting: String {
-        get { Store.shared.addons.raw["batteryMode"] as? String ?? "auto" }
+        get { Store.shared.addons.raw["batteryMode"] as? String ?? "off" }
         set { Store.shared.addons.raw["batteryMode"] = newValue; Store.shared.addons.save(); refresh() }
     }
 
@@ -119,74 +119,12 @@ final class BatteryMode {
     }
 
     var status: String {
-        if !onBattery && setting != "off" { return T("Sur secteur : inactif.") }
+        if setting == "off" { return "" }
+        if !onBattery { return T("Sur secteur : inactif.") }
         if !active { return T("Inactif (batterie {0} %).", Int(percent.rounded())) }
         var parts = [T("Actif (batterie {0} %)", Int(percent.rounded())), T("{0} onglets en veille", slept), T("{0} vidéos en pause", paused)]
         parts.append(gainedMinutes.map { T("≈ {0} min gagnées (mesuré)", $0) } ?? T("gain en cours de mesure (15 min)"))
         return parts.joined(separator: " · ")
-    }
-}
-
-// MARK: - Couleur de la fenêtre prise sur la pochette de ce qui joue
-@MainActor
-final class MusicTint {
-    static let shared = MusicTint()
-    /// couleur en cours (nil : couleur de l'espace) ; lue aussi hors du fil principal par Space.shownColor
-    private(set) var hex: String?
-    nonisolated(unsafe) static var current: String?
-    private var artURL = ""
-    private var cache: [String: String] = [:]
-    var enabled: Bool {
-        get { Store.shared.addons.raw["musicTint"] as? Bool ?? true }
-        set { Store.shared.addons.raw["musicTint"] = newValue; Store.shared.addons.save(); update() }
-    }
-
-    /// Appelé quand l'état des médias change : onglet qui joue du son → sa pochette ; plus rien → couleur de l'espace.
-    func update() {
-        let e = WebEngine.shared
-        let playing = e.liveIds.first { e.runtime($0).playing && !e.runtime($0).mediaArtwork.isEmpty }
-        guard enabled, let id = playing else { artURL = ""; return set(nil) }
-        let url = e.runtime(id).mediaArtwork
-        if let c = cache[url] { artURL = url; return set(c) }
-        guard url != artURL, let u = URL(string: url), u.scheme?.hasPrefix("http") == true else { return }
-        artURL = url
-        Task.detached(priority: .utility) {
-            guard let (d, _) = try? await URLSession.shared.data(from: u), let img = NSImage(data: d), let c = MusicTint.dominant(img) else { return }
-            await MainActor.run {
-                MusicTint.shared.cache[url] = c
-                if MusicTint.shared.artURL == url { MusicTint.shared.set(c) }
-            }
-        }
-    }
-    func set(_ c: String?) {
-        guard c != hex else { return }
-        hex = c
-        Self.current = c
-        for w in AppDelegate.shared.windows { w.refresh(); w.restyle() }
-    }
-
-    /// Couleur dominante (teinte la plus présente parmi les pixels colorés), rendue lisible pour une fenêtre.
-    nonisolated static func dominant(_ img: NSImage) -> String? {
-        let n = 24
-        guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: n, pixelsHigh: n, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
-                                         isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { return nil }
-        NSGraphicsContext.saveGraphicsState()
-        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
-        img.draw(in: NSRect(x: 0, y: 0, width: n, height: n))
-        NSGraphicsContext.restoreGraphicsState()
-        var buckets = [(w: Double, h: Double, s: Double, b: Double)](repeating: (0, 0, 0, 0), count: 12)
-        for x in 0..<n { for y in 0..<n {
-            guard let c = rep.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB) else { continue }
-            var h: CGFloat = 0, s: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
-            c.getHue(&h, saturation: &s, brightness: &b, alpha: &a)
-            let w = Double(s * b)
-            guard w > 0.08 else { continue }
-            let i = min(11, Int(h * 12))
-            buckets[i].w += w; buckets[i].h += Double(h) * w; buckets[i].s += Double(s) * w; buckets[i].b += Double(b) * w
-        } }
-        guard let best = buckets.max(by: { $0.w < $1.w }), best.w > 0.5 else { return nil }
-        let h = best.h / best.w, s = min(0.75, max(0.35, best.s / best.w)), b = min(0.8, max(0.45, best.b / best.w))
-        return NSColor(hue: h, saturation: s, brightness: b, alpha: 1).hexString
     }
 }
 
@@ -219,12 +157,39 @@ extension AppDelegate {
 }
 
 import SwiftUI
+/// Réglages › Labs : fonctions expérimentales, désactivées par défaut.
+struct LabsPane: View {
+    @State private var agent = Labs.agent
+    var body: some View {
+        Text(T("Fonctions expérimentales : utiles mais encore fragiles. Elles restent désactivées tant que tu ne les actives pas ici."))
+            .font(.caption).foregroundStyle(.secondary)
+        Section(title: T("Agent IA"), icon: "figure.walk.motion") {
+            Toggle(T("Activer l’agent IA (⌥⌘A)"), isOn: $agent).onChange(of: agent) { Labs.agent = agent }
+            Text(T("Tu confies une tâche, l’IA réglée dans Héon pilote un onglet visible. Elle te demande avant de payer, envoyer, s’abonner ou supprimer, et ne tape jamais de mot de passe. Échoue souvent sur les sites compliqués."))
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        Section(title: T("Mode batterie"), icon: "battery.25") {
+            BatterySection()
+        }
+    }
+}
+
+enum Labs {
+    static var agent: Bool {
+        get { Store.shared.addons.raw["labsAgent"] as? Bool ?? false }
+        set {
+            Store.shared.addons.raw["labsAgent"] = newValue; Store.shared.addons.save()
+            AppDelegate.shared.buildMenu()
+        }
+    }
+}
+
 struct BatterySection: View {
     @State private var mode = BatteryMode.shared.setting
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Picker(T("Mode batterie"), selection: $mode) {
-                Text(T("Automatique (sous 30 %)")).tag("auto"); Text(T("Dès que le Mac est sur batterie")).tag("battery"); Text(T("Jamais")).tag("off")
+                Text(T("Désactivé")).tag("off"); Text(T("Automatique (sous 30 %)")).tag("auto"); Text(T("Dès que le Mac est sur batterie")).tag("battery")
             }.onChange(of: mode) { BatteryMode.shared.setting = mode }
             Text(T("Onglets en arrière-plan mis en veille après 2 min, vidéos muettes cachées en pause, YouTube en 480p, rien de préparé d’avance.") + " " + BatteryMode.shared.status)
                 .font(.caption).foregroundStyle(.secondary)
