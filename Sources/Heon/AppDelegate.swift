@@ -73,7 +73,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WebHost, NSMenuDelegat
         // au lancement, aucune page ne se charge toute seule : seulement les connexions (DNS + TLS) vers les sites
         // les plus visités, ouvertes d'avance par une page invisible (presque rien en mémoire, rien d'affiché)
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [self] in engine.warmFrequentSites(spaceId: main.model.spaceId) }
-        Migration.runIfNeeded()
         LiveFolders.shared.start()
         if ProcessInfo.processInfo.environment["HEON_SELFTEST"] == nil { ScreenTime.shared.start() }
         LiveCalendar.shared.start()
@@ -1276,7 +1275,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WebHost, NSMenuDelegat
         return f
     }
 
-    /// Actions de la barre de commande (« > » pour n'afficher qu'elles) : même liste que la version Electron.
+    /// Actions de la barre de commande (« > » pour n'afficher qu'elles).
     func commandActions() -> [CmdItem] {
         func a(_ id: String, _ icon: String, _ title: String, _ sc: String = "", _ fn: @escaping () -> Void) -> CmdItem {
             CmdItem(id: "act-" + id, icon: .symbol(icon), title: title, badge: shortcuts.label(id, fallback: sc), run: fn)

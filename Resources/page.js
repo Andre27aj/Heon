@@ -2,11 +2,11 @@
 // Injecté au début de chaque document (WKUserScript) : tourne avant les scripts du site,
 // sans exposer quoi que ce soit à la page.
 'use strict';
-// --- pont WebKit (remplace ipcRenderer / webFrame d'Electron) -----------------------------
+// --- pont WebKit : heonBridge (messages vers Héon) et pageFrame (CSS, code dans le monde de la page) ---
 // Ce script tourne dans le monde isolé « heon » (WKContentWorld) : la page ne voit ni ce pont ni
 // la configuration. window.__HEON (config globale) et window.__HEON_TAB (cet onglet) sont posés par
 // Héon juste avant ce script.
-const ipcRenderer = (() => {
+const heonBridge = (() => {
   const ch = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.heon;
   const listeners = {};
   const topHostOf = () => {
@@ -49,9 +49,9 @@ const ipcRenderer = (() => {
     on(name, fn) { (listeners[name] = listeners[name] || []).push(fn); },
   };
 })();
-const webFrame = {
+const pageFrame = {
   // code exécuté dans le monde de la page (Boost JS, Media Session) : passé à Héon, qui l'exécute dans cette frame
-  executeJavaScript(code) { ipcRenderer.send('main-world', String(code)); return Promise.resolve(); },
+  executeJavaScript(code) { heonBridge.send('main-world', String(code)); return Promise.resolve(); },
   insertCSS(text) {
     const s = document.createElement('style');
     s.setAttribute('data-heon', '');
@@ -72,7 +72,7 @@ const webFrame = {
   // navigator.userAgentData : on le masque pour rester cohérent, et aucun addon n'y touche
   // (rien d'injecté là où se tape le mot de passe).
   if (location.hostname === 'accounts.google.com') {
-    webFrame.executeJavaScript(
+    pageFrame.executeJavaScript(
       `try { Object.defineProperty(Navigator.prototype, 'userAgentData', { get: () => undefined, configurable: true }); } catch (_) {}`
     );
     return;
@@ -92,7 +92,7 @@ const webFrame = {
 
   let cfg;
   try {
-    cfg = ipcRenderer.sendSync('arco-addons:config', topHost);
+    cfg = heonBridge.sendSync('arco-addons:config', topHost);
   } catch (_) {
     return;
   }
@@ -148,7 +148,7 @@ const webFrame = {
     "Image dans l’image": "Picture in picture",
   };
   let LANG = cfg.lang === 'en' ? 'en' : 'fr';
-  ipcRenderer.on('arco-addons:update', (_e, c) => c && c.lang && (LANG = c.lang === 'en' ? 'en' : 'fr'));
+  heonBridge.on('arco-addons:update', (_e, c) => c && c.lang && (LANG = c.lang === 'en' ? 'en' : 'fr'));
   function T(a, ...vals) {
     const s = Array.isArray(a) && a.raw ? a.reduce((k, p, i) => k + p + (i < vals.length ? String(vals[i]) : ''), '') : a;
     return LANG === 'en' && typeof s === 'string' && PAGE_EN[s] !== undefined ? PAGE_EN[s] : s;
@@ -157,9 +157,9 @@ const webFrame = {
   // ---------- utilitaires ----------
   const cssKeys = {};
   function setCSS(name, on, text) {
-    if (on && !cssKeys[name]) cssKeys[name] = webFrame.insertCSS(text, { cssOrigin: 'user' });
+    if (on && !cssKeys[name]) cssKeys[name] = pageFrame.insertCSS(text, { cssOrigin: 'user' });
     else if (!on && cssKeys[name]) {
-      webFrame.removeInsertedCSS(cssKeys[name]);
+      pageFrame.removeInsertedCSS(cssKeys[name]);
       delete cssKeys[name];
     }
   }
@@ -222,7 +222,7 @@ const webFrame = {
         desired = Math.min(16, Math.max(0.25, Math.round(r * 100) / 100));
         if (desired !== 1) lastNonOne = desired;
         applyAll();
-        if (persist) ipcRenderer.send('arco-addons:speed', topHost, desired);
+        if (persist) heonBridge.send('arco-addons:speed', topHost, desired);
         if (ui) {
           renderUI();
           flash();
@@ -642,7 +642,7 @@ const webFrame = {
       let lastSent = '';
       let filledAt = 0;
       const USER_KEY = 'arco:pw-user';
-      const query = () => accounts || (accounts = ipcRenderer.invoke('pw:query').catch(() => []));
+      const query = () => accounts || (accounts = heonBridge.invoke('pw:query').catch(() => []));
       const visible = (el) => !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length);
       const isPw = (el) => el instanceof HTMLInputElement && el.type === 'password';
       const isUserish = (el) =>
@@ -687,7 +687,7 @@ const webFrame = {
         const key = username + '\u0000' + pw.value;
         if (key === lastSent) return;
         lastSent = key;
-        ipcRenderer.send('pw:captured', { username, password: pw.value, generated: !!generated && pw.value === generated });
+        heonBridge.send('pw:captured', { username, password: pw.value, generated: !!generated && pw.value === generated });
       }
       const onSubmit = (e) => {
         const scope = e.target instanceof HTMLFormElement ? e.target : document;
@@ -715,7 +715,7 @@ const webFrame = {
         el.dispatchEvent(new Event('change', { bubbles: true }));
       }
       async function fill(field, id) {
-        const r = await ipcRenderer.invoke('pw:fill', id).catch(() => null);
+        const r = await heonBridge.invoke('pw:fill', id).catch(() => null);
         if (!r) return;
         const pw = isPw(field) ? field : pwFieldFor(field);
         const user = isPw(field) ? userFieldFor(field) : field;
@@ -770,7 +770,7 @@ const webFrame = {
       function openMenu(field, list) {
         const m = menuShell(field, T('Héon — mots de passe'));
         for (const a of list.slice(0, 6)) m.box.append(menuItem('🔑', a.username || '(sans identifiant)', a.site, '', () => fill(field, a.id)));
-        m.box.append(menuItem('⚙︎', T('Gérer les mots de passe…'), '⌥⌘P', '', () => { closeMenu(); ipcRenderer.send('pw:manage'); }));
+        m.box.append(menuItem('⚙︎', T('Gérer les mots de passe…'), '⌥⌘P', '', () => { closeMenu(); heonBridge.send('pw:manage'); }));
         m.show();
       }
 
@@ -832,7 +832,7 @@ const webFrame = {
         closeMenu();
         // enregistré tout de suite : si l'inscription échoue après, le mot de passe n'est pas perdu
         const u = userFieldFor(field);
-        ipcRenderer.send('pw:captured', { username: (u && u.value) || lastUser(), password: pw, generated: true });
+        heonBridge.send('pw:captured', { username: (u && u.value) || lastUser(), password: pw, generated: true });
         lastSent = ((u && u.value) || lastUser()) + '\u0000' + pw;
       }
       function openGenMenu(field) {
@@ -938,12 +938,12 @@ const webFrame = {
       }
       async function openAutofillMenu(el, k) {
         const kind = isCardKind(k) ? 'card' : 'address';
-        const list = await ipcRenderer.invoke('af:query', kind).catch(() => []);
+        const list = await heonBridge.invoke('af:query', kind).catch(() => []);
         if (!list || !list.length || document.activeElement !== el) return;
         const m = menuShell(el, kind === 'card' ? T('Héon — cartes') : T('Héon — adresses'));
         for (const a of list.slice(0, 5))
           m.box.append(menuItem(kind === 'card' ? '💳' : '🏠', a.title, a.sub, '', async () => {
-            const r = await ipcRenderer.invoke('af:fill', kind, a.id).catch(() => null);
+            const r = await heonBridge.invoke('af:fill', kind, a.id).catch(() => null);
             if (r) fillForm(scopeOf(el), r, kind === 'card');
             else closeMenu();
           }));
@@ -952,7 +952,7 @@ const webFrame = {
       function openAliasMenu(el) {
         const m = menuShell(el, T('Héon — adresse privée'));
         m.box.append(menuItem('🦆', T('Créer une adresse privée @duck.com'), T('Les e-mails arrivent dans ta vraie boîte'), '', async () => {
-          const r = await ipcRenderer.invoke('alias:new', location.hostname).catch(() => null);
+          const r = await heonBridge.invoke('alias:new', location.hostname).catch(() => null);
           if (r && r.address) setValue(el, r.address);
           closeMenu();
         }));
@@ -977,16 +977,16 @@ const webFrame = {
         const key = JSON.stringify(d);
         if (key === afSent) return;
         afSent = key;
-        ipcRenderer.send('af:captured', d);
+        heonBridge.send('af:captured', d);
       }
 
       // auto-test de Héon (copie de test seulement) : accès au remplissage depuis le monde « heon »
       if ((window.__HEON || {}).selftest)
         window.__heonTest = {
           async fillFirst(kind) {
-            const l = await ipcRenderer.invoke('af:query', kind).catch(() => []);
+            const l = await heonBridge.invoke('af:query', kind).catch(() => []);
             if (!l || !l.length) return 'empty';
-            const r = await ipcRenderer.invoke('af:fill', kind, l[0].id).catch(() => null);
+            const r = await heonBridge.invoke('af:fill', kind, l[0].id).catch(() => null);
             if (!r) return 'refused';
             fillForm(document, r, kind === 'card');
             return 'ok';
@@ -1079,7 +1079,7 @@ const webFrame = {
         // le JS ne tourne qu'une fois par chargement de page (dans le monde de la page)
         if (b && b.js && !jsDone) {
           jsDone = true;
-          onReady(() => webFrame.executeJavaScript(`try { ${b.js}\n} catch (e) { console.error('[Héon Boost]', e); }`).catch(() => {}));
+          onReady(() => pageFrame.executeJavaScript(`try { ${b.js}\n} catch (e) { console.error('[Héon Boost]', e); }`).catch(() => {}));
         }
       },
     });
@@ -1122,7 +1122,7 @@ const webFrame = {
         const id = idOf();
         if (!id) return;
         set('…', T('Installation…'), T('Héon va te montrer ses permissions'), true);
-        const r = await ipcRenderer.invoke('ext:install-from-store-page', id).catch((e) => ({ error: e.message }));
+        const r = await heonBridge.invoke('ext:install-from-store-page', id).catch((e) => ({ error: e.message }));
         if (r && r.path) set('✓', T('Ajoutée à Héon'), T('Bouton 🧩 en haut de la sidebar'), true);
         else if (r && r.error === 'cancel') set('＋', T('Ajouter à Héon'));
         else set('!', T('Installation impossible'), (r && r.error) || '', false);
@@ -1177,7 +1177,7 @@ const webFrame = {
       return false;
     };
     const reset = () => {
-      if (acc) ipcRenderer.send('nav:swipe', { dir: acc < 0 ? -1 : 1, p: 0, done: false });
+      if (acc) heonBridge.send('nav:swipe', { dir: acc < 0 ? -1 : 1, p: 0, done: false });
       acc = 0;
       fired = false;
     };
@@ -1193,10 +1193,10 @@ const webFrame = {
         if (acc && Math.sign(acc) !== dir) acc = 0;
         acc += e.deltaX;
         const p = Math.min(1, Math.abs(acc) / 160);
-        ipcRenderer.send('nav:swipe', { dir, p, done: false });
+        heonBridge.send('nav:swipe', { dir, p, done: false });
         if (p >= 1) {
           fired = true;
-          ipcRenderer.send('nav:swipe', { dir, p: 1, done: true });
+          heonBridge.send('nav:swipe', { dir, p: 1, done: true });
         }
       },
       { passive: true, capture: true }
@@ -1221,7 +1221,7 @@ const webFrame = {
           if (!start) return;
           suppressClick = true;
           start = null;
-          ipcRenderer.send('peek:request', a.href);
+          heonBridge.send('peek:request', a.href);
         }, 520);
       },
       true
@@ -1319,7 +1319,7 @@ const webFrame = {
       if (!href) return;
       e.preventDefault();
       e.stopImmediatePropagation();
-      ipcRenderer.send('link:open-tab', href, !!e.shiftKey);
+      heonBridge.send('link:open-tab', href, !!e.shiftKey);
     };
     window.addEventListener('click', onClick, true);
     window.addEventListener('auxclick', onClick, true);
@@ -1346,7 +1346,7 @@ const webFrame = {
       },
       true
     );
-    ipcRenderer.on('arco-media:hold', (_e, on) => {
+    heonBridge.on('arco-media:hold', (_e, on) => {
       hold = !!on;
       if (hold) {
         document.querySelectorAll('video, audio').forEach((m) => !m.paused && stop(m));
@@ -1358,7 +1358,7 @@ const webFrame = {
   }
 
   // requêtes des addons, faites par Héon (seulement vers SponsorBlock, DeArrow, Return YouTube Dislike, LanguageTool)
-  const net = (url, opt) => ipcRenderer.invoke('net:fetch', url, opt || {}).catch(() => null);
+  const net = (url, opt) => heonBridge.invoke('net:fetch', url, opt || {}).catch(() => null);
   const sha256Prefix = async (s) => {
     const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s));
     return [...new Uint8Array(d)].slice(0, 2).map((b) => b.toString(16).padStart(2, '0')).join('');
@@ -1680,7 +1680,7 @@ const webFrame = {
           if (!sel) return;
           local = local.concat([sel]);
           setHidden(local);
-          ipcRenderer.send('hide:add', host, sel, label);
+          heonBridge.send('hide:add', host, sel, label);
         };
         const onKey = (e) => {
           if (e.key === 'Escape') { stop(e); finish(); }
@@ -1691,7 +1691,7 @@ const webFrame = {
         for (const t of ['mousedown', 'mouseup', 'click', 'pointerdown', 'pointerup']) addEventListener(t, block, true);
         addEventListener('keydown', onKey, true);
       }
-      ipcRenderer.on('hide:pick', () => pick());
+      heonBridge.on('hide:pick', () => pick());
       if (cfg.selftest) window.__heonHide = { selectorFor, count: () => local.length, pickActive: () => picking };
       return {
         apply(c) {
@@ -2124,7 +2124,7 @@ const webFrame = {
   //     (Media Session : lecture, pause, morceau suivant…) pour pouvoir les déclencher depuis
   //     Héon, comme les touches multimédia du clavier. Rien d'autre n'est exposé.
   // =====================================================================
-  webFrame.executeJavaScript(
+  pageFrame.executeJavaScript(
     `(() => { try {
       const MS = window.MediaSession && MediaSession.prototype;
       if (!MS || MS.__heon) return;
@@ -2148,9 +2148,9 @@ const webFrame = {
   window.addEventListener('contextmenu', (e) => {
     const a = e.composedPath().find((n) => n instanceof HTMLAnchorElement);
     const img = e.composedPath().find((n) => n instanceof HTMLImageElement);
-    ipcRenderer.send('ctx', { link: a && /^https?:/i.test(a.href) ? a.href : '', text: a ? (a.textContent || '').trim().slice(0, 200) : '', image: img ? img.currentSrc || img.src : '', selection: String(getSelection() || '').slice(0, 500) });
+    heonBridge.send('ctx', { link: a && /^https?:/i.test(a.href) ? a.href : '', text: a ? (a.textContent || '').trim().slice(0, 200) : '', image: img ? img.currentSrc || img.src : '', selection: String(getSelection() || '').slice(0, 500) });
   }, true);
-  ipcRenderer.send('frame', isTop);
+  heonBridge.send('frame', isTop);
 
   // =====================================================================
   // 14. Expliquer / traduire la sélection : un petit bouton près du texte sélectionné, puis une bulle
@@ -2230,7 +2230,7 @@ const webFrame = {
         [...tabs.children].forEach((b, i) => b.classList.toggle('on', i === (mode === 'explain' ? 0 : 1)));
         const id = Math.random().toString(36).slice(2);
         cur = id; body.textContent = ''; body.className = 'body wait';
-        const ok = await ipcRenderer.invoke('ai:explain', { id, mode, text: info.text, context: info.context, title: document.title }).catch(() => false);
+        const ok = await heonBridge.invoke('ai:explain', { id, mode, text: info.text, context: info.context, title: document.title }).catch(() => false);
         if (!ok && cur === id) { body.className = 'body err'; body.textContent = T('Active une IA dans Réglages › IA.'); }
       }
       Object.defineProperty(window, '__heonExplain', { value: (id, delta, done, err) => {
@@ -2385,7 +2385,7 @@ const webFrame = {
         requestAnimationFrame(() => card && card.classList.add('show'));
         const id = Math.random().toString(36).slice(2);
         cur = id;
-        const ok = await ipcRenderer.invoke('ai:link-summary', { id, href: a.href }).catch(() => false);
+        const ok = await heonBridge.invoke('ai:link-summary', { id, href: a.href }).catch(() => false);
         if (!ok && cur === id && body) { body.className = 'body err'; body.textContent = T('Active une IA dans Réglages › IA.'); }
       }
       Object.defineProperty(window, '__heonLinkSum', { value: (id, delta, done, err) => {
@@ -2485,7 +2485,7 @@ const webFrame = {
         async function send(nodes, g) {
           const texts = nodes.map((n) => n.nodeValue.trim());
           let res = null;
-          try { res = await ipcRenderer.invoke('ai:translate', { texts, to: target() }); } catch (_) { res = null; }
+          try { res = await heonBridge.invoke('ai:translate', { texts, to: target() }); } catch (_) { res = null; }
           if (g !== gen) return false;
           if (!Array.isArray(res)) return false;
           nodes.forEach((n, i) => {
@@ -2524,7 +2524,7 @@ const webFrame = {
           if (failed && !orig.size) { state = 'off'; ui(); toastErr(); return; }
           if (!queued.length) { state = 'on'; ui(); }
         }
-        function toastErr() { ipcRenderer.send('translate:fallback'); }
+        function toastErr() { heonBridge.send('translate:fallback'); }
         function onMut(muts) {
           if (state === 'off') return;
           for (const m of muts) for (const a of m.addedNodes) queued.push(a);
@@ -2636,7 +2636,7 @@ const webFrame = {
         try {
           const under = document.elementsFromPoint(e.clientX, e.clientY);
           if (under.some((el) => el.tagName === 'VIDEO' || (el.tagName === 'IFRAME' && el.offsetWidth >= 240 && el.offsetHeight >= 135 && /player|embed|video|stream/i.test(el.src + el.id + el.className))))
-            ipcRenderer.send('popup:video-press');
+            heonBridge.send('popup:video-press');
         } catch (_) {}
       };
       return {
@@ -2653,7 +2653,7 @@ const webFrame = {
   // ---------- démarrage + mises à jour à chaud ----------
   const applyAll = () => modules.forEach((m) => m.apply(cfg));
   applyAll();
-  ipcRenderer.on('arco-addons:update', (_e, c) => {
+  heonBridge.on('arco-addons:update', (_e, c) => {
     cfg = Object.assign({}, cfg, c);
     applyAll();
   });

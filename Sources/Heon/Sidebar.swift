@@ -1,4 +1,4 @@
-// Héon — la sidebar (disposition de la version Electron) : boutons, adresse, favoris, espace (épinglés,
+// Héon — la sidebar : boutons, adresse, favoris, espace (épinglés,
 // dossiers, onglets du jour), lecteur, barre du bas (archive, téléchargements, espaces).
 import AppKit
 import SwiftUI
@@ -1406,7 +1406,7 @@ struct SwipeCatcher: NSViewRepresentable {
     }
 }
 
-/// Bouton Téléchargements : il « pulse » quand un téléchargement démarre (comme la version Electron).
+/// Bouton Téléchargements : il « pulse » quand un téléchargement démarre.
 struct DownloadsButton: View {
     @Environment(WindowModel.self) var model
     let theme: SpaceTheme

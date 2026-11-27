@@ -1,5 +1,5 @@
 // Héon — une fenêtre : sidebar (SwiftUI) + pages (AppKit, WKWebView) + surcouches.
-// Disposition reprise de la version Electron : fenêtre translucide teintée par l'espace, sidebar à gauche
+// Disposition : fenêtre translucide teintée par l'espace, sidebar à gauche
 // (boutons, adresse, favoris, onglets), la page en carte arrondie à droite.
 // Chaque fenêtre choisit son espace et son onglet ; l'état (espaces, onglets) est commun.
 import AppKit
@@ -507,7 +507,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
             for _ in 0..<n { if let id = Store.shared.reopen() { self?.select(id) } }
         }
     }
-    /// Après une fermeture (comme la version Electron) : l'onglet déjà ouvert utilisé le plus récemment
+    /// Après une fermeture : l'onglet déjà ouvert utilisé le plus récemment
     /// dans l'espace (ou les favoris) ; s'il n'y en a pas, aucun : page vide. Jamais un onglet en veille.
     /// Met des onglets de côté : ils quittent la sidebar (pages refermées) et restent dans « Mis de côté », rouvrables d'un clic.
     func stashMany(_ ids: [String]) {
@@ -575,7 +575,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         guard let w = window else { return }
         if !model.lockedPrivate, let f = JSONFile.readAny("window.json") as? [String: Any], let x = f["x"] as? Double, let y = f["y"] as? Double,
            let wd = f["width"] as? Double, let h = f["height"] as? Double, let screen = NSScreen.main {
-            // window.json (Electron) : origine en haut à gauche
+            // window.json : origine en haut à gauche
             w.setFrame(NSRect(x: x, y: screen.frame.maxY - y - h, width: wd, height: h), display: false)
             if !NSScreen.screens.contains(where: { $0.visibleFrame.intersects(w.frame) }) { w.center() }
         } else { w.center() }

@@ -1,5 +1,5 @@
 // Héon — modèle de données.
-// Même format JSON que la version Electron (userData/state.json dans ~/Library/Application Support/Arco) :
+// Format JSON de state.json (dans ~/Library/Application Support/Arco) :
 // tes espaces, onglets, dossiers et réglages sont repris tels quels, et restent lisibles par l'ancienne version.
 import Foundation
 
@@ -370,7 +370,7 @@ public struct BrowserState: Codable, Equatable {
         var c = e.container(keyedBy: K.self)
         try c.encode(version, forKey: .version); try c.encode(spaces, forKey: .spaces); try c.encode(favorites, forKey: .favorites)
         try c.encode(tabs, forKey: .tabs); try c.encode(activeSpaceId, forKey: .activeSpaceId)
-        // null explicite comme la version Electron
+        // null explicite (format de state.json)
         var nested = c.nestedContainer(keyedBy: AnyKey.self, forKey: .activeTabBySpace)
         for (k, v) in activeTabBySpace {
             if let v { try nested.encode(v, forKey: AnyKey(k)) } else { try nested.encodeNil(forKey: AnyKey(k)) }

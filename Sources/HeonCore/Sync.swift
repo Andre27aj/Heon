@@ -82,7 +82,7 @@ public enum SyncMerge {
     }
 }
 
-// ---------- raccourcis clavier (format des accélérateurs Electron : « Alt+CmdOrCtrl+R ») ----------
+// ---------- raccourcis clavier (format « Alt+CmdOrCtrl+R ») ----------
 public struct Accel: Equatable, Hashable {
     public var key: String      // caractère (minuscule) ou nom : Backspace, Up, F5…
     public var cmd = false, shift = false, alt = false, ctrl = false

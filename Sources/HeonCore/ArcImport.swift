@@ -1,5 +1,5 @@
 // Héon — import d'Arc (~/Library/Application Support/Arc/StorableSidebar.json) et des favoris
-// d'autres navigateurs. Même logique que la version Electron.
+// d'autres navigateurs.
 import Foundation
 
 public struct ImportNode: Equatable {

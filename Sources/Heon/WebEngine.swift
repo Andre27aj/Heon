@@ -188,7 +188,7 @@ final class WebEngine: NSObject {
     }
 
     /// Prépare un onglet en arrière-plan (survol, lancement), son coupé jusqu'à l'affichage : le clic l'affiche aussitôt.
-    /// Au plus 3 réveils par 5 s (survol rapide de la liste), comme la version Electron.
+    /// Au plus 3 réveils par 5 s (survol rapide de la liste).
     private var warmBudget = (n: 0, t: Date.distantPast)
     /// Pas ouvert dans le délai (`closeAfter`, en secondes) : la page préparée est refermée (l'onglet reste en veille).
     func warm(_ id: String, force: Bool = false, closeAfter: TimeInterval = 30) {
@@ -377,7 +377,7 @@ final class WebEngine: NSObject {
     }
 
     // ---------- pages internes ----------
-    /// Page d'erreur / de sécurité dans l'onglet (comme l'écran de la version Electron).
+    /// Page d'erreur / de sécurité dans l'onglet.
     /// `danger` : site signalé (rouge) ; le premier bouton est l'action principale.
     func showErrorPage(_ v: HeonWebView, title: String, message: String, actions: [(String, String)], url: URL?, icon: String = "🌙", danger: Bool = false) {
         let esc = { (t: String) in t.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;").replacingOccurrences(of: "'", with: "&#39;") }

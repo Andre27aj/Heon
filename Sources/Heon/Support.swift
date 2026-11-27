@@ -4,7 +4,7 @@ import CryptoKit
 import HeonCore
 
 enum Paths {
-    /// Même dossier que la version Electron (nom interne « Arco ») : les données sont reprises telles quelles.
+    /// Dossier des données (nom interne historique « Arco », gardé pour ne rien perdre).
     /// HEON_DATA_DIR permet de tester sur une copie.
     static let data: URL = {
         if let d = ProcessInfo.processInfo.environment["HEON_DATA_DIR"], !d.isEmpty { return URL(fileURLWithPath: d, isDirectory: true) }

@@ -786,7 +786,7 @@ struct PasswordEditor: View {
     }
 }
 
-/// Fichier CSV de mots de passe en clair : on propose de le supprimer (comme la version Electron).
+/// Fichier CSV de mots de passe en clair : on propose de le supprimer.
 enum PlainFile {
     static let applePasswords = URL(fileURLWithPath: "/System/Applications/Passwords.app")
     static func offerTrash(_ u: URL, lead: String, steps: [String]) {

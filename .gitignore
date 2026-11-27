@@ -1,12 +1,8 @@
 .build/
 .swiftpm/
-node_modules/
-dist
-dist/
 dist.noindex/
 dist-public/
 dist-public.noindex/
 .DS_Store
 *.log
 dist-test*/
-Vendor/

@@ -41,7 +41,7 @@ final class Store {
     @ObservationIgnored private let saveLater = Debouncer(0.6)
     @ObservationIgnored private let historyLater = Debouncer(3)
     @ObservationIgnored var onChange: [(BrowserState) -> Void] = []
-    /// Addons et réglages des pages (addons.json : même format que la version Electron).
+    /// Addons et réglages des pages (addons.json).
     var addons: AddonsConfig
 
     private init() {

@@ -1,5 +1,5 @@
 // Héon — mots de passe (passwords.json, même format qu'avant).
-// Chiffrement compatible avec la version Electron (« safeStorage » de Chromium) : clé « Arco Safe Storage »
+// Chiffrement au format « safeStorage » de Chromium (format historique des données de Héon) : clé « Arco Safe Storage »
 // du trousseau macOS, dérivée en AES-128 (PBKDF2-SHA1, sel « saltysalt », 1003 tours), préfixe « v10 ».
 // Les mots de passe déjà enregistrés restent donc lisibles. Une page ne reçoit un mot de passe que pour
 // sa propre origine, et seulement après un clic sur le compte.

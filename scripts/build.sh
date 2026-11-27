@@ -51,7 +51,7 @@ for l in fr en Base; do
   printf '"CFBundleDisplayName" = "Héon";\n"CFBundleName" = "Héon";\n' > "$APP/Contents/Resources/$l.lproj/InfoPlist.strings"
 done
 
-# canal de mise à jour (même format que la version Electron : les versions installées se mettent à jour)
+# canal de mise à jour (arco-build.json lu par les Héon installés)
 NOW=$(($(date +%s) * 1000))
 if [[ $PUBLIC == 1 ]]; then
   printf '{"builtAt":%s,"version":"%s","channel":"github","repo":"%s"}' "$NOW" "$VERSION" "$REPO" > "$APP/Contents/Resources/arco-build.json"

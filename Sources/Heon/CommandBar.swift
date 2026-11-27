@@ -15,7 +15,7 @@ struct CmdItem: Identifiable {
     var run: () -> Void
 }
 
-/// Barre de commande, comme la version Electron : trois modes (nouvel onglet ⌘T, onglet actuel ⌘L,
+/// Barre de commande : trois modes (nouvel onglet ⌘T, onglet actuel ⌘L,
 /// split view ⌃⇧=), mêmes résultats dans le même ordre (onglets, historique, archive, actions).
 struct CommandBar: View {
     @Environment(WindowModel.self) var model

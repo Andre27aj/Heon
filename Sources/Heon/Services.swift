@@ -1,4 +1,4 @@
-// Héon — services : import (Arc, Chrome & co, Safari), reprise des cookies de la version Electron,
+// Héon — services : import (Arc, Chrome & co, Safari), reprise des cookies d'un navigateur Chromium,
 // dossiers vivants, agenda en direct, synchro iCloud chiffrée, IA (facultative), mises à jour.
 import AppKit
 import WebKit
@@ -81,7 +81,7 @@ enum Importers {
         }
         let pw = importChromiumPasswords(prof.appendingPathComponent("Login Data"), key: key)
         Task {
-            let n = await Migration.importCookies(db: prof.appendingPathComponent("Cookies"), into: .default(), storage: key)
+            let n = await CookieImport.importCookies(db: prof.appendingPathComponent("Cookies"), into: .default(), storage: key)
             await MainActor.run { alert(T("Import de {0} terminé", name), T("{0} mots de passe, {1} connexions reprises.", pw, n)) }
         }
     }
@@ -184,34 +184,8 @@ enum Importers {
     }
 }
 
-// MARK: - Passage de la version Electron à la version native (une seule fois)
-// Les espaces, onglets, mots de passe, historique sont dans les mêmes fichiers. Les cookies de Chromium
-// sont repris dans WebKit : tu restes connecté à tes sites.
-enum Migration {
-    static func runIfNeeded() {
-        let marker = Paths.file("native-migrated.json")
-        guard !FileManager.default.fileExists(atPath: marker.path) else { return }
-        JSONFile.writeAny(["at": nowMs(), "version": appVersion()], "native-migrated.json")
-        let cookies = Paths.file("Cookies")
-        guard FileManager.default.fileExists(atPath: cookies.path) else { return }
-        Task.detached(priority: .utility) {
-            var n = await importCookies(db: cookies, into: Profiles.dataStore)
-            for sp in Store.shared.state.spaces where sp.isolated {
-                let db = Paths.file("Partitions/space-\(sp.id)/Cookies")
-                if FileManager.default.fileExists(atPath: db.path) {
-                    n += await importCookies(db: db, into: await MainActor.run { WKWebsiteDataStore(forIdentifier: stableUUID("heon-space-" + sp.id)) })
-                }
-            }
-            let total = n
-            await MainActor.run {
-                if total > 0 {
-                    AppDelegate.shared.focused?.model.toast = T("Bienvenue dans la version native : {0} connexions reprises", total)
-                    AppDelegate.shared.clearToastLater(4)
-                }
-            }
-        }
-    }
-
+// MARK: - Cookies d'un navigateur Chromium (Chrome, Brave, Edge, Arc…) repris dans WebKit : tu restes connecté
+enum CookieImport {
     static func importCookies(db: URL, into store: WKWebsiteDataStore, storage: SafeStorage = .shared) async -> Int {
         let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("heon-cookies-\(UUID().uuidString).db")
         guard (try? FileManager.default.copyItem(at: db, to: tmp)) != nil else { return 0 }
@@ -969,7 +943,7 @@ enum LocalAI {
     }
 }
 
-// MARK: - Mises à jour (même format qu'avant : la version Electron installée se met à jour vers celle-ci)
+// MARK: - Mises à jour (arco-build.json + archive signée Ed25519)
 // Canal « github » : release publique, .zip signé Ed25519 (clé privée jamais publiée), signature de code vérifiée.
 // Canal « local » : ta copie suit le dossier du projet (dist.noindex/mac-arm64/Heon.app), même certificat exigé.
 @Observable

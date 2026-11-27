@@ -1,11 +1,9 @@
 # Héon
 
 Un navigateur à la Arc, pour quand Arc ferme (22 décembre 2026). **Natif macOS : Swift + WebKit**, sans dépendance.
-L'app pèse ~6 Mo (contre ~250 Mo pour l'ancienne version Electron), démarre instantanément et consomme bien moins de mémoire.
+L'app pèse ~6 Mo, démarre instantanément et consomme peu de mémoire.
 
-> La version Electron (0.1 → 0.4.2) reste dans l'historique git : tag `electron-final`.
-> Les données sont les mêmes (`~/Library/Application Support/Arco` : `state.json`, `history.json`, `passwords.json`…) :
-> passer de l'une à l'autre ne perd rien. Les cookies de Chromium sont repris dans WebKit au premier lancement (tu restes connecté).
+> Données : `~/Library/Application Support/Arco` (`state.json`, `history.json`, `passwords.json`…).
 
 ## Lancer / compiler
 
@@ -88,6 +86,6 @@ Deux dépôts : **Heon** (privé, ce code) et **heon-versions** (public : instal
 npm run release -- 1.0.1 "Notes…"
 ```
 
-`scripts/release.js` : version ↑ → `swift test` → `scripts/build.sh --public` (signature anonyme : ni identité ni e-mail, chemins du Mac retirés du binaire) → vérifie que l'app démarre (sur un dossier de données vide) → `.zip` signé Ed25519 avec `~/.config/heon/release-key.pem` (**à garder, jamais sur GitHub**) + `Heon-arm64.dmg` → release sur heon-versions → commit + tag poussés ici → recompile ta copie (`dist.noindex/`).
+`scripts/release.js` : version ↑ → `swift test` → test ciblé (`HEON_TEST=<nom>`, ex. `pip` ; `all` = tout) → `scripts/build.sh --public` (signature anonyme : ni identité ni e-mail, chemins du Mac retirés du binaire) → vérifie que l'app démarre (sur un dossier de données vide) → `.zip` signé Ed25519 avec `~/.config/heon/release-key.pem` (**à garder, jamais sur GitHub**) + `Heon-arm64.dmg` → release sur heon-versions → commit + tag poussés ici → recompile ta copie (`dist.noindex/`).
 
-Les Héon installés (y compris les anciennes versions Electron) lisent `Contents/Resources/arco-build.json`, vérifient la signature Ed25519 et la signature de code, puis proposent « Redémarrer ».
+Les Héon installés lisent `Contents/Resources/arco-build.json`, vérifient la signature Ed25519 et la signature de code, puis proposent « Redémarrer ».
