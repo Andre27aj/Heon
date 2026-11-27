@@ -6,3 +6,4 @@ dist-public.noindex/
 .DS_Store
 *.log
 dist-test*/
+dist
