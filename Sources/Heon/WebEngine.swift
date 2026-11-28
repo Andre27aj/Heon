@@ -150,12 +150,44 @@ final class WebEngine: NSObject {
         ucc.addUserScript(WKUserScript(source: cfg, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: world))
         ucc.addUserScript(WKUserScript(source: pageScript, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: world))
         ucc.addUserScript(WKUserScript(source: Self.mediaSessionHook, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .page))
+        ucc.addUserScript(WKUserScript(source: Self.fullscreenHolder, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .page))
         // notifications des sites (jamais en navigation privée)
         if !privateMode {
             ucc.addUserScript(WKUserScript(source: SiteNotifications.shim(granted: SiteNotifications.grantedOrigins, denied: SiteNotifications.deniedOrigins),
                                            injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .page))
         }
     }
+
+    // Plein écran d'une <video> posée dans un lecteur de même taille (sous-titres, boutons par-dessus) : c'est le lecteur
+    // entier qui passe en plein écran. Sinon WebKit montre la vidéo seule (plein écran natif) et les sous-titres dessinés
+    // par le site disparaissent (ex. cinejoy.pk). Une vidéo seule sur une page garde le plein écran natif.
+    static let fullscreenHolder = """
+    (() => { try {
+      if (window.__heonFS) return; Object.defineProperty(window, '__heonFS', { value: true });
+      const near = (a, b) => Math.abs(a.left - b.left) < 8 && Math.abs(a.top - b.top) < 8 && Math.abs(a.width - b.width) < 16 && Math.abs(a.height - b.height) < 16;
+      const holder = (v) => {
+        const r = v.getBoundingClientRect(); if (r.width < 200 || r.height < 112) return null;
+        let best = null;
+        for (let p = v.parentElement; p && p !== document.body && p !== document.documentElement; p = p.parentElement) {
+          if (!near(p.getBoundingClientRect(), r)) break;
+          if ([...p.children].some((c) => c !== v && !c.contains(v))) best = p;
+        }
+        return best;
+      };
+      const E = Element.prototype, rq = E.requestFullscreen, wrq = E.webkitRequestFullscreen;
+      const route = (real) => function (...a) {
+        const h = this instanceof HTMLVideoElement ? holder(this) : null;
+        return (h ? (rq || wrq) : real).apply(h || this, a);
+      };
+      if (rq) E.requestFullscreen = route(rq);
+      if (wrq) E.webkitRequestFullscreen = route(wrq);
+      const V = HTMLVideoElement.prototype, enter = V.webkitEnterFullscreen;
+      if (enter && rq) {
+        const f = function () { const h = holder(this); if (!h) return enter.call(this); rq.call(h).catch(() => enter.call(this)); };
+        V.webkitEnterFullscreen = f; V.webkitEnterFullScreen = f;
+      }
+    } catch (_) {} })();
+    """
 
     // Lecteur de la sidebar : on garde les commandes déclarées par le site (Media Session)
     static let mediaSessionHook = """

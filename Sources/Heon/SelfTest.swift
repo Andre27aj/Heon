@@ -286,6 +286,70 @@ enum SelfTest {
         c.close(v.tabId)
     }
 
+    /// Plein écran d'une vidéo dans un lecteur avec sous-titres maison : le lecteur entier passe en plein écran (sous-titres gardés) ;
+    /// une vidéo seule garde le plein écran de la vidéo.
+    private static func fullscreenSubsProbe(_ c: BrowserWindowController) async {
+        NSApp.activate(ignoringOtherApps: true); c.window?.makeKeyAndOrderFront(nil)
+        c.open("about:blank"); await wait(0.5)
+        guard let v = c.activeWebView else { return }
+        let vid = "const cv = document.createElement('canvas'); cv.width = 640; cv.height = 360; const x = cv.getContext('2d'); setInterval(() => { x.fillStyle = '#' + Math.floor(Math.random() * 999); x.fillRect(0, 0, 640, 360) }, 50);"
+        v.loadHTMLString("<title>lecteur</title><div id=p style='position:relative;width:640px;height:360px'><video id=v style='width:100%;height:100%' muted></video><div id=sub style='position:absolute;bottom:20px;left:0;right:0;text-align:center;color:#fff'>Sous-titre</div></div><video id=seule style='width:320px;height:180px' muted></video><script>\(vid) document.getElementById('v').srcObject = cv.captureStream(20); document.getElementById('seule').srcObject = cv.captureStream(20);</script>", baseURL: URL(string: "https://lecteur.test/"))
+        await wait(1.5)
+        let fs = { (id: String) async -> (String, Bool) in
+            NSApp.activate(ignoringOtherApps: true); c.window?.makeKeyAndOrderFront(nil); await wait(0.5)
+            let err = (try? await v.callAsyncJavaScript("return await document.getElementById(id).requestFullscreen().then(() => 'ok', e => String(e))", arguments: ["id": id], in: nil, contentWorld: .page)) as? String ?? "?"
+            await wait(3)
+            let el = (try? await v.evaluateJavaScript("document.fullscreenElement ? document.fullscreenElement.id : 'aucun'", in: nil, contentWorld: .page)) as? String ?? "?"
+            let sub = (try? await v.evaluateJavaScript("!!document.fullscreenElement && document.fullscreenElement.contains(document.getElementById('sub'))", in: nil, contentWorld: .page)) as? Bool ?? false
+            if el == "aucun" { Log.w("plein écran \(id) : \(err)") }
+            _ = try? await v.callAsyncJavaScript("await document.exitFullscreen().catch(e => 0)", arguments: [:], in: nil, contentWorld: .page)
+            for _ in 0..<12 where v.fullscreenState != .notInFullscreen { await wait(0.5) }
+            await wait(1.5)
+            return (el, sub)
+        }
+        let (el2, _) = await fs("seule")
+        let (el1, subIn) = await fs("v")
+        if el1 == "aucun" && el2 == "aucun" { soft(false, "plein écran : non testé (la fenêtre de test n’a pas pu passer en plein écran)") }
+        else { check(el1 == "p" && subIn && el2 == "seule", "plein écran : le lecteur entier (sous-titres gardés), vidéo seule inchangée", "lecteur=\(el1) sous-titres=\(subIn) vidéo seule=\(el2)") }
+        c.close(v.tabId)
+    }
+
+    /// Diagnostic plein écran (HEON_PROBE_URL) : iframes du lecteur, lecteur utilisé, sous-titres, puis clic sur « plein écran ».
+    private static func fullscreenProbe(_ c: BrowserWindowController) async {
+        let u = ProcessInfo.processInfo.environment["HEON_PROBE_URL"] ?? "https://cinejoy.pk/watch/movie/550"
+        NSApp.activate(ignoringOtherApps: true); c.window?.makeKeyAndOrderFront(nil)
+        c.open(u); await wait(14)
+        guard let v = c.activeWebView else { return }
+        let top = (try? await v.evaluateJavaScript("JSON.stringify([...document.querySelectorAll('iframe')].map(f => ({src: (f.src||'').slice(0,90), allow: f.getAttribute('allow'), afs: f.hasAttribute('allowfullscreen'), w: f.offsetWidth, h: f.offsetHeight})))", in: nil, contentWorld: .page)) as? String ?? "-"
+        Log.w("FS iframes : \(top)")
+        let info = """
+        JSON.stringify({ host: location.host, fsEnabled: document.fullscreenEnabled, wk: !!document.webkitFullscreenEnabled,
+          libs: ['jwplayer','videojs','Plyr','Hls','Artplayer','Clappr','DPlayer','fluidPlayer','shaka'].filter(k => !!window[k]),
+          videos: [...document.querySelectorAll('video')].map(v => ({ w: v.offsetWidth, tracks: v.textTracks.length, trackEls: v.querySelectorAll('track').length, cls: (v.className||'').slice(0,60) })),
+          subEls: [...document.querySelectorAll('[class*=subtitle i],[class*=caption i],[class*=cue i]')].slice(0,5).map(e => e.tagName + '.' + (e.className||'').toString().slice(0,50)),
+          fsBtns: [...document.querySelectorAll('[class*=fullscreen i],[aria-label*=full i],[title*=full i]')].slice(0,4).map(e => e.tagName + '.' + (e.className||'').toString().slice(0,50)) })
+        """
+        for f in v.frames {
+            let r = (try? await v.evaluateJavaScript(info, in: f, contentWorld: .page)) as? String ?? "-"
+            if r.contains("\"videos\":[{") || r.contains("libs\":[\"") { Log.w("FS frame \(f.securityOrigin.host) : \(r)") }
+        }
+        // clic sur le bouton plein écran du lecteur (dans la frame qui a une vidéo)
+        let click = """
+        (() => { const b = document.querySelector('[class*=fullscreen i],[aria-label*=full i],[title*=full i]'); if (!b) return 'pas de bouton';
+          b.click(); return 'clic ' + b.tagName + '.' + (b.className||'').toString().slice(0,40) })()
+        """
+        for f in v.frames {
+            let has = (try? await v.evaluateJavaScript("document.querySelectorAll('video').length", in: f, contentWorld: .page)) as? Int ?? 0
+            guard has > 0 else { continue }
+            _ = try? await v.evaluateJavaScript("(() => { const x = document.querySelector('video'); x.muted = true; return x.play() && 1 })()", in: f, contentWorld: .page)
+            await wait(4)
+            let r = (try? await v.evaluateJavaScript(click, in: f, contentWorld: .page)) as? String ?? "-"
+            await wait(3)
+            let st = (try? await v.evaluateJavaScript("JSON.stringify({ fsEl: document.fullscreenElement ? document.fullscreenElement.tagName + '.' + (document.fullscreenElement.className||'').toString().slice(0,40) : null, wkFsEl: document.webkitFullscreenElement ? document.webkitFullscreenElement.tagName : null, videoNative: [...document.querySelectorAll('video')].map(x => x.webkitDisplayingFullscreen || x.webkitPresentationMode) })", in: f, contentWorld: .page)) as? String ?? "-"
+            Log.w("FS après clic (\(f.securityOrigin.host)) : \(r) → \(st) ; état fenêtre WebKit=\(v.fullscreenState.rawValue)")
+        }
+    }
+
     private static func run() async {
         let a = AppDelegate.shared!, s = Store.shared, e = WebEngine.shared
         let c = a.main
@@ -297,6 +361,8 @@ enum SelfTest {
         case "duck": await duckProbe(c); return
         case "escape": await escapeProbe(c); return
         case "media": await mediaProbe(c); return
+        case "fullscreen": await fullscreenProbe(c); return
+        case "fullscreen-subs": await fullscreenSubsProbe(c); return
         case "battery": await batteryProbe(c); return
         case "music": await musicProbe(c); return
         case "agent": await agentProbe(c); return
