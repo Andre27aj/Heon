@@ -189,6 +189,8 @@ const pageFrame = {
 
   // =====================================================================
   // 1. Vitesse vidéo : pastille sur les vidéos + raccourcis S / D / R
+  //    (pas de flou d'arrière-plan sur ce qui se pose sur une vidéo : dans WebKit, backdrop-filter au-dessus d'une vidéo
+  //     la fait clignoter / passer au noir, surtout quand la pastille apparaît ou disparaît)
   // =====================================================================
   modules.push(
     (() => {
@@ -255,8 +257,7 @@ const pageFrame = {
         root.append(
           styleTag(`
           :host{all:initial}
-          .pill{display:flex;align-items:center;gap:2px;padding:3px;border-radius:999px;background:rgba(18,18,22,.78);
-            -webkit-backdrop-filter:blur(12px) saturate(1.4);backdrop-filter:blur(12px) saturate(1.4);
+          .pill{display:flex;align-items:center;gap:2px;padding:3px;border-radius:999px;background:rgba(18,18,22,.9);
             box-shadow:0 4px 18px rgba(0,0,0,.35),inset 0 0 0 1px rgba(255,255,255,.1);
             font:600 12px/1 -apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;color:#fff;
             opacity:0;transform:translateY(-3px);transition:opacity .16s ease,transform .16s ease;user-select:none}
@@ -483,8 +484,7 @@ const pageFrame = {
 
       /* en-tête compact et collant */
       .site-header { position: sticky !important; top: 0; z-index: 1000; box-shadow: 0 1px 0 var(--va-line); }
-      .site-header .main-navigation, .site-header .c-header__top { background: rgba(14,15,19,.86) !important;
-        -webkit-backdrop-filter: blur(14px) saturate(1.3); backdrop-filter: blur(14px) saturate(1.3); }
+      .site-header .main-navigation, .site-header .c-header__top { background: rgba(14,15,19,.97) !important; }
       .main-navigation { padding: 0 !important; }
       .main-navigation .main-navigation_wrap { padding: 12px 0 !important; }
       .site-header *, .site-content *, .c-sub-header-nav, .site-footer { border-color: var(--va-line) !important; }
@@ -1375,7 +1375,7 @@ const pageFrame = {
         const CSS = `
           .heon-sb-toast { position: absolute; left: 12px; bottom: 64px; z-index: 70; display: flex; gap: 10px; align-items: center;
             padding: 8px 12px; border-radius: 10px; background: rgba(20,20,24,.86); color: #fff; font: 500 13px/1.2 -apple-system, system-ui, sans-serif;
-            -webkit-backdrop-filter: blur(10px); transition: opacity .3s; }
+            transition: opacity .3s; }
           .heon-sb-toast button { all: unset; cursor: pointer; padding: 4px 9px; border-radius: 7px; background: rgba(255,255,255,.16); font-weight: 600; }
           .heon-sb-bar { position: absolute; inset: 0; pointer-events: none; z-index: 40; }
           .heon-sb-bar i { position: absolute; top: 0; bottom: 0; background: #00d400; opacity: .85; }
@@ -1922,7 +1922,7 @@ const pageFrame = {
           .heon-dmov-bar { position: absolute; top: 10px; right: 10px; display: flex; gap: 6px; opacity: 0; transition: opacity .2s; }
           .heon-dmov:hover .heon-dmov-bar, .heon-dmov.err .heon-dmov-bar { opacity: 1; }
           .heon-dmov-bar a, .heon-dmov-bar button { font: 500 12px/1 -apple-system, system-ui, sans-serif; color: #fff; cursor: pointer;
-            background: rgba(30,30,34,.78); -webkit-backdrop-filter: blur(10px); border: 1px solid rgba(255,255,255,.14);
+            background: rgba(30,30,34,.9); border: 1px solid rgba(255,255,255,.14);
             border-radius: 999px; padding: 7px 11px; text-decoration: none; }
           .heon-dmov-bar a:hover, .heon-dmov-bar button:hover { background: rgba(60,60,68,.9); }
           .heon-dmov-msg { position: absolute; color: #ddd; font: 500 14px/1.4 -apple-system, system-ui, sans-serif; text-align: center; padding: 20px; }
@@ -2272,8 +2272,8 @@ const pageFrame = {
       let on = false, host = null, btn = null, target = null, hideT = 0;
       const css = `:host { all: initial; }
         button { position: fixed; z-index: 2147483646; display: flex; align-items: center; gap: 6px; border: 0; border-radius: 9px;
-          padding: 6px 10px; background: rgba(20,16,30,.78); color: #fff; font: 12px -apple-system, sans-serif; cursor: pointer;
-          backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); opacity: 0; transition: opacity .15s; }
+          padding: 6px 10px; background: rgba(20,16,30,.9); color: #fff; font: 12px -apple-system, sans-serif; cursor: pointer;
+          opacity: 0; transition: opacity .15s; }
         button.show { opacity: 1; } button:hover { background: rgba(139,124,246,.92); }
         svg { width: 15px; height: 15px; }`;
       const ensure = () => {
