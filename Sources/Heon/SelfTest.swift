@@ -286,6 +286,25 @@ enum SelfTest {
         c.close(v.tabId)
     }
 
+    /// Sidebar masquée : elle sort en glissant et en fondu, garde son fond pendant qu'elle se rétracte, puis disparaît hors champ.
+    private static func peekProbe(_ c: BrowserWindowController) async {
+        let s = Store.shared
+        let keep = s.state.settings.sidebarVisible
+        s.mutate { $0.settings.sidebarVisible = false }
+        c.layout(); await wait(0.4)
+        let hidden = c.testSidebarFrame.maxX <= 0 && c.testSidebarLook.alpha < 0.01
+        c.setPeek(true); await wait(0.6)
+        let out = c.testSidebarFrame.minX == 0 && c.testSidebarLook.alpha > 0.99 && c.testSidebarLook.hasBackground
+        c.setPeek(false); await wait(0.08)
+        let midClosing = c.testSidebarLook.hasBackground && c.peekClosing
+        await wait(0.6)
+        let back = c.testSidebarFrame.maxX <= 0 && c.testSidebarLook.alpha < 0.01 && !c.testSidebarLook.hasBackground && !c.peekClosing
+        s.mutate { $0.settings.sidebarVisible = keep }
+        c.layout()
+        check(hidden && out && midClosing && back, "sidebar masquée : sort en douceur, garde son fond en se rétractant, puis disparaît",
+              "cachée=\(hidden) sortie=\(out) fond pendant la rentrée=\(midClosing) rentrée=\(back) cadre=\(c.testSidebarFrame)")
+    }
+
     /// Plein écran d'une vidéo dans un lecteur avec sous-titres maison : le lecteur entier passe en plein écran (sous-titres gardés) ;
     /// une vidéo seule garde le plein écran de la vidéo.
     private static func fullscreenSubsProbe(_ c: BrowserWindowController) async {
@@ -363,6 +382,21 @@ enum SelfTest {
         case "media": await mediaProbe(c); return
         case "fullscreen": await fullscreenProbe(c); return
         case "fullscreen-subs": await fullscreenSubsProbe(c); return
+        case "peek": await peekProbe(c); return
+        case "flicker":
+            // banc d'essai clignotements : une vidéo plein cadre pendant 16 s, fenêtre en grand (l'écran est enregistré à côté)
+            NSApp.activate(ignoringOtherApps: true)
+            if let w = c.window, let sc = w.screen ?? NSScreen.main { w.setFrame(sc.visibleFrame, display: true) }
+            c.window?.makeKeyAndOrderFront(nil)
+            c.open(ProcessInfo.processInfo.environment["HEON_PROBE_URL"] ?? "about:blank")
+            await wait(2)
+            for _ in 0..<5 {
+                let r = (try? await c.activeWebView?.callAsyncJavaScript("const v = document.querySelector('video'); if (!v) return 'pas de vidéo'; v.muted = true; await v.play().catch(e => 0); return v.paused ? 'pause' : 'lecture'", arguments: [:], in: nil, contentWorld: .page)) as? String ?? "?"
+                Log.w("flicker : \(r)")
+                if r == "lecture" { break }
+                await wait(1)
+            }
+            await wait(14); return
         case "battery": await batteryProbe(c); return
         case "music": await musicProbe(c); return
         case "agent": await agentProbe(c); return

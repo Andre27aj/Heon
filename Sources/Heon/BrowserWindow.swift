@@ -87,6 +87,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     /// Auto-test : cadres des pages et de la sidebar.
     var testPanes: [String: PaneView] { panes }
     var testSidebarFrame: NSRect { sidebarHost.frame }
+    var testSidebarLook: (alpha: CGFloat, hasBackground: Bool) { (sidebarHost.alphaValue, sidebarHost.layer?.backgroundColor != nil) }
     let glow = GlowView()
     private var shown: [String] = []
     func isShowing(_ id: String) -> Bool { shown.contains(id) }
@@ -215,34 +216,55 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         let lead = sidebarVisible && !right ? sw : g, trail = sidebarVisible && right ? sw : g
         let card = NSRect(x: lead, y: g, width: max(100, b.width - lead - trail), height: b.height - g * 2)
         // sidebar : dans la fenêtre, ou flottante au bord quand elle est masquée
-        let floating = !sidebarVisible && model.sidebarPeek && !model.fullscreen
-        let shownSB = sidebarVisible || floating
+        // pendant qu'elle se rétracte, la sidebar flottante garde son fond et son ombre (sinon elle devient transparente en glissant)
+        let floating = !sidebarVisible && (model.sidebarPeek || peekClosing) && !model.fullscreen
+        let shownSB = sidebarVisible || (floating && model.sidebarPeek)
         let sbFrame = NSRect(x: right ? (shownSB ? b.width - sw : b.width + 12) : (shownSB ? 0 : -sw - 12), y: 0, width: sw, height: b.height)
         sidebarHost.wantsLayer = true
+        let keepStyle = !animated && Date() < peekAnimatingUntil && peekClosing
+        if !keepStyle {
         sidebarHost.layer?.cornerRadius = floating ? 12 : 0
         sidebarHost.layer?.maskedCorners = right ? [.layerMinXMinYCorner, .layerMinXMaxYCorner] : [.layerMaxXMinYCorner, .layerMaxXMaxYCorner]
         sidebarHost.shadow = floating ? { let s = NSShadow(); s.shadowBlurRadius = 30; s.shadowColor = NSColor.black.withAlphaComponent(0.28); return s }() : nil
         sidebarHost.layer?.backgroundColor = floating ? NSColor(hex: space?.shownColor ?? "#B9A9F0").withAlphaComponent(0.97).cgColor : nil
+        }
         for v in [emptyHost!, crashHost!] { v.layer?.cornerRadius = model.fullscreen ? 0 : UI.corner }
+        // une sortie / rentrée de la sidebar masquée est en cours : une mise en page sans animation (déclenchée par le
+        // changement d'état) ne doit pas la placer d'un coup à l'arrivée — c'était l'à-coup
+        let peekAnimating = !animated && Date() < peekAnimatingUntil
         let apply = {
             self.webHost.frame = card
             self.emptyHost.frame = card
             self.crashHost.frame = card
-            self.sidebarHost.frame = sbFrame
+            if !peekAnimating { self.sidebarHost.frame = sbFrame }
             self.glow.frame = card.insetBy(dx: -6, dy: -6)
         }
+        // sidebar masquée : elle glisse en apparaissant en fondu (et disparaît en fondu en repartant)
+        let sbAlpha: CGFloat = sidebarVisible || model.sidebarPeek || model.fullscreen ? 1 : 0
         if animated && !UI.reduceMotion {
-            NSAnimationContext.runAnimationGroup { ctx in
-                ctx.duration = 0.28
-                ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.8, 0.2, 1)
+            let peeking = floating
+            NSAnimationContext.runAnimationGroup({ ctx in
+                // courbe douce au départ comme à l'arrivée ; la sortie au bord est un peu plus lente que la rentrée
+                ctx.duration = peeking ? (self.model.sidebarPeek ? 0.34 : 0.26) : 0.28
+                ctx.timingFunction = peeking ? CAMediaTimingFunction(controlPoints: 0.25, 0.75, 0.3, 1) : CAMediaTimingFunction(controlPoints: 0.2, 0.8, 0.2, 1)
                 ctx.allowsImplicitAnimation = true
                 self.webHost.animator().frame = card
                 self.emptyHost.animator().frame = card
                 self.crashHost.animator().frame = card
                 self.sidebarHost.animator().frame = sbFrame
+                self.sidebarHost.animator().alphaValue = sbAlpha
                 self.glow.animator().frame = card.insetBy(dx: -6, dy: -6)
+            }, completionHandler: {
+                // fin de la rétraction : la sidebar reprend son style normal (sans fond ni ombre), hors de l'écran
+                if self.peekClosing && !self.model.sidebarPeek { self.peekClosing = false; self.layout() }
+            })
+        } else {
+            apply()
+            if !peekAnimating {
+                sidebarHost.alphaValue = sbAlpha
+                if peekClosing && !model.sidebarPeek { peekClosing = false; DispatchQueue.main.async { self.layout() } }
             }
-        } else { apply() }
+        }
         // poignée du bord de la sidebar (dans la marge entre la sidebar et la page)
         let showSB = sidebarVisible && !model.fullscreen
         sidebarHandle.isHidden = !showSB
@@ -330,13 +352,31 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
             guard !self.sidebarVisible, !self.model.fullscreen else { return e }
             // distance au bord où se trouve la sidebar (gauche, ou droite si elle y est placée)
             let x = self.sidebarRight ? w.frame.width - e.locationInWindow.x : e.locationInWindow.x
-            if !self.model.sidebarPeek && x <= 6 { self.setPeek(true) }
-            else if self.model.sidebarPeek && x > self.sidebarWidth + 24 && self.model.overlay == .none { self.setPeek(false) }
+            if !self.model.sidebarPeek && x <= 6 {
+                // un court arrêt au bord (60 ms) : un passage rapide de la souris ne fait pas sortir la sidebar
+                guard self.peekTimer == nil else { return e }
+                let t = DispatchWorkItem { [weak self] in
+                    guard let self, let w = self.window else { return }
+                    self.peekTimer = nil
+                    let p = w.mouseLocationOutsideOfEventStream
+                    let px = self.sidebarRight ? w.frame.width - p.x : p.x
+                    if px <= 8 && p.y >= 0 && p.y <= w.frame.height { self.setPeek(true) }
+                }
+                self.peekTimer = t
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.06, execute: t)
+            } else if x > 8, let t = self.peekTimer { t.cancel(); self.peekTimer = nil }
+            if self.model.sidebarPeek && x > self.sidebarWidth + 24 && self.model.overlay == .none { self.setPeek(false) }
             return e
         }
     }
+    private var peekTimer: DispatchWorkItem?
+    private var peekAnimatingUntil = Date.distantPast
+    /// la sidebar flottante est en train de se rétracter (elle garde fond et ombre jusqu'à la fin)
+    private(set) var peekClosing = false
     func setPeek(_ on: Bool) {
         guard model.sidebarPeek != on else { return }
+        if !on { peekClosing = true }
+        peekAnimatingUntil = Date().addingTimeInterval(0.4)
         model.sidebarPeek = on
         layout(animated: true)
     }
