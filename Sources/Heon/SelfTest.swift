@@ -293,12 +293,15 @@ enum SelfTest {
         s.mutate { $0.settings.sidebarVisible = false }
         c.layout(); await wait(0.4)
         let hidden = c.testSidebarFrame.maxX <= 0 && c.testSidebarLook.alpha < 0.01
-        c.setPeek(true); await wait(0.6)
-        let out = c.testSidebarFrame.minX == 0 && c.testSidebarLook.alpha > 0.99 && c.testSidebarLook.hasBackground
-        c.setPeek(false); await wait(0.08)
+        c.setPeek(true)
+        // l'animation peut finir plus tard si la machine est chargée (publication en cours) : on attend qu'elle soit au bout
+        var out = false
+        for _ in 0..<15 { await wait(0.1); out = c.testSidebarFrame.minX == 0 && c.testSidebarLook.alpha > 0.99 && c.testSidebarLook.hasBackground; if out { break } }
+        if !out { Log.w("peek sortie : cadre=\(c.testSidebarFrame) alpha=\(c.testSidebarLook.alpha) fond=\(c.testSidebarLook.hasBackground) peek=\(c.model.sidebarPeek) clé=\(c.window?.isKeyWindow ?? false)") }
+        c.setPeek(false); await wait(0.05)
         let midClosing = c.testSidebarLook.hasBackground && c.peekClosing
-        await wait(0.6)
-        let back = c.testSidebarFrame.maxX <= 0 && c.testSidebarLook.alpha < 0.01 && !c.testSidebarLook.hasBackground && !c.peekClosing
+        var back = false
+        for _ in 0..<15 { await wait(0.1); back = c.testSidebarFrame.maxX <= 0 && c.testSidebarLook.alpha < 0.01 && !c.testSidebarLook.hasBackground && !c.peekClosing; if back { break } }
         s.mutate { $0.settings.sidebarVisible = keep }
         c.layout()
         check(hidden && out && midClosing && back, "sidebar masquée : sort en douceur, garde son fond en se rétractant, puis disparaît",
