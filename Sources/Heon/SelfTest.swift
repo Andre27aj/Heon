@@ -298,7 +298,8 @@ enum SelfTest {
         var out = false
         for _ in 0..<15 { await wait(0.1); out = c.testSidebarFrame.minX == 0 && c.testSidebarLook.alpha > 0.99 && c.testSidebarLook.hasBackground; if out { break } }
         if !out { Log.w("peek sortie : cadre=\(c.testSidebarFrame) alpha=\(c.testSidebarLook.alpha) fond=\(c.testSidebarLook.hasBackground) peek=\(c.model.sidebarPeek) clé=\(c.window?.isKeyWindow ?? false)") }
-        c.setPeek(false); await wait(0.05)
+        // souris qui ressort vite du bord : la rentrée commence avant la fin de l'animation de sortie
+        c.setPeek(false); c.setPeek(true); await wait(0.1); c.setPeek(false); await wait(0.05)
         let midClosing = c.testSidebarLook.hasBackground && c.peekClosing
         var back = false
         for _ in 0..<15 { await wait(0.1); back = c.testSidebarFrame.maxX <= 0 && c.testSidebarLook.alpha < 0.01 && !c.testSidebarLook.hasBackground && !c.peekClosing; if back { break } }

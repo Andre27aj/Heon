@@ -243,6 +243,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         let sbAlpha: CGFloat = sidebarVisible || model.sidebarPeek || model.fullscreen ? 1 : 0
         if animated && !UI.reduceMotion {
             let peeking = floating
+            let gen = peekGen   // la fin d'une animation ne concerne que le mouvement qui l'a lancée
             NSAnimationContext.runAnimationGroup({ ctx in
                 // courbe douce au départ comme à l'arrivée ; la sortie au bord est un peu plus lente que la rentrée
                 ctx.duration = peeking ? (self.model.sidebarPeek ? 0.34 : 0.26) : 0.28
@@ -256,7 +257,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
                 self.glow.animator().frame = card.insetBy(dx: -6, dy: -6)
             }, completionHandler: {
                 // fin de la rétraction : la sidebar reprend son style normal (sans fond ni ombre), hors de l'écran
-                if self.peekClosing && !self.model.sidebarPeek { self.peekClosing = false; self.layout() }
+                if gen == self.peekGen && self.peekClosing && !self.model.sidebarPeek { self.peekClosing = false; self.layout() }
             })
         } else {
             apply()
@@ -371,11 +372,13 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     }
     private var peekTimer: DispatchWorkItem?
     private var peekAnimatingUntil = Date.distantPast
+    private var peekGen = 0
     /// la sidebar flottante est en train de se rétracter (elle garde fond et ombre jusqu'à la fin)
     private(set) var peekClosing = false
     func setPeek(_ on: Bool) {
         guard model.sidebarPeek != on else { return }
         if !on { peekClosing = true }
+        peekGen += 1
         peekAnimatingUntil = Date().addingTimeInterval(0.4)
         model.sidebarPeek = on
         layout(animated: true)
