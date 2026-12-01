@@ -26,6 +26,7 @@ enum SelfTest {
 
     static func runIfAsked() {
         guard enabled else { return }
+        Log.w("PERF ready \(Date().timeIntervalSince1970)")
         Task { @MainActor in
             await wait(2)
             await run()
@@ -286,6 +287,26 @@ enum SelfTest {
         c.close(v.tabId)
     }
 
+    /// Banc de mesure : vidéo qui joue 20 s (processeur / mémoire relevés à côté), puis page à 20 iframes chargée 3 fois.
+    private static func perfProbe(_ c: BrowserWindowController) async {
+        let base = ProcessInfo.processInfo.environment["HEON_PROBE_URL"] ?? "http://127.0.0.1:8765/"
+        NSApp.activate(ignoringOtherApps: true); c.window?.makeKeyAndOrderFront(nil)
+        c.open(base + "flick.html"); await wait(2)
+        _ = try? await c.activeWebView?.callAsyncJavaScript("const v = document.querySelector('video'); v.muted = true; await v.play().catch(e => 0)", arguments: [:], in: nil, contentWorld: .page)
+        Log.w("PERF video-start \(Date().timeIntervalSince1970)")
+        await wait(20)
+        Log.w("PERF video-end \(Date().timeIntervalSince1970)")
+        var times: [String] = []
+        for _ in 0..<3 {
+            c.open(base + "iframes.html")
+            for _ in 0..<50 { await wait(0.1); if (c.activeWebView?.title ?? "").hasPrefix("charge:") { break } }
+            times.append(String((c.activeWebView?.title ?? "?").dropFirst(7)))
+            if let a = c.activeTab { c.close(a) }
+            await wait(0.5)
+        }
+        Log.w("PERF iframes-ms \(times.joined(separator: ","))")
+    }
+
     /// Sidebar masquée : elle sort en glissant et en fondu, garde son fond pendant qu'elle se rétracte, puis disparaît hors champ.
     private static func peekProbe(_ c: BrowserWindowController) async {
         let s = Store.shared
@@ -387,6 +408,12 @@ enum SelfTest {
         case "fullscreen": await fullscreenProbe(c); return
         case "fullscreen-subs": await fullscreenSubsProbe(c); return
         case "peek": await peekProbe(c); return
+        case "perf": await perfProbe(c); return
+        case "blocker-idle":
+            // attend la fin de la mise à jour des listes du bloqueur (4 min au plus)
+            for _ in 0..<240 where Blocker.shared.lastRefresh == nil { await wait(1) }
+            Log.w("PERF blocker-done \(Date().timeIntervalSince1970) \(Blocker.shared.lastRefresh.map { "\($0.compiled) listes en \(Int($0.seconds)) s" } ?? "pas fini")")
+            return
         case "flicker":
             // banc d'essai clignotements : une vidéo plein cadre pendant 16 s, fenêtre en grand (l'écran est enregistré à côté)
             NSApp.activate(ignoringOtherApps: true)

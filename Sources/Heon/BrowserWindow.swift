@@ -126,7 +126,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         recentOrder = []
         build()
         restoreFrame()
-        thumbTimer = Timer.scheduledTimer(withTimeInterval: 6, repeats: true) { [weak self] _ in self?.snapVisible() }
+        // aperçus d'onglets : pris quand on quitte un onglet et à l'ouverture de ⌃Tab — plus de capture périodique
+        // (un rendu forcé de la page, vidéo comprise, toutes les 6 s, pour rien)
         observe()
         installMouseMonitor()
     }
@@ -600,7 +601,6 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         c.snapshotWidth = NSNumber(value: Double(min(v.bounds.width, 1200)))
         v.takeSnapshot(with: c) { img, _ in if let img { self.engine.runtime(id).thumbnail = img } }
     }
-    private func snapVisible() { shown.forEach(snap) }
 
     // ---------- Handoff ----------
     private func updateUserActivity() {

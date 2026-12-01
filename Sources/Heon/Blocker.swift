@@ -3,6 +3,8 @@
 // officielles, converties (HeonCore/FilterConverter) puis compilées par WebKit. Mises à jour tous les 3 jours.
 import AppKit
 import WebKit
+import CryptoKit
+import IOKit.ps
 import Observation
 import HeonCore
 
@@ -21,6 +23,8 @@ final class Blocker {
     var enabled: Bool { Store.shared.addons.on("adblock") }
 
     private var cacheDir: URL { Paths.file("blocklists") }
+    /// dernière mise à jour des listes : quand, combien recompilées, durée (s)
+    private(set) var lastRefresh: (at: Date, compiled: Int, seconds: Double)?
 
     /// Au démarrage : listes déjà compilées (instantané), puis mise à jour en arrière-plan si besoin.
     func start() {
@@ -52,12 +56,16 @@ final class Blocker {
         guard !busy else { return }
         busy = true
         let wanted = BlockLists.all.filter { selected.contains($0.id) }
+        let started = Date()
         Task.detached(priority: .utility) {
+            var compiledN = 0
             for l in wanted {
                 let file = self.cacheDir.appendingPathComponent("\(l.id).txt")
                 let age = (try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate).map { Date().timeIntervalSince($0) } ?? .infinity
                 let have = await self.hasCompiled(l.id)
                 if !force && age < 3 * 86400 && have { continue }
+                // sur batterie : la recompilation (≈ 1 min à pleine charge) attend le secteur, tant que la liste a moins de 7 jours
+                if !force && have && age < 7 * 86400 && Self.onBattery() { continue }
                 var text: String? = nil
                 if let u = URL(string: l.url), let (d, r) = try? await URLSession.shared.data(from: u), (r as? HTTPURLResponse)?.statusCode == 200 {
                     text = String(data: d, encoding: .utf8)
@@ -68,15 +76,34 @@ final class Blocker {
                     await MainActor.run { self.status[l.id] = T("téléchargement impossible") }
                     continue
                 }
+                // liste inchangée depuis la dernière compilation : rien à refaire (la date du fichier repart pour 3 jours)
+                let hashFile = self.cacheDir.appendingPathComponent("\(l.id).sha256")
+                let hash = SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined()
+                if !force, have, (try? String(contentsOf: hashFile, encoding: .utf8)) == hash {
+                    try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: file.path)
+                    continue
+                }
                 let res = FilterConverter.convert(text)
                 let ok = await self.compile(id: l.id, json: res.json)
+                compiledN += 1
+                if ok { try? hash.write(to: hashFile, atomically: true, encoding: .utf8) }
                 await MainActor.run { self.status[l.id] = ok ? T("{0} règles", res.rules.formatted()) : T("erreur de compilation") }
             }
+            let n = compiledN
             await MainActor.run {
                 self.busy = false
+                self.lastRefresh = (Date(), n, Date().timeIntervalSince(started))
+                Log.w("bloqueur : \(n) liste(s) recompilée(s) en \(Int(Date().timeIntervalSince(started))) s")
                 self.loadCompiled {}
             }
         }
+    }
+
+    /// Mac sur batterie (pas de batterie = secteur).
+    nonisolated static func onBattery() -> Bool {
+        guard let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
+              let t = IOPSGetProvidingPowerSourceType(info)?.takeUnretainedValue() as String? else { return false }
+        return t == kIOPSBatteryPowerValue
     }
 
     private func hasCompiled(_ id: String) async -> Bool {

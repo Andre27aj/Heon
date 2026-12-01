@@ -148,7 +148,9 @@ final class WebEngine: NSObject {
         ucc.addScriptMessageHandler(bridge, contentWorld: .page, name: "heonPage")
         let cfg = "window.__HEON = \(jsonString(Store.shared.addons.pagePayload())); window.__HEON_TAB = {hold: \(hold)};"
         ucc.addUserScript(WKUserScript(source: cfg, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: world))
-        ucc.addUserScript(WKUserScript(source: pageScript, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: world))
+        if ProcessInfo.processInfo.environment["HEON_NO_PAGEJS"] == nil {   // banc de mesure : coût de page.js
+            ucc.addUserScript(WKUserScript(source: pageScript, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: world))
+        }
         ucc.addUserScript(WKUserScript(source: Self.mediaSessionHook, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .page))
         ucc.addUserScript(WKUserScript(source: Self.fullscreenHolder, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .page))
         // notifications des sites (jamais en navigation privée)
