@@ -1,7 +1,7 @@
 {
   "name": "heon",
   "productName": "Heon",
-  "version": "1.0.50",
+  "version": "1.0.51",
   "description": "Héon — un navigateur à la Arc, natif pour macOS (Swift + WebKit) : sidebar verticale, espaces, onglets épinglés, barre de commande, split view.",
   "private": true,
   "author": "André Joaquim",
