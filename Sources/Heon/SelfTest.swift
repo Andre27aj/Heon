@@ -2,6 +2,7 @@
 // Rejoue les scénarios qui ont déjà cassé (fermeture, split view, son, Peek, Little Héon, ⌘W en boucle) dans une
 // copie de test avec un dossier de données vide. Résultat sur la sortie d'erreur, puis l'app quitte avec 0 (tout passe) ou 1.
 import AppKit
+import SwiftUI
 import WebKit
 import PDFKit
 import HeonCore
@@ -307,6 +308,18 @@ enum SelfTest {
         Log.w("PERF iframes-ms \(times.joined(separator: ","))")
     }
 
+    /// Repères de dépôt de la sidebar : un seul à la fois, tous effacés quand le bouton de la souris est relâché.
+    private static func dropMarksProbe() async {
+        final class Box { var v = 99 }
+        let a = Box(), b = Box()
+        let ba = Binding(get: { a.v }, set: { a.v = $0 }), bb = Binding(get: { b.v }, set: { b.v = $0 })
+        a.v = 1; DropMarks.shared.show("ligne-a", ba)
+        b.v = -1; DropMarks.shared.show("ligne-b", bb)   // la souris passe à la ligne suivante sans dropExited
+        let oneAtATime = a.v == 99 && b.v == -1
+        await wait(0.4)                                    // bouton de la souris relâché (aucun appui dans le test)
+        check(oneAtATime && b.v == 99, "sidebar : un seul repère de dépôt, effacé au relâchement", "a=\(a.v) b=\(b.v) unSeul=\(oneAtATime)")
+    }
+
     /// Gestionnaire de tâches : Héon + une ligne par page, mémoire et processeur mesurés ; « Endormir » libère l'onglet.
     private static func taskManProbe(_ c: BrowserWindowController) async {
         NSApp.activate(ignoringOtherApps: true); c.window?.makeKeyAndOrderFront(nil)
@@ -592,6 +605,7 @@ enum SelfTest {
         case "mouseback": await mouseBackProbe(c); return
         case "heavy": await heavyProbe(c); return
         case "taskman": await taskManProbe(c); return
+        case "dropmarks": await dropMarksProbe(); return
         case "nav-pdf-memoire": await pdfProbe(c); await cmdClickProbe(c); await mouseBackProbe(c); await heavyProbe(c); await taskManProbe(c); return
         case "perf": await perfProbe(c); return
         case "blocker-idle":

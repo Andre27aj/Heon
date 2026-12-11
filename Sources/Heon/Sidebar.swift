@@ -188,6 +188,29 @@ enum DragWatch {
 }
 
 /// Dépôt sur une ligne : avant / après (ou dans un dossier, au milieu).
+/// Repères de dépôt de la sidebar : SwiftUI n'appelle pas toujours `dropExited` (souris qui file sur plusieurs lignes,
+/// glisser relâché ailleurs), et les traits / contours restaient affichés. Un seul repère à la fois, et tous effacés
+/// dès que le bouton de la souris est relâché.
+@MainActor
+final class DropMarks {
+    static let shared = DropMarks()
+    private var active: (key: String, mark: Binding<Int>)?
+    private var watch: Timer?
+    func show(_ key: String, _ mark: Binding<Int>) {
+        if let a = active, a.key != key { a.mark.wrappedValue = 99 }
+        active = (key, mark)
+        guard watch == nil else { return }
+        watch = Timer.scheduledTimer(withTimeInterval: 0.15, repeats: true) { _ in
+            MainActor.assumeIsolated { if NSEvent.pressedMouseButtons & 1 == 0 { DropMarks.shared.clear() } }
+        }
+    }
+    func clear() {
+        active?.mark.wrappedValue = 99
+        active = nil
+        watch?.invalidate(); watch = nil
+    }
+}
+
 struct RowDrop: DropDelegate {
     let target: (zone: Zone, spaceId: String?, folderId: String?, index: Int)
     var intoFolder: String? = nil
@@ -206,11 +229,13 @@ struct RowDrop: DropDelegate {
         let middle = y > height * 0.28 && y < height * 0.72
         let v = middle && intoFolder != nil ? 0 : middle && splitCandidate != nil ? 2 : (y < height / 2 ? -1 : 1)
         if v != indicator { withAnimation(.easeOut(duration: 0.12)) { indicator = v } }
+        DropMarks.shared.show("\(target.zone)|\(target.spaceId ?? "")|\(target.folderId ?? "")|\(target.index)|\(intoFolder ?? "")|\(splitTab ?? "")", $indicator)
         return DropProposal(operation: .move)
     }
     func dropExited(info: DropInfo) { withAnimation(.easeOut(duration: 0.12)) { indicator = 99 } }
     func performDrop(info: DropInfo) -> Bool {
         let where_ = indicator
+        DropMarks.shared.clear()
         indicator = 99
         if where_ == 2, let d = splitCandidate, let t = splitTab {
             AppDelegate.shared.focused?.model.draggingTab = nil
