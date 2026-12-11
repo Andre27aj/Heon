@@ -338,8 +338,14 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
 
     // ---------- sidebar masquée : elle apparaît quand la souris touche le bord gauche ----------
     private func installMouseMonitor() {
-        mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged, .leftMouseDown]) { [weak self] e in
+        mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged, .leftMouseDown, .otherMouseDown]) { [weak self] e in
             guard let self, let w = self.window, e.window === w else { return e }
+            // boutons latéraux de la souris (4 = précédent, 5 = suivant), comme Safari et Chrome
+            if e.type == .otherMouseDown {
+                guard e.buttonNumber == 3 || e.buttonNumber == 4 else { return e }
+                self.sideButton(back: e.buttonNumber == 3, at: e.locationInWindow)
+                return nil
+            }
             if e.type == .leftMouseDown {
                 // split view : la moitié cliquée devient l'onglet actif (⌘W, ⌘R, ⌘L… agissent sur elle)
                 if self.shown.count == 2, let hit = w.contentView?.hitTest(e.locationInWindow),
@@ -370,6 +376,13 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
             if self.model.sidebarPeek && x > self.sidebarWidth + 24 && self.model.overlay == .none { self.setPeek(false) }
             return e
         }
+    }
+    /// Précédent / suivant dans la page sous la souris (en split view, la moitié pointée ; sinon l'onglet affiché).
+    func sideButton(back: Bool, at point: NSPoint) {
+        let hit = window?.contentView?.hitTest(point)
+        let id = shown.first(where: { id in panes[id].map { p in hit.map { $0.isDescendant(of: p) } ?? false } ?? false }) ?? activeTab
+        guard let v = engine.existing(id) else { return }
+        if back { if v.canGoBack { v.goBack() } } else if v.canGoForward { v.goForward() }
     }
     private var peekTimer: DispatchWorkItem?
     private var peekAnimatingUntil = Date.distantPast
@@ -439,7 +452,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         emptyHost.isHidden = !ids.isEmpty
         crashHost.isHidden = !(ids.first.map { engine.runtime($0).crashed } ?? false)
         layout(animated: animated)
-        if let a = model.activeId, let v = engine.existing(a), model.overlay == .none, changed { window?.makeFirstResponder(v) }
+        if let a = model.activeId, let v = engine.existing(a), model.overlay == .none, changed { window?.makeFirstResponder(PDFReader.readers[a]?.pdf ?? v) }
         let glowHex = UI.prefs.glowColor.isEmpty ? (space?.shownColor ?? "#B9A9F0") : UI.prefs.glowColor
         glow.bind(to: model.activeId.map { engine.runtime($0) }, color: NSColor(hex: glowHex), enabled: store.settings.glow)
         AppIcon.apply()
@@ -726,10 +739,14 @@ final class PaneView: NSView {
     /// Lecteur PDF de Héon au-dessus de la page (nil = la page web).
     func setPDF(_ r: NSView?) {
         for v in clip.subviews where v is PDFReaderView && v !== r { v.removeFromSuperview() }
+        // la page web (le même PDF dessiné par WebKit) est masquée sous le lecteur : elle ne garde ni le clavier
+        // (⌘C / ⌘A allaient à elle), ni les clics, ni le coût de son affichage
+        for v in clip.subviews where v is HeonWebView { v.isHidden = r != nil }
         guard let r, r.superview !== clip else { return }
         r.frame = clip.bounds
         r.autoresizingMask = [.width, .height]
         clip.addSubview(r)
+        if let pr = r as? PDFReaderView, let w = r.window, w.firstResponder is HeonWebView || w.firstResponder === w { w.makeFirstResponder(pr.pdf) }
     }
     func setWeb(_ v: NSView) {
         clip.subviews.forEach { $0.removeFromSuperview() }

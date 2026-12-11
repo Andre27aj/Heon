@@ -333,6 +333,15 @@ final class WebEngine: NSObject {
     }
     func forget(_ id: String) { destroy(id); runtimes[id] = nil }
     var liveIds: [String] { Array(views.keys) }
+    /// Processus WebKit qui affiche la page de cet onglet.
+    func pid(_ id: String) -> Int32? {
+        guard let v = views[id], v.responds(to: Selector(("_webProcessIdentifier"))),
+              let p = (v.value(forKey: "_webProcessIdentifier") as? NSNumber)?.int32Value, p > 0 else { return nil }
+        return p
+    }
+    /// Mémoire réellement occupée par le processus de la page (en Mo), comme le Moniteur d'activité.
+    /// Plusieurs onglets d'un même site peuvent partager un processus : ils ont alors le même chiffre.
+    func footprintMB(_ id: String) -> Int? { pid(id).flatMap { TaskMonitor.usage($0)?.mb } }
 
     // ---------- mises à jour de l'état ----------
     private func titleChanged(_ v: HeonWebView) {
@@ -443,12 +452,16 @@ final class WebEngine: NSObject {
 
     /// Dernier onglet ouvert depuis chaque page : un seul clic peut passer par plusieurs chemins (script ⌘+clic,
     /// navigation WebKit, window.open du site) ; seul le premier ouvre un onglet.
-    private static var lastOpen: [String: Date] = [:]
-    func justOpened(from tabId: String) -> Bool { Self.lastOpen[tabId].map { Date().timeIntervalSince($0) < 0.6 } ?? false }
-    func markOpened(from tabId: String) { Self.lastOpen[tabId] = Date() }
+    private static var lastOpen: [String: (url: String, at: Date)] = [:]
+    /// `url` donné : seul ce même lien compte (deux ⌘+clics rapides sur deux liens différents ouvrent bien deux onglets).
+    func justOpened(from tabId: String, url: String? = nil) -> Bool {
+        guard let l = Self.lastOpen[tabId], Date().timeIntervalSince(l.at) < 0.6 else { return false }
+        return url == nil || l.url == url
+    }
+    func markOpened(from tabId: String, url: String = "") { Self.lastOpen[tabId] = (url, Date()) }
     func openFromPage(_ url: String, from tabId: String, background: Bool) {
-        guard !justOpened(from: tabId) else { return }
-        markOpened(from: tabId)
+        guard !justOpened(from: tabId, url: url) else { return }
+        markOpened(from: tabId, url: url)
         host?.openTab(url: url, from: tabId, background: background)
     }
 }
@@ -701,7 +714,7 @@ extension WebEngine: WKUIDelegate {
             popupBlocked(url, from: opener)
             return nil
         }
-        markOpened(from: opener.tabId)
+        markOpened(from: opener.tabId, url: url)
         let id = Store.shared.createTab(url: url.isEmpty ? "about:blank" : url, spaceId: Store.shared.state.spaceOf(opener.tabId), after: opener.tabId)
         let v = makePopup(configuration: configuration, id: id)
         if url.isEmpty || url == "about:blank" { v.popupFrom = (openerTop, Date()) }

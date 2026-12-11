@@ -722,8 +722,8 @@
  "Pas encore autorisées": "Not authorized yet",
  "Passkeys": "Passkeys",
  "Autoriser…": "Allow…",
- "Pivoter la page à gauche (⌥ : toutes les pages)": "Rotate page left (⌥: all pages)",
- "Pivoter la page à droite (⌥ : toutes les pages)": "Rotate page right (⌥: all pages)",
+ "Pivoter à gauche (⌥ : cette page seulement)": "Rotate left (⌥: this page only)",
+ "Pivoter à droite (⌥ : cette page seulement)": "Rotate right (⌥: this page only)",
  "Ajuster à la largeur": "Fit width",
  "Télécharger le PDF (avec tes annotations)…": "Download PDF (with your annotations)…",
  "Portrait": "Portrait",
@@ -984,5 +984,13 @@
  "⚠︎ Elle utilise des fonctions propres à Chrome que Héon (comme Safari) n’a pas : {0}. Elle risque de ne pas marcher, ou seulement en partie.": "⚠︎ It uses Chrome-only features that Héon (like Safari) doesn’t have: {0}. It may not work, or only partly.",
  "Ajouter quand même": "Add anyway",
  "Fonctions de Chrome absentes de Héon : {0}": "Chrome features missing in Héon: {0}",
- "Extensions au format WebExtension. Beaucoup d’extensions Chrome marchent ; celles qui dépendent de fonctions propres à Chrome (panneau latéral, débogueur…) ne peuvent pas marcher, Héon te le signale.": "WebExtension-format extensions. Many Chrome extensions work; those that depend on Chrome-only features (side panel, debugger…) can’t, and Héon tells you."
+ "Extensions au format WebExtension. Beaucoup d’extensions Chrome marchent ; celles qui dépendent de fonctions propres à Chrome (panneau latéral, débogueur…) ne peuvent pas marcher, Héon te le signale.": "WebExtension-format extensions. Many Chrome extensions work; those that depend on Chrome-only features (side panel, debugger…) can’t, and Héon tells you.",
+ "Gestionnaire de tâches": "Task Manager",
+ "Héon (fenêtres, barre latérale)": "Héon (windows, sidebar)",
+ "et {0} autre(s)": "and {0} more",
+ "Processeur": "CPU",
+ "Endormir": "Sleep",
+ "Total : {0}": "Total: {0}",
+ "· sans les processus partagés de WebKit (affichage, réseau)": "· excluding WebKit's shared processes (graphics, network)",
+ "Cette page utilise {0} Go de mémoire": "This page is using {0} GB of memory"
 }

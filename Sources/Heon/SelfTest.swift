@@ -307,6 +307,184 @@ enum SelfTest {
         Log.w("PERF iframes-ms \(times.joined(separator: ","))")
     }
 
+    /// Gestionnaire de tâches : Héon + une ligne par page, mémoire et processeur mesurés ; « Endormir » libère l'onglet.
+    private static func taskManProbe(_ c: BrowserWindowController) async {
+        NSApp.activate(ignoringOtherApps: true); c.window?.makeKeyAndOrderFront(nil)
+        // page calme en arrière-plan, page occupée affichée (une page cachée est ralentie par WebKit)
+        c.open("about:blank"); await wait(0.5)
+        c.activeWebView?.loadHTMLString("<title>calme</title>calme", baseURL: URL(string: "https://calme.heon.test/"))
+        await wait(1)
+        c.open("about:blank"); await wait(0.5)
+        guard let busy = c.activeWebView else { return }
+        // boucle dans un Worker : pas ralentie par WebKit si la fenêtre de test est cachée par une autre app
+        busy.loadHTMLString("<title>occupée</title><script>new Worker(URL.createObjectURL(new Blob(['for(;;){}'])))</script>", baseURL: URL(string: "https://occupee.heon.test/"))
+        await wait(1)
+        // Héon lui-même : processeur panneau fermé puis ouvert (le panneau ne doit pas coûter plus que la mesure)
+        func heonCPU(_ secs: Double) async -> Double {
+            let a = TaskMonitor.usage(getpid())?.ns ?? 0; await wait(secs); let b = TaskMonitor.usage(getpid())?.ns ?? 0
+            return Double(b - a) / 1e9 / secs * 100
+        }
+        let idle = await heonCPU(3)
+        Panels.show(.taskManager)
+        await wait(1.5)
+        let open = await heonCPU(3)
+        Log.w("PERF Héon panneau fermé \(Int(idle)) % / ouvert \(Int(open)) %")
+        let rows = TaskMonitor.shared.rows
+        let me = rows.first { $0.id == 0 }
+        let b = rows.first { $0.tabs.contains(busy.tabId) }
+        // fenêtre de test souvent cachée par une autre app : macOS ralentit alors la page, on vérifie seulement qu'elle se distingue
+        let calm = rows.first { $0.title == "calme" }
+        check(me != nil && (me?.mb ?? 0) > 0 && b != nil && (b?.cpu ?? 0) > 10 && (calm?.cpu ?? 99) < 5 && rows.count >= 3,
+              "gestionnaire de tâches : Héon et chaque page, mémoire et processeur",
+              rows.map { "\($0.title) \($0.mb) Mo \(Int($0.cpu)) %" }.joined(separator: " | "))
+        WebEngine.shared.destroy(busy.tabId)
+        TaskMonitor.shared.refresh()
+        check(!TaskMonitor.shared.rows.contains { $0.tabs.contains(busy.tabId) }, "gestionnaire de tâches : page endormie retirée de la liste", "")
+    }
+
+    /// Onglet caché très gourmand (≥ 1 Go) : endormi après 15 min sans attendre la veille ; un onglet léger reste ouvert.
+    private static func heavyProbe(_ c: BrowserWindowController) async {
+        NSApp.activate(ignoringOtherApps: true); c.window?.makeKeyAndOrderFront(nil)
+        c.open("about:blank"); await wait(0.6)
+        guard let heavy = c.activeTab, let hv = c.activeWebView else { return }
+        hv.loadHTMLString("<title>lourd</title><script>window.big = new Uint8Array(1150 * 1048576); for (let i = 0; i < big.length; i += 4096) big[i] = 1;</script>", baseURL: URL(string: "https://lourd.heon.test/"))
+        await wait(3)
+        let mb = WebEngine.shared.footprintMB(heavy) ?? -1
+        c.open("about:blank"); await wait(0.6)
+        guard let light = c.activeTab, let lv = c.activeWebView else { return }
+        lv.loadHTMLString("<title>léger</title>léger", baseURL: URL(string: "https://leger.heon.test/"))
+        await wait(1)
+        let lightMB = WebEngine.shared.footprintMB(light) ?? -1
+        c.open("about:blank"); await wait(0.6)   // les deux onglets sont maintenant cachés
+        let old = nowMs() - 20 * 60_000
+        Store.shared.touch { s in s.tabs[heavy]?.lastActive = old; s.tabs[light]?.lastActive = old }
+        WebEngine.shared.runtime(heavy).warmedAt = 0; WebEngine.shared.runtime(light).warmedAt = 0
+        AppDelegate.shared.housekeeping()
+        let heavySlept = WebEngine.shared.existing(heavy) == nil
+        let lightAwake = WebEngine.shared.existing(light) != nil
+        check(mb >= 1024 && heavySlept && lightAwake, "onglet caché de plus de 1 Go endormi après 15 min, onglet léger gardé",
+              "lourd=\(mb) Mo endormi=\(heavySlept) léger=\(lightMB) Mo gardé=\(lightAwake)")
+        // page affichée de plus de 2 Go : un message propose de la recharger
+        c.open("about:blank"); await wait(0.6)
+        if let bv = c.activeWebView {
+            bv.loadHTMLString("<title>énorme</title><script>window.big = new Uint8Array(2200 * 1048576); for (let i = 0; i < big.length; i += 4096) big[i] = 1;</script>", baseURL: URL(string: "https://enorme.heon.test/"))
+            await wait(4)
+            AppDelegate.shared.housekeeping()
+            let t = c.model.toastItem
+            check((t?.text ?? "").contains("Go") && t?.action != nil, "page affichée de plus de 2 Go : message avec « Recharger »",
+                  "message=\(t?.text ?? "aucun") mémoire=\(WebEngine.shared.footprintMB(bv.tabId) ?? -1) Mo")
+        }
+    }
+
+    /// Boutons latéraux de la souris : bouton 4 = page précédente, bouton 5 = page suivante.
+    private static func mouseBackProbe(_ c: BrowserWindowController) async {
+        NSApp.activate(ignoringOtherApps: true); c.window?.makeKeyAndOrderFront(nil)
+        let dir = FileManager.default.temporaryDirectory
+        let a = dir.appendingPathComponent("heon-a.html"), b = dir.appendingPathComponent("heon-b.html")
+        try? "<title>A</title>A".write(to: a, atomically: true, encoding: .utf8)
+        try? "<title>B</title>B".write(to: b, atomically: true, encoding: .utf8)
+        c.open(a.absoluteString); await wait(1)
+        guard let v = c.activeWebView, let w = c.window else { return }
+        v.loadFileURL(b, allowingReadAccessTo: dir); await wait(1)
+        let mid = v.convert(NSPoint(x: v.bounds.midX, y: v.bounds.midY), to: nil)
+        func press(_ n: Int) {
+            if let e = NSEvent.mouseEvent(with: .otherMouseDown, location: mid, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                          windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1),
+               let cg = e.cgEvent {
+                cg.setIntegerValueField(.mouseEventButtonNumber, value: Int64(n))
+                if let e2 = NSEvent(cgEvent: cg) { NSApp.postEvent(e2, atStart: false) }
+            }
+        }
+        press(3); await wait(1)
+        let back = v.url?.lastPathComponent ?? "-"
+        press(4); await wait(1)
+        let fwd = v.url?.lastPathComponent ?? "-"
+        check(back == "heon-a.html" && fwd == "heon-b.html", "souris : bouton 4 = précédent, bouton 5 = suivant", "après 4=\(back) après 5=\(fwd)")
+    }
+
+    /// ⌘+clic : deux liens différents cliqués coup sur coup ouvrent deux onglets, rangés dans l'ordre des clics sous la page ;
+    /// un même clic qui arrive par deux chemins n'ouvre qu'un onglet.
+    private static func cmdClickProbe(_ c: BrowserWindowController) async {
+        NSApp.activate(ignoringOtherApps: true); c.window?.makeKeyAndOrderFront(nil)
+        c.open("about:blank"); await wait(0.6)
+        guard let page = c.activeTab else { return }
+        let e = WebEngine.shared
+        e.openFromPage("https://a.heon.test/", from: page, background: true)
+        e.openFromPage("https://a.heon.test/", from: page, background: true)   // même clic, second chemin
+        await wait(0.1)
+        e.openFromPage("https://b.heon.test/", from: page, background: true)
+        await wait(0.1)
+        e.openFromPage("https://c.heon.test/", from: page, background: true)
+        await wait(0.3)
+        let today = Store.shared.space(c.model.spaceId)?.today ?? []
+        let i = today.firstIndex(of: page) ?? -1
+        let after = today.dropFirst(i + 1).prefix(3).map { URLs.hostOf(Store.shared.tab($0)?.url ?? "") }
+        check(after == ["a.heon.test", "b.heon.test", "c.heon.test"] && c.model.activeId == page,
+              "⌘+clic : un onglet par lien, dans l’ordre des clics, la page reste affichée", "\(after) actif=\(c.model.activeId == page)")
+    }
+
+    /// Lecteur PDF : un glisser de souris sélectionne le texte ; pivoter tourne toutes les pages dans le même sens.
+    private static func pdfProbe(_ c: BrowserWindowController) async {
+        NSApp.activate(ignoringOtherApps: true); c.window?.makeKeyAndOrderFront(nil)
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("heon-pdf-\(UUID().uuidString.prefix(6)).pdf")
+        let doc = PDFDocument()
+        for i in 0..<3 {
+            let tv = NSTextView(frame: NSRect(x: 0, y: 0, width: 500, height: 300))
+            tv.font = .systemFont(ofSize: 22)
+            tv.string = "Page \(i + 1) : bonjour, ceci est un texte que l’on doit pouvoir sélectionner à la souris."
+            if let d = PDFDocument(data: tv.dataWithPDF(inside: tv.bounds)), let p = d.page(at: 0) { doc.insert(p, at: i) }
+        }
+        doc.write(to: file)
+        c.open(file.absoluteString)
+        var reader: PDFReaderView? = nil
+        for _ in 0..<20 { await wait(0.3); if let id = c.activeTab, let r = PDFReader.readers[id] { reader = r; break } }
+        guard let r = reader, let w = c.window, let page = r.pdf.document?.page(at: 0) else { check(false, "PDF : lecteur ouvert", "pas de lecteur"); return }
+        await wait(0.8)
+        // glisser de souris sur la première ligne, par la fenêtre (comme un vrai clic : la vue sous la souris le reçoit)
+        guard let first = r.pdf.document?.findString("bonjour", withOptions: .caseInsensitive).first else { return }
+        let b = first.bounds(for: page)
+        let p0 = r.pdf.convert(r.pdf.convert(NSPoint(x: b.minX - 60, y: b.midY), from: page), to: nil)
+        let p1 = r.pdf.convert(r.pdf.convert(NSPoint(x: b.maxX + 80, y: b.midY), from: page), to: nil)
+        let hit = w.contentView?.hitTest(p0)
+        // heures croissantes, dans l'ordre d'un vrai geste : appui, glisser, relâcher
+        let t0 = ProcessInfo.processInfo.systemUptime
+        var step = 0.0
+        func ev(_ t: NSEvent.EventType, _ p: NSPoint) -> NSEvent? {
+            step += 0.016
+            return NSEvent.mouseEvent(with: t, location: p, modifierFlags: [], timestamp: t0 + step, windowNumber: w.windowNumber,
+                                      context: nil, eventNumber: 0, clickCount: 1, pressure: t == .leftMouseUp ? 0 : 1)
+        }
+        // glisser et relâcher mis en file d'abord : PDFView suit le glisser dans sa propre boucle après le mouseDown
+        let down = ev(.leftMouseDown, p0)
+        for i in 0...10 {
+            let t = CGFloat(i) / 10
+            if let e = ev(.leftMouseDragged, NSPoint(x: p0.x + (p1.x - p0.x) * t, y: p0.y)) { NSApp.postEvent(e, atStart: false) }
+        }
+        if let e = ev(.leftMouseUp, p1) { NSApp.postEvent(e, atStart: false) }
+        var seen: [String] = []
+        let mon = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp]) { e in seen.append("\(e.type.rawValue)"); return e }
+        var sels: [String] = []
+        let obs = NotificationCenter.default.addObserver(forName: .PDFViewSelectionChanged, object: r.pdf, queue: nil) { _ in
+            MainActor.assumeIsolated { sels.append(r.pdf.currentSelection?.string ?? "nil") }
+        }
+        let focusOK = (w.firstResponder as? NSView).map { $0 === r.pdf || $0.isDescendant(of: r.pdf) } ?? false
+        let webHidden = WebEngine.shared.existing(c.activeTab)?.isHidden ?? false
+        check(focusOK && webHidden, "PDF : le lecteur a le clavier (⌘C, ⌘A), la page web dessous est masquée",
+              "clavier=\(String(describing: w.firstResponder.map { type(of: $0) })) page masquée=\(webHidden)")
+        if let down { w.sendEvent(down) }
+        await wait(0.5)
+        if let mon { NSEvent.removeMonitor(mon) }
+        NotificationCenter.default.removeObserver(obs)
+        let picked = r.pdf.currentSelection?.string ?? ""
+        check(picked.lowercased().contains("bonjour"), "PDF : le glisser de souris sélectionne le texte",
+              "sélection=« \(picked) » vue sous la souris=\(hit.map { String(describing: type(of: $0)) } ?? "aucune") événements=\(seen) sélections=\(sels.suffix(3))")
+        r.pdf.clearSelection()
+        r.rotate(90)
+        let rots = (0..<3).compactMap { r.pdf.document?.page(at: $0)?.rotation }
+        check(rots == [90, 90, 90], "PDF : pivoter tourne toutes les pages dans le même sens", "\(rots)")
+        r.rotate(-90)
+    }
+
     /// Sidebar masquée : elle sort en glissant et en fondu, garde son fond pendant qu'elle se rétracte, puis disparaît hors champ.
     private static func peekProbe(_ c: BrowserWindowController) async {
         let s = Store.shared
@@ -408,6 +586,12 @@ enum SelfTest {
         case "fullscreen": await fullscreenProbe(c); return
         case "fullscreen-subs": await fullscreenSubsProbe(c); return
         case "peek": await peekProbe(c); return
+        case "pdf": await pdfProbe(c); return
+        case "cmdclick": await cmdClickProbe(c); return
+        case "mouseback": await mouseBackProbe(c); return
+        case "heavy": await heavyProbe(c); return
+        case "taskman": await taskManProbe(c); return
+        case "nav-pdf-memoire": await pdfProbe(c); await cmdClickProbe(c); await mouseBackProbe(c); await heavyProbe(c); await taskManProbe(c); return
         case "perf": await perfProbe(c); return
         case "blocker-idle":
             // attend la fin de la mise à jour des listes du bloqueur (4 min au plus)

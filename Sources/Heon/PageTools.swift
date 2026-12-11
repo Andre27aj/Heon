@@ -131,6 +131,8 @@ final class PDFReaderView: NSView {
     private var results: [PDFSelection] = []
     private var resultIndex = 0
     private var saveWork: DispatchWorkItem?
+    /// Annoté ou pivoté depuis l'ouverture : seul ce cas est gardé sur le disque (avant, chaque PDF lu y restait).
+    private var edited = false
     private var pdfLeading: NSLayoutConstraint?
     var onWebView: (() -> Void)?
     /// Le fichier tel que reçu du site (sert de secours si la copie réécrite par PDFKit est illisible).
@@ -174,8 +176,8 @@ final class PDFReaderView: NSView {
         bar.addArrangedSubview(button("note.text.badge.plus", T("Ajouter une note"), #selector(addNote)))
         bar.addArrangedSubview(button("eraser", T("Effacer les annotations de la sélection (ou la dernière)"), #selector(erase)))
         bar.addArrangedSubview(NSBox.separator())
-        bar.addArrangedSubview(button("rotate.left", T("Pivoter la page à gauche (⌥ : toutes les pages)"), #selector(rotateLeft)))
-        bar.addArrangedSubview(button("rotate.right", T("Pivoter la page à droite (⌥ : toutes les pages)"), #selector(rotateRight)))
+        bar.addArrangedSubview(button("rotate.left", T("Pivoter à gauche (⌥ : cette page seulement)"), #selector(rotateLeft)))
+        bar.addArrangedSubview(button("rotate.right", T("Pivoter à droite (⌥ : cette page seulement)"), #selector(rotateRight)))
         bar.addArrangedSubview(NSBox.separator())
         bar.addArrangedSubview(button("minus.magnifyingglass", T("Zoom arrière"), #selector(zoomOut)))
         bar.addArrangedSubview(button("plus.magnifyingglass", T("Zoom avant"), #selector(zoomIn)))
@@ -223,8 +225,8 @@ final class PDFReaderView: NSView {
     @objc func fitWidth() { pdf.autoScales = true }
     @objc func rotateLeft() { rotate(-90) }
     @objc func rotateRight() { rotate(90) }
-    /// Pivote la page affichée (⌥ : tout le document) ; gardé avec les annotations.
-    func rotate(_ by: Int, all: Bool = NSEvent.modifierFlags.contains(.option)) {
+    /// Pivote tout le document, toutes les pages dans le même sens (⌥ : la page affichée seulement) ; gardé avec les annotations.
+    func rotate(_ by: Int, all: Bool = !NSEvent.modifierFlags.contains(.option)) {
         guard let doc = pdf.document, let cur = pdf.currentPage else { return }
         let pages = all ? (0..<doc.pageCount).compactMap { doc.page(at: $0) } : [cur]
         for p in pages { p.rotation = ((p.rotation + by) % 360 + 360) % 360 }
@@ -305,6 +307,7 @@ final class PDFReaderView: NSView {
     }
     /// Enregistre la copie annotée (un peu après la dernière modification).
     private func changed() {
+        edited = true
         guard !privateMode else { return }
         saveWork?.cancel()
         let w = DispatchWorkItem { [weak self] in self?.saveNow() }
@@ -312,7 +315,7 @@ final class PDFReaderView: NSView {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.8, execute: w)
     }
     func saveNow() {
-        guard !privateMode, let d = exportData() else { return }
+        guard !privateMode, edited, let d = exportData() else { return }
         let to = Self.storeURL(for: source)
         try? FileManager.default.createDirectory(at: to.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? d.write(to: to, options: .atomic)
@@ -358,6 +361,25 @@ final class PDFReaderView: NSView {
 }
 
 enum PDFReader {
+    /// Une fois : retire les copies gardées par les anciennes versions qui n'ont ni annotation de Héon ni page pivotée
+    /// (de simples PDF lus, parfois des dizaines de Mo chacun). Fait en arrière-plan.
+    static func pruneUnedited() {
+        let key = "pdfPruned1"
+        guard !UserDefaults.standard.bool(forKey: key) else { return }
+        UserDefaults.standard.set(true, forKey: key)
+        let dir = Paths.data.appendingPathComponent("pdf", isDirectory: true)
+        DispatchQueue.global(qos: .utility).async {
+            let files = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []
+            for f in files where f.pathExtension == "pdf" {
+                guard let d = PDFDocument(url: f) else { continue }
+                let kept = (0..<d.pageCount).contains { i in
+                    guard let p = d.page(at: i) else { return false }
+                    return p.rotation != 0 || p.annotations.contains { $0.userName == "Héon" }
+                }
+                if !kept { try? FileManager.default.removeItem(at: f) }
+            }
+        }
+    }
     /// Lecteurs ouverts, par onglet.
     static var readers: [String: PDFReaderView] = [:]
     /// Onglets où on est revenu à l'affichage web (jusqu'au prochain PDF).

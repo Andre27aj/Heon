@@ -894,6 +894,7 @@ struct FolderRow: View {
     @State private var indicator = 99
     @State private var renaming = false
     @State private var name = ""
+    @FocusState private var nameFocused: Bool
 
     var icon: String {
         switch folder.live?.kind {
@@ -912,8 +913,13 @@ struct FolderRow: View {
                 Image(systemName: icon).font(.ui(12)).foregroundStyle(theme.dim).frame(width: 16)
                 if renaming {
                     TextField("", text: $name).textFieldStyle(.plain)
-                        .padding(.horizontal, 7).frame(height: 24)
-                        .background(RoundedRectangle(cornerRadius: 6).fill(Color.white.opacity(0.95))).foregroundStyle(.black)
+                        .padding(.horizontal, 6).frame(height: 22)
+                        .background(RoundedRectangle(cornerRadius: 6).fill(theme.hover))
+                        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(theme.focus, lineWidth: 1))
+                        .foregroundStyle(theme.text)
+                        .focused($nameFocused)
+                        .onAppear { DispatchQueue.main.async { nameFocused = true } }
+                        .onChange(of: nameFocused) { _, f in if !f && renaming { commitRename() } }
                         .onSubmit { commitRename() }.onExitCommand { renaming = false }
                 } else {
                     Text(folder.name).lineLimit(1)
@@ -984,6 +990,7 @@ struct TabRow: View {
     @State private var indicator = 99
     @State private var renaming = false
     @State private var name = ""
+    @FocusState private var nameFocused: Bool
 
     var body: some View {
         let tab = store.tab(id)
@@ -1001,9 +1008,15 @@ struct TabRow: View {
             }
             .frame(width: 16, height: 16)
             if renaming {
+                // renommer : couleurs de la sidebar ; cliquer ailleurs valide (le champ ne reste jamais ouvert tout seul)
                 TextField("", text: $name).textFieldStyle(.plain)
-                    .padding(.horizontal, 7).frame(height: 24)
-                    .background(RoundedRectangle(cornerRadius: 6).fill(Color.white.opacity(0.95))).foregroundStyle(.black)
+                    .padding(.horizontal, 6).frame(height: 22)
+                    .background(RoundedRectangle(cornerRadius: 6).fill(theme.hover))
+                    .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(theme.focus, lineWidth: 1))
+                    .foregroundStyle(theme.text)
+                    .focused($nameFocused)
+                    .onAppear { DispatchQueue.main.async { nameFocused = true } }
+                    .onChange(of: nameFocused) { _, f in if !f && renaming { commit() } }
                     .onSubmit { commit() }.onExitCommand { renaming = false }
             } else {
                 Text(store.label(id)).lineLimit(1)
@@ -1045,7 +1058,8 @@ struct TabRow: View {
             // onglet en veille réveillé au survol (son coupé jusqu'à l'affichage)
             if h && asleep { DispatchQueue.main.asyncAfter(deadline: .now() + 0.11) { if hover { WebEngine.shared.warm(id) } } }
         }
-        .onTapGesture(count: 2) { if zone != .fav { name = store.label(id); renaming = true } }
+        // pas de renommage au double-clic : deux clics rapides pour changer d'onglet l'ouvraient sans le vouloir
+        // (renommer : clic droit › Renommer…)
         .simultaneousGesture(TapGesture().onEnded { click() })
         .onDrag { DragPayload.tab(id) }
         .overlay { if indicator == 2 { SplitDropMark(color: theme.text, radius: 8) } }

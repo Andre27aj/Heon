@@ -34,6 +34,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WebHost, NSMenuDelegat
         SelfTest.runIfAsked()
         PasswordCheck.weekly()
         Night.shared.start()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 60) { PDFReader.pruneUnedited() }
         // développement : ouvrir un panneau au lancement (captures de la copie de test)
         if let p = ProcessInfo.processInfo.environment["HEON_SHOW_PANEL"] {
             let kinds: [String: PanelKind] = ["settings": .settings, "addons": .addons, "autofill": .autofill, "library": .library]
@@ -202,11 +203,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WebHost, NSMenuDelegat
     }
 
     // MARK: WebHost
+    /// Derniers onglets ouverts en arrière-plan depuis une page : les ⌘+clics suivants se rangent à la suite,
+    /// dans l'ordre des clics (comme Chrome), au lieu de s'empiler à l'envers juste sous la page.
+    private var openedChain: (opener: String, last: String)?
     func openTab(url: String, from tabId: String?, background: Bool) {
         let c = controller(forTab: tabId) ?? main
         let sid = tabId.flatMap { store.state.spaceOf($0) } ?? c.model.spaceId
-        let after = tabId.flatMap { store.state.locate($0)?.zone == .today ? $0 : nil }
+        var after = tabId.flatMap { store.state.locate($0)?.zone == .today ? $0 : nil }
+        if background, let tabId, let ch = openedChain, ch.opener == tabId, c.model.activeId == tabId,
+           store.state.locate(ch.last)?.zone == .today, store.state.spaceOf(ch.last) == sid { after = ch.last }
         let id = store.createTab(url: url, spaceId: sid, after: after)
+        openedChain = background && tabId != nil ? (tabId!, id) : nil
         if background {
             engine.view(for: id, hold: true)
             Sounds.play(.pop)
@@ -321,6 +328,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WebHost, NSMenuDelegat
     @objc func reload() { main.reload() }
     @objc func hardReload() { main.activeWebView?.reloadFromOrigin() }
     @objc func goBack() { main.activeWebView?.goBack() }
+    @objc func openTaskManager() { Panels.show(.taskManager) }
     @objc func goForward() { main.activeWebView?.goForward() }
     @objc func find() { main.model.findVisible = true }
     @objc func copyURL() {
@@ -1051,6 +1059,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WebHost, NSMenuDelegat
                 if now - max(t.lastActive, rt.warmedAt) > sleepMs { engine.destroy(id) }
             }
         }
+        // page très gourmande (≥ 1 Go) cachée depuis 15 min : endormie sans attendre le délai de veille, même parmi les
+        // 3 derniers onglets (son, visio, mini-lecteur et sites « toujours actifs » gardés comme pour la veille)
+        for id in engine.liveIds where !visible.contains(id) {
+            guard let t = store.tab(id), now - max(t.lastActive, engine.runtime(id).warmedAt) > 15 * 60_000 else { continue }
+            let rt = engine.runtime(id)
+            if rt.playing || rt.camera || rt.microphone || windows.contains(where: { $0.model.miniTab == id }) { continue }
+            if store.rules.isKeepAlive(t.url, extra: store.settings.keepAlive) || store.rules.isNeverUnload(t.url) { continue }
+            if let mb = engine.footprintMB(id), mb >= 1024 {
+                Log.w("onglet gourmand endormi : \(URLs.hostOf(t.url)) \(mb) Mo")
+                engine.destroy(id)
+            }
+        }
+        // page affichée qui a enflé (≥ 2 Go) : on le signale, avec de quoi la recharger (au plus une fois par heure et par page)
+        for c in windows {
+            guard let id = c.model.activeId, let mb = engine.footprintMB(id), mb >= 2048,
+                  now - (heavyWarned[id] ?? 0) > 3_600_000, !engine.runtime(id).playing else { continue }
+            heavyWarned[id] = now
+            let go = String(format: "%.1f", Double(mb) / 1024)
+            c.model.show(T("Cette page utilise {0} Go de mémoire", go), action: T("Recharger"), seconds: 8) { [weak self] in
+                self?.engine.existing(id)?.reload()
+            }
+        }
         // archivage des onglets du jour inactifs
         let h = store.settings.archiveAfterHours
         if h > 0 {
@@ -1064,6 +1094,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WebHost, NSMenuDelegat
         }
         Security.shared.refreshIfNeeded()
     }
+    /// Dernier avertissement « page gourmande » par onglet (ms).
+    private var heavyWarned: [String: Double] = [:]
     private func relieveMemory() {
         let visible = visibleIds
         let candidates = engine.liveIds.filter { id in
@@ -1252,6 +1284,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WebHost, NSMenuDelegat
         wm.addItem(.separator())
         shortcuts.section = T("Fenêtre")
         wm.addItem(item(T("Téléchargements"), "Alt+CmdOrCtrl+L", "downloads", #selector(openDownloads)))
+        wm.addItem(item(T("Gestionnaire de tâches"), "Shift+Escape", "task-manager", #selector(openTaskManager)))
         wm.addItem(item(T("Extensions…"), nil, "extensions", #selector(openExtensions)))
         wm.addItem(.separator())
         wm.addItem(plain(T("Tout ramener au premier plan"), #selector(NSApplication.arrangeInFront(_:))))

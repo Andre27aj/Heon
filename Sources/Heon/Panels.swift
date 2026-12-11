@@ -7,7 +7,7 @@ import UniformTypeIdentifiers
 import HeonCore
 
 enum PanelKind: Hashable {
-    case settings, addons, passwords, autofill, downloads, library, shortcuts, clearData, extensions, welcome
+    case settings, addons, passwords, autofill, downloads, library, shortcuts, clearData, extensions, welcome, taskManager
     case space(String), boost(String)
     var title: String {
         switch self {
@@ -16,6 +16,7 @@ enum PanelKind: Hashable {
         case .passwords: return T("Mots de passe")
         case .autofill: return T("Adresses et cartes")
         case .downloads: return T("Téléchargements")
+        case .taskManager: return T("Gestionnaire de tâches")
         case .library: return T("Bibliothèque")
         case .shortcuts: return T("Raccourcis clavier")
         case .clearData: return T("Effacer les données de navigation")
@@ -42,6 +43,7 @@ enum Panels {
         case .passwords: view = AnyView(PasswordsView())
         case .autofill: view = AnyView(AutofillView()); size.height = 600
         case .downloads: view = AnyView(DownloadsView()); size = NSSize(width: 520, height: 480)
+        case .taskManager: view = AnyView(TaskManagerView()); size = NSSize(width: 620, height: 440)
         case .library: view = AnyView(LibraryView()); size = NSSize(width: 760, height: 600)
         case .shortcuts: view = AnyView(ShortcutsView()); size.height = 640
         case .clearData: view = AnyView(ClearDataView()); size = NSSize(width: 460, height: 360)
