@@ -705,6 +705,15 @@ extension WebEngine: WKNavigationDelegate {
 
 // MARK: - Interface (fenêtres, alertes, permissions)
 extension WebEngine: WKUIDelegate {
+    // Verrouillage du pointeur (jeux à la souris : viser, tourner la caméra). WebKit le refuse si l'app ne répond pas
+    // à ces demandes (méthodes non publiques de WKUIDelegate) : les jeux qui attendent le verrou au premier clic
+    // ne réagissaient plus aux clics (ex. Small Magic sur patch.gg). WebKit ne l'accorde qu'après un geste de
+    // l'utilisateur, et Échap le rend toujours. Surtout pas l'ancienne méthode `_webViewRequestPointerLock:` : WebKit
+    // la préfère quand elle existe, attend alors une réponse à part, et finit par refuser.
+    @objc(_webViewDidRequestPointerLock:completionHandler:)
+    func webViewDidRequestPointerLock(_ webView: WKWebView, completionHandler: @escaping (Bool) -> Void) {
+        completionHandler(true)
+    }
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
         guard let opener = webView as? HeonWebView else { return nil }
         let url = action.request.url?.absoluteString ?? ""

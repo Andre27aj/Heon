@@ -507,6 +507,34 @@ enum SelfTest {
         c.close(v.tabId)
     }
 
+    /// Jeux à la souris : un clic sur la zone de jeu obtient le verrouillage du pointeur (avant : toujours refusé).
+    private static func pointerLockProbe(_ c: BrowserWindowController) async {
+        NSApp.activate(ignoringOtherApps: true); c.window?.makeKeyAndOrderFront(nil)
+        c.open("about:blank"); await wait(0.5)
+        guard let v = c.activeWebView, let w = c.window else { return }
+        v.loadHTMLString("""
+            <canvas id=g width=400 height=300 style='position:absolute;left:20px;top:20px;background:#335'></canvas>
+            <script>window.__pl = 'rien'; const g = document.getElementById('g');
+            g.addEventListener('click', () => { const r = g.requestPointerLock(); if (r && r.catch) r.catch(e => __pl = 'refusé ' + e.name); });
+            document.addEventListener('pointerlockchange', () => { if (document.pointerLockElement === g) __pl = 'verrouillé'; });
+            document.addEventListener('pointerlockerror', () => { __pl = 'refusé'; });</script>
+            """, baseURL: URL(string: "https://jeu.heon.test/"))
+        await wait(1)
+        let p = v.convert(NSPoint(x: 200, y: 150), to: nil)
+        for t in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            if let e = NSEvent.mouseEvent(with: t, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                          windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: t == .leftMouseDown ? 1 : 0) { w.sendEvent(e) }
+            await wait(0.05)
+        }
+        await wait(1)
+        let r = (try? await v.evaluateJavaScript("window.__pl", in: nil, contentWorld: .page)) as? String ?? "?"
+        _ = try? await v.evaluateJavaScript("document.exitPointerLock()", in: nil, contentWorld: .page)
+        // WebKit refuse toujours le verrou à une fenêtre qui n'est pas au premier plan : rien à juger dans ce cas
+        if !NSApp.isActive || !w.isKeyWindow { soft(false, "jeux : verrouillage du pointeur non testé (fenêtre de test pas au premier plan)", r) }
+        else { check(r == "verrouillé", "jeux : un clic obtient le verrouillage du pointeur", r) }
+        c.close(v.tabId)
+    }
+
     /// Menu contextuel : entrées rangées selon ce qui est sous la souris (lien, sélection, champ, fond de page).
     private static func contextMenuProbe(_ c: BrowserWindowController) async {
         c.open("about:blank"); await wait(0.5)
@@ -709,6 +737,7 @@ enum SelfTest {
         case "pdf": await pdfProbe(c); return
         case "cmdclick": await cmdClickProbe(c); return
         case "ctxmenu": await contextMenuProbe(c); return
+        case "pointerlock": await pointerLockProbe(c); return
         case "videooverlay": await videoOverlayProbe(c); return
         case "menu-cmdclick": await contextMenuProbe(c); await cmdClickProbe(c); return
         case "mouseback": await mouseBackProbe(c); return
