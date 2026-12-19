@@ -191,6 +191,9 @@ const pageFrame = {
   // 1. Vitesse vidéo : pastille sur les vidéos + raccourcis S / D / R
   //    (pas de flou d'arrière-plan sur ce qui se pose sur une vidéo : dans WebKit, backdrop-filter au-dessus d'une vidéo
   //     la fait clignoter / passer au noir, surtout quand la pastille apparaît ou disparaît)
+  //    La pastille n'est jamais retirée puis remise (display) : chaque ajout / retrait d'un calque au-dessus de la vidéo
+  //    oblige WebKit à recomposer la page, et la vidéo passait au noir ou changeait de luminosité (HDR) à chaque survol,
+  //    puis 2 s plus tard quand la pastille partait. Elle reste en place, transparente et sans clics quand elle est cachée.
   // =====================================================================
   modules.push(
     (() => {
@@ -252,7 +255,7 @@ const pageFrame = {
       // --- pastille ---
       function buildUI() {
         const hostEl = document.createElement('arco-speed');
-        hostEl.style.cssText = 'all:initial;position:fixed;z-index:2147483647;top:0;left:0;display:none;pointer-events:auto';
+        hostEl.style.cssText = 'all:initial;position:fixed;z-index:2147483647;top:0;left:0;display:block;pointer-events:none;will-change:transform,opacity';
         const root = hostEl.attachShadow({ mode: 'closed' });
         root.append(
           styleTag(`
@@ -260,8 +263,8 @@ const pageFrame = {
           .pill{display:flex;align-items:center;gap:2px;padding:3px;border-radius:999px;background:rgba(18,18,22,.9);
             box-shadow:0 4px 18px rgba(0,0,0,.35),inset 0 0 0 1px rgba(255,255,255,.1);
             font:600 12px/1 -apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;color:#fff;
-            opacity:0;transform:translateY(-3px);transition:opacity .16s ease,transform .16s ease;user-select:none}
-          .pill.show{opacity:1;transform:none}
+            opacity:0;transition:opacity .16s ease;user-select:none;pointer-events:none;will-change:opacity}
+          .pill.show{opacity:1;pointer-events:auto}
           button{all:unset;cursor:pointer;height:24px;min-width:24px;padding:0 7px;border-radius:999px;display:grid;place-items:center;
             color:rgba(255,255,255,.86);font:inherit;box-sizing:border-box;transition:background .12s ease}
           button:hover{background:rgba(255,255,255,.14);color:#fff}
@@ -315,8 +318,7 @@ const pageFrame = {
       function show(ms) {
         mount();
         if (!place()) return;
-        ui.hostEl.style.display = 'block';
-        requestAnimationFrame(() => ui.pill.classList.add('show'));
+        if (!ui.pill.classList.contains('show')) requestAnimationFrame(() => ui && ui.pill.classList.add('show'));
         scheduleHide(ms);
       }
       function scheduleHide(ms) {
@@ -324,7 +326,6 @@ const pageFrame = {
         hideT = setTimeout(() => {
           if (!ui) return;
           ui.pill.classList.remove('show');
-          setTimeout(() => ui && !ui.pill.classList.contains('show') && (ui.hostEl.style.display = 'none'), 180);
         }, ms);
       }
       const flash = () => show(1600);
@@ -359,7 +360,7 @@ const pageFrame = {
         else change(desired === 1 ? lastNonOne : 1);
         flash();
       };
-      const onScroll = () => ui && ui.hostEl.style.display !== 'none' && place();
+      const onScroll = () => ui && ui.pill.classList.contains('show') && place();
       const onFs = () => ui && mount();
 
       return {
@@ -2280,8 +2281,8 @@ const pageFrame = {
       const css = `:host { all: initial; }
         button { position: fixed; z-index: 2147483646; display: flex; align-items: center; gap: 6px; border: 0; border-radius: 9px;
           padding: 6px 10px; background: rgba(20,16,30,.9); color: #fff; font: 12px -apple-system, sans-serif; cursor: pointer;
-          opacity: 0; transition: opacity .15s; }
-        button.show { opacity: 1; } button:hover { background: rgba(139,124,246,.92); }
+          opacity: 0; transition: opacity .15s; pointer-events: none; will-change: opacity; }
+        button.show { opacity: 1; pointer-events: auto; } button:hover { background: rgba(139,124,246,.92); }
         svg { width: 15px; height: 15px; }`;
       const ensure = () => {
         const parent = document.fullscreenElement && !(document.fullscreenElement instanceof HTMLVideoElement) ? document.fullscreenElement : document.documentElement;

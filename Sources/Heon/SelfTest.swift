@@ -467,6 +467,58 @@ enum SelfTest {
               "⌘+clic sur une carte gérée en JavaScript et sur une route #/ : nouvel onglet, la page reste", "ouverts=\(opened) page=\(v.url?.absoluteString ?? "-")")
     }
 
+    /// Pastilles posées sur une vidéo (vitesse, image dans l'image) : jamais retirées puis remises au survol ni quand elles
+    /// partent (chaque ajout / retrait d'un calque au-dessus de la vidéo la faisait passer au noir ou changer de luminosité).
+    private static func videoOverlayProbe(_ c: BrowserWindowController) async {
+        NSApp.activate(ignoringOtherApps: true); c.window?.makeKeyAndOrderFront(nil)
+        c.open("about:blank"); await wait(0.5)
+        guard let v = c.activeWebView, let w = c.window else { return }
+        v.loadHTMLString("""
+            <video id=v muted autoplay playsinline style='position:absolute;left:20px;top:20px;width:640px;height:360px'></video>
+            <script>const cv = document.createElement('canvas'); cv.width = 640; cv.height = 360; const x = cv.getContext('2d');
+            setInterval(() => { x.fillStyle = '#' + Math.floor(Math.random() * 999); x.fillRect(0, 0, 640, 360) }, 50);
+            const vid = document.getElementById('v'); vid.srcObject = cv.captureStream(20); vid.play();
+            window.__ops = [];
+            new MutationObserver(ms => { for (const m of ms) {
+              for (const n of m.removedNodes) if (/^(ARCO-SPEED|HEON-PIP)$/.test(n.nodeName)) __ops.push('retiré ' + n.nodeName);
+              if (m.type === 'attributes' && /^(ARCO-SPEED|HEON-PIP)$/.test(m.target.nodeName) && m.target.style.display === 'none') __ops.push('caché ' + m.target.nodeName);
+            } }).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['style'] });</script>
+            """, baseURL: URL(string: "https://video.heon.test/"))
+        await wait(1.5)
+        func move(_ x: Double, _ y: Double) {
+            let p = v.convert(NSPoint(x: x, y: y), to: nil)
+            if let e = NSEvent.mouseEvent(with: .mouseMoved, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                          windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: 0, pressure: 0) { w.sendEvent(e) }
+        }
+        // deux survols séparés par une disparition complète des pastilles (2,2 s)
+        for round in 0..<2 {
+            for i in 0..<6 { move(200 + Double(i * 20 + round * 5), 200); await wait(0.1) }
+            await wait(3)
+        }
+        let r = (try? await v.evaluateJavaScript("""
+            JSON.stringify({ ops: __ops, speed: !!document.querySelector('arco-speed'), pip: !!document.querySelector('heon-pip'),
+              speedPE: (s => s ? getComputedStyle(s).pointerEvents : '-')(document.querySelector('arco-speed')),
+              speedDisplay: (s => s ? s.style.display : '-')(document.querySelector('arco-speed')) })
+            """, in: nil, contentWorld: .page)) as? String ?? "?"
+        let ok = r.contains("\"ops\":[]") && r.contains("\"speed\":true") && r.contains("\"pip\":true") && r.contains("\"speedPE\":\"none\"") && r.contains("\"speedDisplay\":\"block\"")
+        // survol simulé pas reçu par la page (fenêtre de test pas au premier plan) : rien à juger, signalé sans bloquer
+        if r.contains("\"speed\":false") && r.contains("\"pip\":false") { soft(false, "vidéo : pastilles non testées (survol simulé non reçu)", r) }
+        else { check(ok, "vidéo : les pastilles (vitesse, image dans l’image) restent en place au survol et en partant, sans clics une fois cachées", r) }
+        // vidéos sans HDR (réglage actif par défaut) : les sites voient un écran et des décodeurs sans HDR, le reste inchangé
+        let sdr = (try? await v.callAsyncJavaScript("""
+            const ms = window.ManagedMediaSource || window.MediaSource;
+            const di = navigator.mediaCapabilities ? await navigator.mediaCapabilities.decodingInfo({ type: 'media-source', video: { contentType: 'video/mp4; codecs="hvc1.2.4.L153.B0"', width: 3840, height: 2160, bitrate: 2e7, framerate: 30, transferFunction: 'pq', hdrMetadataType: 'smpteSt2086' } }).then(r => r.supported, () => 'err') : 'absent';
+            return JSON.stringify({ hdrScreen: matchMedia('(dynamic-range: high)').matches, sdrScreen: matchMedia('(dynamic-range: standard)').matches,
+              vp9hdr: ms ? ms.isTypeSupported('video/webm; codecs="vp09.02.51.10.01.09.16.09.00"') : 'absent',
+              h264: ms ? ms.isTypeSupported('video/mp4; codecs="avc1.4d401f"') : 'absent',
+              hevcHdr: document.createElement('video').canPlayType('video/mp4; codecs="hvc1.2.4.L153.B0"'), di });
+            """, arguments: [:], in: nil, contentWorld: .page)) as? String ?? "?"
+        let sdrOK = sdr.contains("\"hdrScreen\":false") && sdr.contains("\"sdrScreen\":true") && sdr.contains("\"vp9hdr\":false")
+            && sdr.contains("\"h264\":true") && sdr.contains("\"hevcHdr\":\"\"") && !sdr.contains("\"di\":true")
+        check(sdrOK, "vidéos sans HDR : les sites voient un écran sans HDR (versions normales envoyées), H.264 toujours accepté", sdr)
+        c.close(v.tabId)
+    }
+
     /// Menu contextuel : entrées rangées selon ce qui est sous la souris (lien, sélection, champ, fond de page).
     private static func contextMenuProbe(_ c: BrowserWindowController) async {
         c.open("about:blank"); await wait(0.5)
@@ -669,6 +721,7 @@ enum SelfTest {
         case "pdf": await pdfProbe(c); return
         case "cmdclick": await cmdClickProbe(c); return
         case "ctxmenu": await contextMenuProbe(c); return
+        case "videooverlay": await videoOverlayProbe(c); return
         case "menu-cmdclick": await contextMenuProbe(c); await cmdClickProbe(c); return
         case "mouseback": await mouseBackProbe(c); return
         case "heavy": await heavyProbe(c); return
