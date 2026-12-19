@@ -669,6 +669,7 @@ enum SelfTest {
         case "pdf": await pdfProbe(c); return
         case "cmdclick": await cmdClickProbe(c); return
         case "ctxmenu": await contextMenuProbe(c); return
+        case "menu-cmdclick": await contextMenuProbe(c); await cmdClickProbe(c); return
         case "mouseback": await mouseBackProbe(c); return
         case "heavy": await heavyProbe(c); return
         case "taskman": await taskManProbe(c); return
