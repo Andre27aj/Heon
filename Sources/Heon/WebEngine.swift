@@ -191,14 +191,8 @@ final class WebEngine: NSObject {
         const its = ManagedMediaSource.isTypeSupported.bind(ManagedMediaSource);
         ManagedMediaSource.isTypeSupported = (t) => hdrType(t) ? false : its(t);
       }
-      // HLS (.m3u8) lu par WebKit lui-même : le lecteur d'Apple choisit seul la version HDR sur un écran XDR, sans rien
-      // demander à la page (luminosité qui chute puis remonte en 1 s, sous-titres compris). On dit qu'on ne sait pas le
-      // lire : le site passe alors par sa bibliothèque JavaScript (hls.js, comme dans Chrome / Arc), où le tri ci-dessus
-      // s'applique. Seulement si cette voie existe (MediaSource), sinon la vidéo ne se lirait plus.
-      const hasMSE = !!(window.MediaSource || window.ManagedMediaSource);
-      const hls = (t) => hasMSE && typeof t === 'string' && /mpegurl/i.test(t);
       const cpt = HTMLMediaElement.prototype.canPlayType;
-      HTMLMediaElement.prototype.canPlayType = function (t) { return hdrType(t) || hls(t) ? '' : cpt.call(this, t); };
+      HTMLMediaElement.prototype.canPlayType = function (t) { return hdrType(t) ? '' : cpt.call(this, t); };
       const mc = navigator.mediaCapabilities;
       if (mc && mc.decodingInfo) {
         const di = mc.decodingInfo.bind(mc);

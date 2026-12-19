@@ -511,13 +511,10 @@ enum SelfTest {
             return JSON.stringify({ hdrScreen: matchMedia('(dynamic-range: high)').matches, sdrScreen: matchMedia('(dynamic-range: standard)').matches,
               vp9hdr: ms ? ms.isTypeSupported('video/webm; codecs="vp09.02.51.10.01.09.16.09.00"') : 'absent',
               h264: ms ? ms.isTypeSupported('video/mp4; codecs="avc1.4d401f"') : 'absent',
-              hevcHdr: document.createElement('video').canPlayType('video/mp4; codecs="hvc1.2.4.L153.B0"'),
-              hls: document.createElement('video').canPlayType('application/vnd.apple.mpegurl'),
-              mp4: document.createElement('video').canPlayType('video/mp4'), di });
+              hevcHdr: document.createElement('video').canPlayType('video/mp4; codecs="hvc1.2.4.L153.B0"'), di });
             """, arguments: [:], in: nil, contentWorld: .page)) as? String ?? "?"
         let sdrOK = sdr.contains("\"hdrScreen\":false") && sdr.contains("\"sdrScreen\":true") && sdr.contains("\"vp9hdr\":false")
             && sdr.contains("\"h264\":true") && sdr.contains("\"hevcHdr\":\"\"") && !sdr.contains("\"di\":true")
-            && sdr.contains("\"hls\":\"\"") && !sdr.contains("\"mp4\":\"\"")
         check(sdrOK, "vidéos sans HDR : les sites voient un écran sans HDR (versions normales envoyées), H.264 toujours accepté", sdr)
         c.close(v.tabId)
     }
