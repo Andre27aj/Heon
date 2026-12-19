@@ -156,55 +156,12 @@ final class WebEngine: NSObject {
         }
         ucc.addUserScript(WKUserScript(source: Self.mediaSessionHook, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .page))
         ucc.addUserScript(WKUserScript(source: Self.fullscreenHolder, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .page))
-        if Store.shared.addons.on("sdrVideo") {
-            ucc.addUserScript(WKUserScript(source: Self.sdrVideo, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .page))
-        }
         // notifications des sites (jamais en navigation privée)
         if !privateMode {
             ucc.addUserScript(WKUserScript(source: SiteNotifications.shim(granted: SiteNotifications.grantedOrigins, denied: SiteNotifications.deniedOrigins),
                                            injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .page))
         }
     }
-
-    // Vidéos sans HDR : sur un écran XDR, WebKit (Safari comme Héon) fait varier la luminosité de l'écran quand une vidéo
-    // HDR démarre, s'arrête, passe en plein écran ou qu'un élément se pose dessus : fondus au noir, éclaircissements.
-    // Les sites choisissent la version HDR d'après ce que le navigateur annonce : on annonce un écran et des décodeurs
-    // sans HDR, et ils envoient la version normale (YouTube, Netflix, Prime, Vimeo…). Chrome / Arc ne font pas ces sauts.
-    static let sdrVideo = """
-    (() => { try {
-      if (window.__heonSDR) return; Object.defineProperty(window, '__heonSDR', { value: true });
-      const hdrType = (t) => typeof t === 'string' && (/eotf=(smpte2084|arib-std-b67)|vp0?9\\.02\\.|hdr|dolby|dvh1|dvhe|dav1/i.test(t)
-        || /(hev1|hvc1)\\.2\\./i.test(t) || /av01\\.\\d\\.\\d+[MH]\\.1[02]\\b/i.test(t));
-      const mm = window.matchMedia;
-      window.matchMedia = function (q) {
-        const r = mm.call(this, q);
-        if (typeof q === 'string' && /dynamic-range\\s*:\\s*high/i.test(q)) {
-          return new Proxy(r, { get: (o, k) => k === 'matches' ? false : (typeof o[k] === 'function' ? o[k].bind(o) : o[k]) });
-        }
-        return r;
-      };
-      if (window.MediaSource && MediaSource.isTypeSupported) {
-        const its = MediaSource.isTypeSupported.bind(MediaSource);
-        MediaSource.isTypeSupported = (t) => hdrType(t) ? false : its(t);
-      }
-      if (window.ManagedMediaSource && ManagedMediaSource.isTypeSupported) {
-        const its = ManagedMediaSource.isTypeSupported.bind(ManagedMediaSource);
-        ManagedMediaSource.isTypeSupported = (t) => hdrType(t) ? false : its(t);
-      }
-      const cpt = HTMLMediaElement.prototype.canPlayType;
-      HTMLMediaElement.prototype.canPlayType = function (t) { return hdrType(t) ? '' : cpt.call(this, t); };
-      const mc = navigator.mediaCapabilities;
-      if (mc && mc.decodingInfo) {
-        const di = mc.decodingInfo.bind(mc);
-        mc.decodingInfo = (c) => {
-          const v = c && c.video;
-          if (v && (v.hdrMetadataType || /pq|hlg/i.test(v.transferFunction || '') || hdrType(v.contentType)))
-            return Promise.resolve({ supported: false, smooth: false, powerEfficient: false });
-          return di(c);
-        };
-      }
-    } catch (_) {} })();
-    """
 
     // Plein écran d'une <video> posée dans un lecteur de même taille (sous-titres, boutons par-dessus) : c'est le lecteur
     // entier qui passe en plein écran. Sinon WebKit montre la vidéo seule (plein écran natif) et les sous-titres dessinés

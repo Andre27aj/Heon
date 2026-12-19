@@ -526,7 +526,6 @@ struct AddonsView: View {
                         Text(T("La vidéo continue pendant que tu fais autre chose (pas pour les appels visio).")).font(.caption).foregroundStyle(.secondary)
                     }
                     toggle("pipButton", T("Bouton « Image dans l’image »"), T("Au survol d’une vidéo, sur tous les sites (même ceux qui l’ont désactivée)."))
-                    toggle("sdrVideo", T("Vidéos sans HDR"), T("Évite les fondus au noir et les sauts de luminosité de l’écran pendant les vidéos (écrans XDR). Les sites envoient la version normale de la vidéo."))
                     toggle("explain", T("Expliquer / traduire la sélection"), T("Un petit bouton près du texte sélectionné ; la réponse vient de l’IA réglée dans Héon."))
                     toggle("linkPreview", T("Aperçu des liens (⇧ au survol)"), T("Garde ⇧ appuyé sur un lien : un résumé de la page s’affiche sans l’ouvrir."))
                     toggle("popupGuard", T("Bloquer les onglets de pub"), T("Les lecteurs vidéo (streaming…) et régies qui ouvrent un onglet de pub à chaque clic : l’onglet n’est pas ouvert (message avec « Ouvrir » au cas où). Les connexions Google, Apple, PayPal… restent permises."))

@@ -998,7 +998,5 @@
  "Mode sombre": "Dark mode",
  "Réactiver le bloqueur": "Turn the blocker back on",
  "Couper le bloqueur": "Turn off the blocker",
- "Le dossier du projet ({0}) est introuvable : cette copie suit maintenant les versions publiées sur GitHub.": "The project folder ({0}) can't be found: this copy now follows the versions published on GitHub.",
- "Vidéos sans HDR": "Videos without HDR",
- "Évite les fondus au noir et les sauts de luminosité de l’écran pendant les vidéos (écrans XDR). Les sites envoient la version normale de la vidéo.": "Prevents fades to black and screen brightness jumps during videos (XDR displays). Sites send the regular version of the video."
+ "Le dossier du projet ({0}) est introuvable : cette copie suit maintenant les versions publiées sur GitHub.": "The project folder ({0}) can't be found: this copy now follows the versions published on GitHub."
 }

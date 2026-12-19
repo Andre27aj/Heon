@@ -504,18 +504,6 @@ enum SelfTest {
         // survol simulé pas reçu par la page (fenêtre de test pas au premier plan) : rien à juger, signalé sans bloquer
         if r.contains("\"speed\":false") && r.contains("\"pip\":false") { soft(false, "vidéo : pastilles non testées (survol simulé non reçu)", r) }
         else { check(ok, "vidéo : les pastilles (vitesse, image dans l’image) restent en place au survol et en partant, sans clics une fois cachées", r) }
-        // vidéos sans HDR (réglage actif par défaut) : les sites voient un écran et des décodeurs sans HDR, le reste inchangé
-        let sdr = (try? await v.callAsyncJavaScript("""
-            const ms = window.ManagedMediaSource || window.MediaSource;
-            const di = navigator.mediaCapabilities ? await navigator.mediaCapabilities.decodingInfo({ type: 'media-source', video: { contentType: 'video/mp4; codecs="hvc1.2.4.L153.B0"', width: 3840, height: 2160, bitrate: 2e7, framerate: 30, transferFunction: 'pq', hdrMetadataType: 'smpteSt2086' } }).then(r => r.supported, () => 'err') : 'absent';
-            return JSON.stringify({ hdrScreen: matchMedia('(dynamic-range: high)').matches, sdrScreen: matchMedia('(dynamic-range: standard)').matches,
-              vp9hdr: ms ? ms.isTypeSupported('video/webm; codecs="vp09.02.51.10.01.09.16.09.00"') : 'absent',
-              h264: ms ? ms.isTypeSupported('video/mp4; codecs="avc1.4d401f"') : 'absent',
-              hevcHdr: document.createElement('video').canPlayType('video/mp4; codecs="hvc1.2.4.L153.B0"'), di });
-            """, arguments: [:], in: nil, contentWorld: .page)) as? String ?? "?"
-        let sdrOK = sdr.contains("\"hdrScreen\":false") && sdr.contains("\"sdrScreen\":true") && sdr.contains("\"vp9hdr\":false")
-            && sdr.contains("\"h264\":true") && sdr.contains("\"hevcHdr\":\"\"") && !sdr.contains("\"di\":true")
-        check(sdrOK, "vidéos sans HDR : les sites voient un écran sans HDR (versions normales envoyées), H.264 toujours accepté", sdr)
         c.close(v.tabId)
     }
 
