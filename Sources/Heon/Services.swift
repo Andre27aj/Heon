@@ -973,9 +973,23 @@ final class Updater {
         }
         if let r = ready { if manual { offer(r.version) }; return }
         Task {
-            let r = own.channel == "github" ? await checkGithub(own) : await checkLocal(own)
+            var r: (version: String, app: URL)?
+            var lost: String?
+            if own.channel == "github" { r = await checkGithub(own) }
+            else if let src = own.source, !FileManager.default.fileExists(atPath: src) {
+                // dossier du projet déplacé ou supprimé : avant, plus aucune mise à jour, sans rien dire.
+                // On suit alors les versions publiées (même signature exigée), et on le dit.
+                lost = src
+                Log.w("mise à jour locale : dossier source introuvable (\(src)), versions publiées utilisées")
+                r = await checkGithub(own)
+            } else { r = await checkLocal(own) }
+            let found = r, missing = lost
             await MainActor.run {
-                if let r { self.ready = r; self.offer(r.version) }
+                if let r = found { self.ready = r; self.offer(r.version) }
+                else if manual, let lost = missing {
+                    Importers.alert(T("Héon est à jour"), T("Version {0}.", appVersion()) + "\n\n" +
+                        T("Le dossier du projet ({0}) est introuvable : cette copie suit maintenant les versions publiées sur GitHub.", lost))
+                }
                 else if manual { Importers.alert(T("Héon est à jour"), T("Version {0}.", appVersion())) }
             }
         }
@@ -1020,7 +1034,8 @@ final class Updater {
     }
 
     private func checkGithub(_ own: BuildInfo) async -> (version: String, app: URL)? {
-        guard let repo = own.repo, repo.range(of: "^[\\w.-]+/[\\w.-]+$", options: .regularExpression) != nil else { return nil }
+        let repo = own.repo ?? "Andre27aj/heon-versions"
+        guard repo.range(of: "^[\\w.-]+/[\\w.-]+$", options: .regularExpression) != nil else { return nil }
         var req = URLRequest(url: URL(string: "https://api.github.com/repos/\(repo)/releases/latest")!)
         req.setValue("Heon-Updater", forHTTPHeaderField: "User-Agent")
         guard let (d, _) = try? await URLSession.shared.data(for: req), let rel = try? JSONSerialization.jsonObject(with: d) as? [String: Any],

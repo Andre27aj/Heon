@@ -56,7 +56,7 @@ NOW=$(($(date +%s) * 1000))
 if [[ $PUBLIC == 1 ]]; then
   printf '{"builtAt":%s,"version":"%s","channel":"github","repo":"%s"}' "$NOW" "$VERSION" "$REPO" > "$APP/Contents/Resources/arco-build.json"
 else
-  printf '{"builtAt":%s,"version":"%s","channel":"local","source":"%s"}' "$NOW" "$VERSION" "$ROOT" > "$APP/Contents/Resources/arco-build.json"
+  printf '{"builtAt":%s,"version":"%s","channel":"local","source":"%s","repo":"%s"}' "$NOW" "$VERSION" "$ROOT" "$REPO" > "$APP/Contents/Resources/arco-build.json"
 fi
 
 cat > "$APP/Contents/Info.plist" <<PLIST

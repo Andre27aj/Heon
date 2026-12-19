@@ -1306,9 +1306,11 @@ const pageFrame = {
       if (!a || a.hasAttribute('download')) return null;
       const href = a.href;
       if (!href || !/^https?:/i.test(href)) return null;
-      // simple ancre dans la même page (#section) : on laisse le site faire
+      // simple ancre dans la même page (#section) : on laisse le site faire ; mais une route d'appli web
+      // (#/boite, #!/page) est une vraie page : nouvel onglet
       const here = location.href.split('#')[0];
-      if (href.includes('#') && href.split('#')[0] === here) return null;
+      const [base, hash = ''] = href.split('#');
+      if (href.includes('#') && base === here && !/^!?\//.test(hash)) return null;
       return href;
     };
     const onClick = (e) => {
@@ -1316,7 +1318,12 @@ const pageFrame = {
       const mod = e.type === 'auxclick' ? e.button === 1 : e.button === 0 && (mac ? e.metaKey : e.ctrlKey);
       if (!mod) return;
       const href = linkOf(e);
-      if (!href) return;
+      // pas un vrai lien (carte, bouton, ligne de tableau qui change la page en JavaScript) : Héon est prévenu
+      // et envoie dans un nouvel onglet la page que le site ouvre juste après, au lieu de quitter celle-ci
+      if (!href) {
+        if (isTop && !e.composedPath().some((n) => n instanceof HTMLAnchorElement)) heonBridge.send('link:cmd-press', !!e.shiftKey);
+        return;
+      }
       e.preventDefault();
       e.stopImmediatePropagation();
       heonBridge.send('link:open-tab', href, !!e.shiftKey);

@@ -234,9 +234,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WebHost, NSMenuDelegat
         return ["error": T("Les extensions demandent macOS 15.4 ou plus récent.")]
     }
 
-    /// Menu contextuel des pages : entrées de Héon ajoutées à celles de WebKit.
+    /// Menu contextuel des pages : entrées de Héon rangées avec celles de WebKit, selon ce qui est sous la souris.
+    /// Avant, toutes les entrées de Héon s'empilaient en haut (outils de page même sur un lien, une image ou un champ).
+    /// - lien : les façons d'ouvrir le lien regroupées sous « Ouvrir dans un nouvel onglet », la note à la fin ;
+    /// - texte sélectionné : le menu de WebKit (Copier, Rechercher…), puis « Ajouter aux notes » ;
+    /// - champ de saisie, image : le menu de WebKit seul ;
+    /// - fond de page : Précédent / Recharger d'abord, puis les outils de la page et un sous-menu « Ce site ».
     func contextMenu(_ menu: NSMenu, webView: HeonWebView, info: [String: String]) {
-        let link = info["link"] ?? ""
+        // l'info vient de la page (événement contextmenu) : on n'en parle que si WebKit voit la même chose
+        defer { webView.lastContext = [:] }
+        let ids = Set(menu.items.compactMap { $0.identifier?.rawValue })
+        func has(_ part: String) -> Bool { ids.contains { $0.contains(part) } }
+        let onLink = has("OpenLink") || has("CopyLink")
+        let onImage = has("CopyImage") || has("OpenImage") || has("DownloadImage")
+        let onField = has("Paste") || has("Cut")
+        let link = onLink ? (info["link"] ?? "") : ""
+        let sel = (info["selection"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         for item in menu.items {
             switch item.identifier?.rawValue {
             case "WKMenuItemIdentifierOpenLinkInNewWindow": item.title = T("Ouvrir dans un nouvel onglet")
@@ -246,54 +259,77 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WebHost, NSMenuDelegat
             default: break
             }
         }
-        var extra: [NSMenuItem] = []
-        func add(_ title: String, _ fn: @escaping () -> Void) { extra.append(ClosureMenuItem(title: title, action: fn)) }
+        // les ajouts de fin vont avant « Inspecter l'élément » (toujours en dernier)
+        func insertAtEnd(_ items: [NSMenuItem]) {
+            guard !items.isEmpty else { return }
+            var at = menu.items.firstIndex { $0.identifier?.rawValue == "WKMenuItemIdentifierInspectElement" } ?? menu.items.count
+            if at > 0, !menu.items[at - 1].isSeparatorItem { menu.insertItem(.separator(), at: at); at += 1 }
+            for (i, it) in items.enumerated() { menu.insertItem(it, at: at + i) }
+            let end = at + items.count
+            if end < menu.items.count, !menu.items[end].isSeparatorItem { menu.insertItem(.separator(), at: end) }
+        }
+        func item(_ title: String, _ fn: @escaping () -> Void) -> NSMenuItem { ClosureMenuItem(title: title, action: fn) }
+        let space = store.state.spaceOf(webView.tabId)
+        let notesOK = space.flatMap { store.space($0) }.map { !$0.isPrivate } ?? false
+        let pageURL = webView.url?.absoluteString ?? "", pageTitle = webView.title ?? ""
+
         if !link.isEmpty {
-            add(T("Ouvrir dans Peek")) { self.openPeek(url: link, from: webView.tabId) }
-            add(T("Ouvrir en arrière-plan")) { self.openTab(url: link, from: webView.tabId, background: true) }
-            let spaces = store.state.spaces.filter { !$0.isPrivate && $0.id != store.state.spaceOf(webView.tabId) }
+            var open: [NSMenuItem] = [
+                item(T("Ouvrir en arrière-plan")) { self.openTab(url: link, from: webView.tabId, background: true) },
+                item(T("Ouvrir dans Peek")) { self.openPeek(url: link, from: webView.tabId) },
+            ]
+            let spaces = store.state.spaces.filter { !$0.isPrivate && $0.id != space }
             if !spaces.isEmpty {
                 let sub = NSMenu()
-                for sp in spaces { sub.addItem(ClosureMenuItem(title: (sp.emoji.isEmpty ? "" : sp.emoji + " ") + sp.name) { self.openInSpace(link, spaceId: sp.id) }) }
+                for sp in spaces { sub.addItem(item((sp.emoji.isEmpty ? "" : sp.emoji + " ") + sp.name) { self.openInSpace(link, spaceId: sp.id) }) }
                 let it = NSMenuItem(title: T("Ouvrir dans l’espace"), action: nil, keyEquivalent: "")
                 it.submenu = sub
-                extra.append(it)
+                open.append(it)
             }
-            if store.settings.splitView { add(T("Ouvrir en split view")) {
+            if store.settings.splitView { open.append(item(T("Ouvrir en split view")) {
                 let id = self.store.createTab(url: link, spaceId: self.store.state.spaceOf(webView.tabId), after: webView.tabId)
                 self.split(webView.tabId, id)
-            } }
-            extra.append(.separator())
-        }
-        // carnet de l'espace : le passage sélectionné (avec la source), le lien, ou la page
-        let sel = (info["selection"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        if let sid = store.state.spaceOf(webView.tabId), store.space(sid)?.isPrivate == false {
-            let pageURL = webView.url?.absoluteString ?? "", pageTitle = webView.title ?? ""
-            let entry: String? = !sel.isEmpty ? "« \(sel) »\n— \(pageTitle.isEmpty ? pageURL : pageTitle) \(pageURL)"
-                : !link.isEmpty ? (info["text"].flatMap { $0.isEmpty ? nil : $0 + " " } ?? "") + link
-                : pageURL.hasPrefix("http") ? "\(pageTitle) \(pageURL)" : nil
-            if let entry {
-                add(!sel.isEmpty ? T("Ajouter la sélection aux notes") : !link.isEmpty ? T("Ajouter le lien aux notes") : T("Ajouter la page aux notes")) {
-                    self.addToNotes(entry, spaceId: sid)
-                }
+            }) }
+            // juste sous « Ouvrir dans un nouvel onglet » de WebKit (sinon en tête)
+            let anchor = menu.items.firstIndex { $0.identifier?.rawValue == "WKMenuItemIdentifierOpenLinkInNewWindow" }
+            var at = anchor.map { $0 + 1 } ?? 0
+            for it in open { menu.insertItem(it, at: at); at += 1 }
+            if anchor == nil, at < menu.items.count, !menu.items[at].isSeparatorItem { menu.insertItem(.separator(), at: at) }
+            if notesOK, let sid = space {
+                let entry = (info["text"].flatMap { $0.isEmpty ? nil : $0 + " " } ?? "") + link
+                insertAtEnd([item(T("Ajouter le lien aux notes")) { self.addToNotes(entry, spaceId: sid) }])
             }
+            return
         }
-        let host = URLs.hostOf(webView.url?.absoluteString ?? "")
-        if !host.isEmpty {
-            add(T("Mode lecture")) { self.toggleReader() }
-            add(T("Traduire la page")) { self.translate() }
-            add(store.addons.dark(for: host) ? T("Désactiver le mode sombre pour ce site") : T("Mode sombre pour ce site")) { self.toggleDarkSite() }
-            add(T("Booster ce site…")) { self.editBoost(host) }
-            if store.addons.on("adblock") {
-                add(Blocker.shared.isAllowed(host) ? T("Réactiver le bloqueur sur ce site") : T("Couper le bloqueur pour ce site")) { Blocker.shared.toggleSite(host); webView.reload() }
+        if onField || onImage { return }
+        if !sel.isEmpty {
+            if notesOK, let sid = space {
+                let entry = "« \(sel) »\n— \(pageTitle.isEmpty ? pageURL : pageTitle) \(pageURL)"
+                insertAtEnd([item(T("Ajouter la sélection aux notes")) { self.addToNotes(entry, spaceId: sid) }])
             }
-            add(T("Capture d’écran…")) { self.screenshot() }
-            if AI.shared.available { add(T("Demander à la page (IA)")) { self.askPage(nil) } }
+            return
         }
-        if !extra.isEmpty {
-            menu.insertItem(.separator(), at: 0)
-            for (i, it) in extra.enumerated() { menu.insertItem(it, at: i) }
+        // fond de page
+        let host = URLs.hostOf(pageURL)
+        guard !host.isEmpty else { return }
+        var tools = [
+            item(T("Mode lecture")) { self.toggleReader() },
+            item(T("Traduire la page")) { self.translate() },
+            item(T("Capture d’écran…")) { self.screenshot() },
+        ]
+        if AI.shared.available { tools.append(item(T("Demander à la page (IA)")) { self.askPage(nil) }) }
+        if notesOK, let sid = space, pageURL.hasPrefix("http") {
+            tools.append(item(T("Ajouter la page aux notes")) { self.addToNotes("\(pageTitle) \(pageURL)", spaceId: sid) })
         }
+        let site = NSMenu()
+        site.addItem(item(store.addons.dark(for: host) ? T("Désactiver le mode sombre") : T("Mode sombre")) { self.toggleDarkSite() })
+        site.addItem(item(T("Booster ce site…")) { self.editBoost(host) })
+        if store.addons.on("adblock") {
+            site.addItem(item(Blocker.shared.isAllowed(host) ? T("Réactiver le bloqueur") : T("Couper le bloqueur")) { Blocker.shared.toggleSite(host); webView.reload() })
+        }
+        let siteItem = NSMenuItem(title: T("Ce site ({0})", host), action: nil, keyEquivalent: "")
+        siteItem.submenu = site
+        insertAtEnd(tools + [.separator(), siteItem])
     }
 
     // MARK: actions

@@ -434,6 +434,72 @@ enum SelfTest {
         let after = today.dropFirst(i + 1).prefix(3).map { URLs.hostOf(Store.shared.tab($0)?.url ?? "") }
         check(after == ["a.heon.test", "b.heon.test", "c.heon.test"] && c.model.activeId == page,
               "⌘+clic : un onglet par lien, dans l’ordre des clics, la page reste affichée", "\(after) actif=\(c.model.activeId == page)")
+        // pop-up du site juste après un ⌘+clic (même geste) : ignorée ; 0,35 s plus tard (autre clic) : plus ignorée
+        e.markOpened(from: page, url: "https://d.heon.test/")
+        let same = e.justOpened(from: page, within: 0.3)
+        await wait(0.35)
+        check(same && !e.justOpened(from: page, within: 0.3), "⌘+clic : deux clics rapides ouverts par le site donnent deux onglets")
+
+        // vrai ⌘+clic sur des éléments qui ne sont pas des liens (le site change la page en JavaScript), et route #/
+        guard let v = c.activeWebView else { return }
+        v.loadHTMLString("""
+            <div id=card style='position:absolute;left:20px;top:20px;width:200px;height:60px;background:#ccc' onclick="location.href='https://carte.heon.test/fiche'">carte</div>
+            <a id=route href='#/boite' style='position:absolute;left:20px;top:120px'>route</a>
+            """, baseURL: URL(string: "https://cmd.heon.test/"))
+        await wait(1)
+        func cmdClick(_ id: String) async {
+            guard let r = try? await v.evaluateJavaScript("(r => [r.left + r.width / 2, r.top + r.height / 2])(document.getElementById('\(id)').getBoundingClientRect())", in: nil, contentWorld: .page) as? [Double],
+                  r.count == 2, let w = c.window else { return }
+            let p = v.convert(NSPoint(x: r[0], y: r[1]), to: nil)
+            for t in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                if let ev = NSEvent.mouseEvent(with: t, location: p, modifierFlags: .command, timestamp: ProcessInfo.processInfo.systemUptime,
+                                               windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: t == .leftMouseDown ? 1 : 0) { w.sendEvent(ev) }
+                await wait(0.05)
+            }
+            await wait(0.8)
+        }
+        let before = Set(Store.shared.space(c.model.spaceId)?.today ?? [])
+        await cmdClick("card")
+        await cmdClick("route")
+        let opened = (Store.shared.space(c.model.spaceId)?.today ?? []).filter { !before.contains($0) }.map { Store.shared.tab($0)?.url ?? "" }
+        let stayed = v.url?.host == "cmd.heon.test" && !(v.url?.absoluteString.contains("#/") ?? true)
+        check(opened.contains("https://carte.heon.test/fiche") && opened.contains { $0.hasSuffix("#/boite") } && stayed,
+              "⌘+clic sur une carte gérée en JavaScript et sur une route #/ : nouvel onglet, la page reste", "ouverts=\(opened) page=\(v.url?.absoluteString ?? "-")")
+    }
+
+    /// Menu contextuel : entrées rangées selon ce qui est sous la souris (lien, sélection, champ, fond de page).
+    private static func contextMenuProbe(_ c: BrowserWindowController) async {
+        c.open("about:blank"); await wait(0.5)
+        guard let v = c.activeWebView else { return }
+        v.loadHTMLString("<p>page</p>", baseURL: URL(string: "https://menu.heon.test/"))
+        await wait(0.8)
+        func menu(_ ids: [String]) -> NSMenu {
+            let m = NSMenu()
+            for id in ids {
+                if id == "-" { m.addItem(.separator()); continue }
+                let it = NSMenuItem(title: id.replacingOccurrences(of: "WKMenuItemIdentifier", with: ""), action: nil, keyEquivalent: "")
+                it.identifier = NSUserInterfaceItemIdentifier(id); m.addItem(it)
+            }
+            return m
+        }
+        func titles(_ m: NSMenu) -> [String] { m.items.map { $0.isSeparatorItem ? "-" : $0.title } }
+        guard let d = AppDelegate.shared else { return }
+        let link = menu(["WKMenuItemIdentifierOpenLink", "WKMenuItemIdentifierOpenLinkInNewWindow", "WKMenuItemIdentifierDownloadLinkedFile", "-", "WKMenuItemIdentifierCopyLink", "-", "WKMenuItemIdentifierInspectElement"])
+        d.contextMenu(link, webView: v, info: ["link": "https://x.heon.test/", "text": "x"])
+        let lt = titles(link)
+        let iNew = lt.firstIndex(of: T("Ouvrir dans un nouvel onglet")) ?? -9
+        let linkOK = lt.firstIndex(of: T("Ouvrir en arrière-plan")) == iNew + 1 && lt.firstIndex(of: T("Ouvrir dans Peek")) == iNew + 2
+            && lt.last == "InspectElement" && !lt.contains(T("Mode lecture"))
+        let field = menu(["WKMenuItemIdentifierCut", "WKMenuItemIdentifierCopy", "WKMenuItemIdentifierPaste"])
+        d.contextMenu(field, webView: v, info: [:])
+        // info périmée d'un clic droit précédent sur un lien : ignorée (WebKit ne voit pas de lien)
+        let page = menu(["WKMenuItemIdentifierGoBack", "WKMenuItemIdentifierReload", "-", "WKMenuItemIdentifierInspectElement"])
+        d.contextMenu(page, webView: v, info: ["link": "https://vieux.heon.test/"])
+        let pt = titles(page)
+        let pageOK = pt.first == "GoBack" && pt.contains(T("Mode lecture")) && pt.contains(T("Ce site ({0})", "menu.heon.test"))
+            && !pt.contains(T("Ouvrir dans Peek")) && pt.last == "InspectElement" && !zip(pt, pt.dropFirst()).contains { $0 == "-" && $1 == "-" }
+        check(linkOK && field.items.count == 3 && pageOK, "menu contextuel : rangé selon le lien, le champ ou le fond de page",
+              "lien=\(lt) champ=\(titles(field)) page=\(pt)")
     }
 
     /// Lecteur PDF : un glisser de souris sélectionne le texte ; pivoter tourne toutes les pages dans le même sens.
@@ -602,6 +668,7 @@ enum SelfTest {
         case "peek": await peekProbe(c); return
         case "pdf": await pdfProbe(c); return
         case "cmdclick": await cmdClickProbe(c); return
+        case "ctxmenu": await contextMenuProbe(c); return
         case "mouseback": await mouseBackProbe(c); return
         case "heavy": await heavyProbe(c); return
         case "taskman": await taskManProbe(c); return

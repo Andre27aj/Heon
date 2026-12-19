@@ -992,5 +992,11 @@
  "Endormir": "Sleep",
  "Total : {0}": "Total: {0}",
  "· sans les processus partagés de WebKit (affichage, réseau)": "· excluding WebKit's shared processes (graphics, network)",
- "Cette page utilise {0} Go de mémoire": "This page is using {0} GB of memory"
+ "Cette page utilise {0} Go de mémoire": "This page is using {0} GB of memory",
+ "Ce site ({0})": "This site ({0})",
+ "Désactiver le mode sombre": "Turn off dark mode",
+ "Mode sombre": "Dark mode",
+ "Réactiver le bloqueur": "Turn the blocker back on",
+ "Couper le bloqueur": "Turn off the blocker",
+ "Le dossier du projet ({0}) est introuvable : cette copie suit maintenant les versions publiées sur GitHub.": "The project folder ({0}) can't be found: this copy now follows the versions published on GitHub."
 }

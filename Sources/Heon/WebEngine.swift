@@ -66,6 +66,9 @@ final class HeonWebView: WKWebView {
     var videoPressAt: Date = .distantPast
     /// onglet ouvert vide par une page (opener = site de la page) : sa première vraie adresse est vérifiée
     var popupFrom: (site: String, at: Date)?
+    /// ⌘+clic sur un élément qui n'est pas un lien (le site change la page en JavaScript) : la page qu'il ouvre
+    /// dans la seconde part dans un nouvel onglet
+    var cmdPress: (at: Date, shift: Bool)?
 
     override func willOpenMenu(_ menu: NSMenu, with event: NSEvent) {
         super.willOpenMenu(menu, with: event)
@@ -454,8 +457,8 @@ final class WebEngine: NSObject {
     /// navigation WebKit, window.open du site) ; seul le premier ouvre un onglet.
     private static var lastOpen: [String: (url: String, at: Date)] = [:]
     /// `url` donné : seul ce même lien compte (deux ⌘+clics rapides sur deux liens différents ouvrent bien deux onglets).
-    func justOpened(from tabId: String, url: String? = nil) -> Bool {
-        guard let l = Self.lastOpen[tabId], Date().timeIntervalSince(l.at) < 0.6 else { return false }
+    func justOpened(from tabId: String, url: String? = nil, within: TimeInterval = 0.6) -> Bool {
+        guard let l = Self.lastOpen[tabId], Date().timeIntervalSince(l.at) < within else { return false }
         return url == nil || l.url == url
     }
     func markOpened(from tabId: String, url: String = "") { Self.lastOpen[tabId] = (url, Date()) }
@@ -524,6 +527,16 @@ extension WebEngine: WKNavigationDelegate {
             if m.contains(.shift), mainFrame {
                 decisionHandler(.cancel, preferences)
                 host?.openPeek(url: url.absoluteString, from: v.tabId)
+                return
+            }
+        }
+        if mainFrame, scheme.hasPrefix("http"), let p = v.cmdPress {
+            v.cmdPress = nil
+            let here = v.url.map { $0.absoluteString.components(separatedBy: "#")[0] } ?? ""
+            if Date().timeIntervalSince(p.at) < 1, action.navigationType == .other || action.navigationType == .linkActivated,
+               url.absoluteString.components(separatedBy: "#")[0] != here {
+                decisionHandler(.cancel, preferences)
+                openFromPage(url.absoluteString, from: v.tabId, background: !p.shift)
                 return
             }
         }
@@ -699,7 +712,8 @@ extension WebEngine: WKUIDelegate {
         // transmet pas la touche
         let m = action.modifierFlags.union(NSEvent.modifierFlags.intersection([.command, .shift]))
         // un même clic ne crée qu'un onglet (le script ⌘+clic de Héon et le window.open du site arrivaient tous les deux)
-        if justOpened(from: opener.tabId) { return nil }
+        // (même clic = quelques millisecondes ; deux ⌘+clics rapides sur deux liens donnent bien deux onglets)
+        if justOpened(from: opener.tabId, within: 0.3) { return nil }
         // ⌘+clic sur un lien target=_blank : simple onglet en arrière-plan (sans lien avec l'ouvreur)
         if !url.isEmpty, url != "about:blank", m.contains(.command) {
             openFromPage(url, from: opener.tabId, background: !m.contains(.shift))
@@ -841,6 +855,9 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
                 Store.shared.addons.speeds[h] = s == 1 ? nil : s
                 Store.shared.addons.save()
             }
+            replyHandler(nil, nil)
+        case "link:cmd-press":
+            if frame.isMainFrame { v.cmdPress = (Date(), (args.first as? Bool) ?? false) }
             replyHandler(nil, nil)
         case "link:open-tab":
             if let href = args.first as? String, href.hasPrefix("http") {
