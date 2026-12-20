@@ -99,6 +99,10 @@ extension String {
 }
 
 func jsonString(_ v: Any) -> String {
+    // un texte ou un nombre seul aussi (isValidJSONObject n'accepte qu'une liste ou un objet : on obtenait « null »)
+    if v is String || v is NSNumber, let d = try? JSONSerialization.data(withJSONObject: v, options: .fragmentsAllowed) {
+        return String(data: d, encoding: .utf8) ?? "null"
+    }
     guard JSONSerialization.isValidJSONObject(v), let d = try? JSONSerialization.data(withJSONObject: v) else { return "null" }
     return String(data: d, encoding: .utf8) ?? "null"
 }

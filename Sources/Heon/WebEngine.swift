@@ -158,7 +158,7 @@ final class WebEngine: NSObject {
         ucc.addUserScript(WKUserScript(source: Self.fullscreenHolder, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .page))
         let cam = Store.shared.addons.camera
         if !cam.isEmpty {
-            ucc.addUserScript(WKUserScript(source: "window.__HEON_CAMERA = \(jsonString(cam));" + Self.cameraChoice, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .page))
+            ucc.addUserScript(WKUserScript(source: "window.__HEON_CAMERA = \(jsonString([cam]))[0];" + Self.cameraChoice, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .page))
         }
         // notifications des sites (jamais en navigation privée)
         if !privateMode {
@@ -715,20 +715,36 @@ extension WebEngine {
     /// changent d'un site à l'autre). Le choix du site (deviceId) est toujours respecté.
     static let cameraChoice = #"""
     (() => {
-      const want = window.__HEON_CAMERA, md = navigator.mediaDevices;
-      if (!want || !md || !md.getUserMedia) return;
-      const orig = md.getUserMedia.bind(md);
-      md.getUserMedia = async function (c) {
-        const s = await orig(c);
+      const want = window.__HEON_CAMERA;
+      const P = window.MediaDevices && MediaDevices.prototype;
+      if (!want || !P || !P.getUserMedia || P.__heonCam) return;
+      Object.defineProperty(P, '__heonCam', { value: true });
+      const orig = P.getUserMedia, list = P.enumerateDevices;
+      const same = (a, b) => String(a || '').normalize('NFC').trim().toLowerCase() === String(b || '').normalize('NFC').trim().toLowerCase();
+      // la caméra choisie en tête de liste : pour les sites qui prennent la première caméra trouvée
+      if (list) P.enumerateDevices = async function () {
+        const all = await list.call(this);
+        const i = all.findIndex(x => x.kind === 'videoinput' && same(x.label, want));
+        if (i <= 0) return all;
+        const v = all.slice(); const [d] = v.splice(i, 1); v.splice(all.findIndex(x => x.kind === 'videoinput'), 0, d); return v;
+      };
+      P.getUserMedia = async function (c) {
+        const md = this;
+        const s = await orig.call(md, c);
         try {
           if (!c || !c.video || (typeof c.video === 'object' && c.video.deviceId)) return s;
           const t = s.getVideoTracks()[0];
-          if (!t || t.label === want) return s;
-          const d = (await md.enumerateDevices()).find(x => x.kind === 'videoinput' && x.label === want);
+          if (!t || same(t.label, want)) return s;
+          const all = list ? await list.call(md) : [];
+          const d = all.find(x => x.kind === 'videoinput' && same(x.label, want));
           if (!d) return s;
           const v = Object.assign({}, typeof c.video === 'object' ? c.video : {}, { deviceId: { exact: d.deviceId } });
-          const s2 = await orig({ video: v });
-          for (const old of s.getVideoTracks()) { s.removeTrack(old); old.stop(); }
+          // WebKit ne garde qu'une caméra à la fois par page : on libère d'abord l'autre
+          const olds = s.getVideoTracks();
+          for (const o of olds) { s.removeTrack(o); o.stop(); }
+          let s2;
+          try { s2 = await orig.call(md, { video: v }); }
+          catch (e) { s2 = await orig.call(md, { video: c.video }); }
           for (const nt of s2.getVideoTracks()) s.addTrack(nt);
         } catch (e) {}
         return s;
