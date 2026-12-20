@@ -156,6 +156,10 @@ final class WebEngine: NSObject {
         }
         ucc.addUserScript(WKUserScript(source: Self.mediaSessionHook, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .page))
         ucc.addUserScript(WKUserScript(source: Self.fullscreenHolder, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .page))
+        let cam = Store.shared.addons.camera
+        if !cam.isEmpty {
+            ucc.addUserScript(WKUserScript(source: "window.__HEON_CAMERA = \(jsonString(cam));" + Self.cameraChoice, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .page))
+        }
         // notifications des sites (jamais en navigation privée)
         if !privateMode {
             ucc.addUserScript(WKUserScript(source: SiteNotifications.shim(granted: SiteNotifications.grantedOrigins, denied: SiteNotifications.deniedOrigins),
@@ -704,6 +708,35 @@ extension WebEngine: WKNavigationDelegate {
 }
 
 // MARK: - Interface (fenêtres, alertes, permissions)
+extension WebEngine {
+    /// Caméra choisie dans les réglages. WebKit donne aux sites la première caméra de sa liste (souvent une caméra
+    /// virtuelle, OBS…) quand ils ne précisent rien. Si le site n'a pas demandé de caméra précise et qu'il a reçu
+    /// une autre caméra que celle choisie, on la remplace par la bonne (repérée par son nom : les identifiants
+    /// changent d'un site à l'autre). Le choix du site (deviceId) est toujours respecté.
+    static let cameraChoice = #"""
+    (() => {
+      const want = window.__HEON_CAMERA, md = navigator.mediaDevices;
+      if (!want || !md || !md.getUserMedia) return;
+      const orig = md.getUserMedia.bind(md);
+      md.getUserMedia = async function (c) {
+        const s = await orig(c);
+        try {
+          if (!c || !c.video || (typeof c.video === 'object' && c.video.deviceId)) return s;
+          const t = s.getVideoTracks()[0];
+          if (!t || t.label === want) return s;
+          const d = (await md.enumerateDevices()).find(x => x.kind === 'videoinput' && x.label === want);
+          if (!d) return s;
+          const v = Object.assign({}, typeof c.video === 'object' ? c.video : {}, { deviceId: { exact: d.deviceId } });
+          const s2 = await orig({ video: v });
+          for (const old of s.getVideoTracks()) { s.removeTrack(old); old.stop(); }
+          for (const nt of s2.getVideoTracks()) s.addTrack(nt);
+        } catch (e) {}
+        return s;
+      };
+    })();
+    """#
+}
+
 extension WebEngine: WKUIDelegate {
     // Verrouillage du pointeur (jeux à la souris : viser, tourner la caméra). WebKit le refuse si l'app ne répond pas
     // à ces demandes (méthodes non publiques de WKUIDelegate) : les jeux qui attendent le verrou au premier clic

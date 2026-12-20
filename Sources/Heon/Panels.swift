@@ -142,6 +142,7 @@ struct SettingsView: View {
     @State private var localModels: [String]? = nil
     @State private var syncPass = ""
     @State private var memTick = 0
+    @State private var camera = Store.shared.addons.camera
 
     enum Pane: CaseIterable { case general, appearance, tabs, links, calendar, passwords, screenTime, sync, ai, data, labs }
     @State private var pane = ProcessInfo.processInfo.environment["HEON_SETTINGS_PANE"] == "appearance" ? Pane.appearance
@@ -217,6 +218,16 @@ struct SettingsView: View {
                         if a.runModal() == .alertFirstButtonReturn { Relaunch.now() }
                     }
                     Button(T("Faire de Héon le navigateur par défaut")) { AppDelegate.shared.makeDefaultBrowser() }
+                }
+                Section(title: T("Caméra"), icon: "video") {
+                    let names = Cameras.names()
+                    Picker(T("Caméra des sites"), selection: $camera) {
+                        Text(T("Celle que choisit le site")).tag("")
+                        ForEach(names, id: \.self) { Text($0).tag($0) }
+                        if !camera.isEmpty && !names.contains(camera) { Text(camera + " " + T("(débranchée)")).tag(camera) }
+                    }
+                    .onChange(of: camera) { Store.shared.addons.camera = camera; WebEngine.shared.addonsChanged() }
+                    Text(T("Utilisée quand le site ne demande pas une caméra précise (le choix fait dans le site reste prioritaire). Recharge la page pour l’appliquer.")).font(.caption).foregroundStyle(.secondary)
                 }
         case .tabs:
                 Section(title: T("Onglets"), icon: "square.on.square") {
@@ -1234,4 +1245,13 @@ struct WelcomeView: View {
 
 extension BrowserState {
     mutating func state_onboard() { onboarded = true }
+}
+
+import AVFoundation
+/// Caméras branchées, avec le nom que WebKit montre aussi aux sites.
+enum Cameras {
+    static func names() -> [String] {
+        AVCaptureDevice.DiscoverySession(deviceTypes: [.builtInWideAngleCamera, .external, .continuityCamera, .deskViewCamera], mediaType: .video, position: .unspecified)
+            .devices.map(\.localizedName).reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
+    }
 }

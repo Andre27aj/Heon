@@ -998,5 +998,9 @@
  "Mode sombre": "Dark mode",
  "Réactiver le bloqueur": "Turn the blocker back on",
  "Couper le bloqueur": "Turn off the blocker",
- "Le dossier du projet ({0}) est introuvable : cette copie suit maintenant les versions publiées sur GitHub.": "The project folder ({0}) can't be found: this copy now follows the versions published on GitHub."
+ "Le dossier du projet ({0}) est introuvable : cette copie suit maintenant les versions publiées sur GitHub.": "The project folder ({0}) can't be found: this copy now follows the versions published on GitHub.",
+ "Caméra des sites": "Camera for websites",
+ "Celle que choisit le site": "The one the site picks",
+ "(débranchée)": "(unplugged)",
+ "Utilisée quand le site ne demande pas une caméra précise (le choix fait dans le site reste prioritaire). Recharge la page pour l’appliquer.": "Used when a site doesn’t ask for a specific camera (a choice made in the site still wins). Reload the page to apply it."
 }

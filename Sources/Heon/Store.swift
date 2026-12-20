@@ -245,6 +245,11 @@ struct AddonsConfig: Equatable {
         JSONFile.writeAny(j, "addons.json")
     }
     func on(_ k: String) -> Bool { enabled[k] ?? false }
+    /// Caméra choisie dans les réglages (nom affiché par macOS) ; vide = celle que le site choisit.
+    var camera: String {
+        get { raw["camera"] as? String ?? "" }
+        set { raw["camera"] = newValue.isEmpty ? nil : newValue }
+    }
     /// Sites où Héon se présente comme Chrome (sites « Chrome seulement » qui refusent Safari).
     var chromeUA: [String] {
         get { raw["chromeUA"] as? [String] ?? [] }
