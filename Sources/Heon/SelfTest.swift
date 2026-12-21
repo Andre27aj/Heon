@@ -82,8 +82,10 @@ enum SelfTest {
         func typeInBar(_ text: String) async {
             c.model.overlay = .command(editURL: false); await wait(0.6)
             guard let ed = c.window?.firstResponder as? NSTextView else { Log.w("✗ champ ⌘T introuvable"); return }
-            ed.insertText(text, replacementRange: NSRange(location: 0, length: (ed.string as NSString).length)); await wait(0.4)
-            ed.doCommand(by: #selector(NSResponder.insertNewline(_:))); await wait(0.6)
+            ed.insertText(text, replacementRange: NSRange(location: 0, length: (ed.string as NSString).length)); await wait(0.6)
+            Log.w("⌘T champ=\(ed.string) actif avant=\(c.model.activeId ?? "-")")
+            ed.doCommand(by: #selector(NSResponder.insertNewline(_:))); await wait(0.8)
+            Log.w("⌘T actif après=\(c.model.activeId ?? "-") overlay=\(c.model.overlay)")
         }
         var n = tabsIn(c)
         await typeInBar("https://example.com/heon-test#x")
