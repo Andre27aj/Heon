@@ -73,6 +73,29 @@ enum SelfTest {
 
     private static func tabsIn(_ c: BrowserWindowController) -> Int { Store.shared.state.tabs.count }
 
+    /// ⌘T : une adresse déjà ouverte dans la barre latérale → on bascule sur cet onglet, sans en créer un autre.
+    private static func switchTabProbe(_ c: BrowserWindowController) async {
+        NSApp.activate(ignoringOtherApps: true); c.window?.makeKeyAndOrderFront(nil); await wait(0.5)
+        let s = Store.shared
+        let target = s.createTab(url: "https://example.com/heon-test", spaceId: c.model.spaceId)
+        c.open("about:blank"); await wait(0.5)
+        func typeInBar(_ text: String) async {
+            c.model.overlay = .command(editURL: false); await wait(0.6)
+            guard let ed = c.window?.firstResponder as? NSTextView else { Log.w("✗ champ ⌘T introuvable"); return }
+            ed.insertText(text, replacementRange: NSRange(location: 0, length: (ed.string as NSString).length)); await wait(0.4)
+            ed.doCommand(by: #selector(NSResponder.insertNewline(_:))); await wait(0.6)
+        }
+        var n = tabsIn(c)
+        await typeInBar("https://example.com/heon-test#x")
+        check(c.model.activeId == target && tabsIn(c) == n, "⌘T même adresse → onglet existant", "actif=\(c.model.activeId ?? "-") onglets \(n)→\(tabsIn(c))")
+        c.open("about:blank"); await wait(0.5); n = tabsIn(c)
+        await typeInBar("example.com")
+        check(c.model.activeId == target && tabsIn(c) == n, "⌘T domaine seul → onglet du site", "actif=\(c.model.activeId ?? "-") onglets \(n)→\(tabsIn(c))")
+        n = tabsIn(c)
+        await typeInBar("https://example.com/autre-page")
+        check(c.model.activeId != target && tabsIn(c) == n + 1, "⌘T autre adresse du site → nouvel onglet", "onglets \(n)→\(tabsIn(c))")
+    }
+
     /// Onglets de pub : régie connue, clic sur le lecteur, même site, lien ordinaire.
     private static func popupProbe(_ c: BrowserWindowController) async {
         NSApp.activate(ignoringOtherApps: true); c.window?.makeKeyAndOrderFront(nil)
@@ -725,6 +748,7 @@ enum SelfTest {
         let c = a.main
         switch ProcessInfo.processInfo.environment["HEON_SELFTEST_ONLY"] ?? "" {
         case "pip": await pipProbe(c); return
+        case "switchtab": await switchTabProbe(c); return
         case "popup": await popupProbe(c); return
         case "audio": await audioProbe(c); return
         case "screentime": await screenTimeProbe(c); return

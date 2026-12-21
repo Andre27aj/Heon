@@ -393,4 +393,29 @@ final class CoreTests: XCTestCase {
         XCTAssertNil(r("3 km en bananes"))
         XCTAssertNil(r("météo paris"))
     }
+
+    func testExistingTab() {
+        var s = mkState(["https://www.youtube.com/watch?v=1", "https://github.com/a/b/", "https://www.youtube.com/"])
+        let sid = s.spaces[0].id
+        let ids = s.spaces[0].today
+        // même adresse (www., / final, fragment ignorés)
+        XCTAssertEqual(s.existingTab(for: "https://github.com/a/b#x", spaceId: sid), ids[1])
+        // simple domaine : l'onglet du site le plus récent
+        s.tabs[ids[0]]!.lastActive = 1; s.tabs[ids[2]]!.lastActive = 2
+        XCTAssertEqual(s.existingTab(for: "https://youtube.com", spaceId: sid), ids[2])
+        // adresse précise absente : rien (on ouvre un nouvel onglet)
+        XCTAssertNil(s.existingTab(for: "https://github.com/a/c", spaceId: sid))
+        XCTAssertNil(s.existingTab(for: "https://youtube.com/watch?v=2", spaceId: sid))
+        // épinglé dont l'adresse a bougé : retrouvé par son adresse d'origine, et prioritaire pour un domaine
+        let p = Tab(url: "https://mail.google.com/mail/u/0/#inbox/123", pinnedUrl: "https://mail.google.com/")
+        s.tabs[p.id] = p; s.spaces[0].pinned.append(.tab(p.id))
+        XCTAssertEqual(s.existingTab(for: "https://mail.google.com", spaceId: sid), p.id)
+        // un autre espace n'est pas cherché ; un espace privé ne voit pas les favoris
+        XCTAssertNil(s.existingTab(for: "https://github.com/a/b", spaceId: "autre"))
+        let f = Tab(url: "https://notion.so/")
+        s.tabs[f.id] = f; s.favorites.append(f.id)
+        XCTAssertEqual(s.existingTab(for: "https://notion.so", spaceId: sid), f.id)
+        XCTAssertNil(s.existingTab(for: "https://notion.so", spaceId: sid, privateSpace: true))
+        XCTAssertNil(s.existingTab(for: "https://github.com/a/b", spaceId: sid, except: ids[1]))
+    }
 }

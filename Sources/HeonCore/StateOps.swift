@@ -323,3 +323,24 @@ public enum TreeOps {
     public static func remove(_ nodes: inout [Node], id: String) -> (Node, String?, Int)? { removeNode(&nodes, id: id) }
     public static func container(_ nodes: inout [Node], folderId: String?, _ fn: (inout [Node]) -> Void) { mutateContainer(&nodes, folderId: folderId, fn) }
 }
+
+extension BrowserState {
+    /// Onglet déjà présent dans la barre latérale pour une adresse tapée dans ⌘T (on y bascule au lieu d'en ouvrir un autre).
+    /// Cherche dans l'espace donné + les favoris (pas les favoris depuis un espace privé, ni les autres espaces).
+    /// 1) même adresse (sans le fragment, le / final, www.), ou l'adresse d'origine d'un épinglé ;
+    /// 2) sinon, si on a tapé un simple domaine (« youtube.com »), un onglet sur ce site : épinglé/favori d'abord, puis le plus récent.
+    public func existingTab(for url: String, spaceId: String?, privateSpace: Bool = false, except: String? = nil) -> String? {
+        var ids: [String] = privateSpace ? [] : favorites
+        if let sp = space(spaceId) { ids += tabIds(in: sp.pinned); ids += sp.today }
+        let cands = ids.filter { $0 != except }.compactMap { id in tabs[id].map { (id, $0) } }
+        if let hit = cands.first(where: { URLs.sameish($0.1.url, url) || ($0.1.pinnedUrl.map { URLs.sameish($0, url) } ?? false) }) {
+            return hit.0
+        }
+        guard let c = URLComponents(string: url), c.query == nil, c.path.isEmpty || c.path == "/" else { return nil }
+        let host = URLs.hostOf(url)
+        guard !host.isEmpty else { return nil }
+        let onSite = cands.filter { URLs.hostOf($0.1.url) == host || URLs.hostOf($0.1.pinnedUrl ?? "") == host }
+        let kept = onSite.filter { locate($0.0)?.zone != .today }
+        return (kept.first ?? onSite.max { $0.1.lastActive < $1.1.lastActive })?.0
+    }
+}

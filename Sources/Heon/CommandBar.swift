@@ -144,9 +144,15 @@ struct CommandBar: View {
         let ctl = self.ctl
         let act = model.activeId
         let engine = Engines.get(store.settings.searchEngine)
+        /// ⌘T (nouvel onglet) : l'adresse est déjà ouverte dans la barre latérale → on y va au lieu d'en créer un autre.
+        func existing(_ url: String) -> String? {
+            guard m == "new" else { return nil }
+            return store.state.existingTab(for: url, spaceId: ctl?.model.spaceId, privateSpace: ctl?.space?.isPrivate ?? false)
+        }
         func openWith(_ url: String) -> () -> Void {
             {
-                if m == "edit", act != nil { ctl?.open(url, newTab: false) }
+                if let id = existing(url) { ctl?.select(id) }
+                else if m == "edit", act != nil { ctl?.open(url, newTab: false) }
                 else if m == "split" { ctl?.openBeside(url) }
                 else { ctl?.open(url) }
             }
@@ -198,7 +204,8 @@ struct CommandBar: View {
         }
         guard let u = URLs.toUrl(q, engine: store.settings.searchEngine) else { return [] }
         let top = CmdItem(id: "top", icon: .symbol(u.search ? "magnifyingglass" : "globe"), title: u.search ? q : u.url,
-                          subtitle: u.search ? "— " + engine.name : "", badge: m == "edit" ? T("Aller") : u.search ? T("Rechercher") : T("Ouvrir"),
+                          subtitle: u.search ? "— " + engine.name : "",
+                          badge: existing(u.url) != nil ? T("Aller à l’onglet") : m == "edit" ? T("Aller") : u.search ? T("Rechercher") : T("Ouvrir"),
                           url: u.search ? nil : u.url, run: openWith(u.url))
         var cands: [(s: Double, item: CmdItem)] = []
         var openUrls = Set<String>()
@@ -251,8 +258,8 @@ struct CommandBar: View {
         out += picked.map(\.item)
         // la complétion devient le 1er choix (Entrée y va)
         if let c = completion, m != "edit" {
-            let first = CmdItem(id: "auto", icon: .symbol("globe"), title: c.display, badge: T("Ouvrir"), url: c.url,
-                                run: { if m == "split" { ctl?.openBeside(c.url) } else { ctl?.open(c.url) } })
+            let first = CmdItem(id: "auto", icon: .symbol("globe"), title: c.display, badge: existing(c.url) != nil ? T("Aller à l’onglet") : T("Ouvrir"), url: c.url,
+                                run: { if m == "split" { ctl?.openBeside(c.url) } else { openWith(c.url)() } })
             out = [first] + out.filter { $0.url != c.url }
         }
         // calcul / conversion : la réponse en premier (Entrée la copie)
