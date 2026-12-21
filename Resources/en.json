@@ -1003,5 +1003,6 @@
  "Celle que choisit le site": "The one the site picks",
  "(débranchée)": "(unplugged)",
  "Utilisée quand le site ne demande pas une caméra précise (le choix fait dans le site reste prioritaire). Recharge la page pour l’appliquer.": "Used when a site doesn’t ask for a specific camera (a choice made in the site still wins). Reload the page to apply it.",
- "Aller à l’onglet": "Switch to tab"
+ "Aller à l’onglet": "Switch to tab",
+ "Fermer les {0} onglets de {1}": "Close the {0} tabs from {1}"
 }

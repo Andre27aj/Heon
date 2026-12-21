@@ -56,6 +56,11 @@ public enum URLs {
         "fbclid", "gclid", "gclsrc", "dclid", "gbraid", "wbraid", "msclkid", "mc_cid", "mc_eid", "yclid", "_hsenc", "_hsmi",
         "igshid", "si", "mkt_tok", "oly_anon_id", "oly_enc_id", "vero_id", "rb_clickid", "s_cid", "twclid", "ttclid", "srsltid",
     ]
+    /// Adresse à copier/partager : sans les paramètres de pistage (inchangée sinon).
+    public static func shareable(_ s: String) -> String {
+        guard let u = URL(string: s), u.scheme?.hasPrefix("http") == true, let c = cleaned(u) else { return s }
+        return c.absoluteString
+    }
     public static func cleaned(_ url: URL) -> URL? {
         guard var c = URLComponents(url: url, resolvingAgainstBaseURL: false), let items = c.queryItems, !items.isEmpty else { return nil }
         let host = (c.host ?? "").lowercased()

@@ -394,6 +394,13 @@ final class CoreTests: XCTestCase {
         XCTAssertNil(r("météo paris"))
     }
 
+    func testShareable() {
+        XCTAssertEqual(URLs.shareable("https://youtu.be/abc?si=XYZ"), "https://youtu.be/abc")
+        XCTAssertEqual(URLs.shareable("https://a.com/x?id=3&utm_source=tw&fbclid=1"), "https://a.com/x?id=3")
+        XCTAssertEqual(URLs.shareable("https://a.com/x?id=3"), "https://a.com/x?id=3")
+        XCTAssertEqual(URLs.shareable("about:blank"), "about:blank")
+    }
+
     func testExistingTab() {
         var s = mkState(["https://www.youtube.com/watch?v=1", "https://github.com/a/b/", "https://www.youtube.com/"])
         let sid = s.spaces[0].id

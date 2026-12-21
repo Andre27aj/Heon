@@ -368,7 +368,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WebHost, NSMenuDelegat
     @objc func goForward() { main.activeWebView?.goForward() }
     @objc func find() { main.model.findVisible = true }
     @objc func copyURL() {
-        guard let u = main.activeTab.flatMap({ store.tab($0)?.url }) else { return }
+        guard let u = main.activeTab.flatMap({ store.tab($0)?.url }).map(URLs.shareable) else { return }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(u, forType: .string)
         main.model.toast = T("Lien copié")

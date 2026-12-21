@@ -1230,13 +1230,20 @@ struct TabMenu: View {
         if let rename { Button(T("Renommer…")) { rename() } }
         if t?.customTitle != nil { Button(T("Remettre le titre de la page")) { store.mutate { $0.tabs[id]?.customTitle = nil } } }
         Button(T("Dupliquer")) { ctl?.open(url, background: true, after: id) }
-        Button(T("Copier le lien")) { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(url, forType: .string) }
+        Button(T("Copier le lien")) { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(URLs.shareable(url), forType: .string) }
         let rt = WebEngine.shared.runtime(id)
         if WebEngine.shared.existing(id) != nil {
             Button(rt.muted ? T("Réactiver le son") : T("Couper le son")) { WebEngine.shared.setMuted(id, !rt.muted) }
             Button(T("Mettre en veille")) { WebEngine.shared.destroy(id); if ctl?.activeTab == id { ctl?.select(nil) } }
         }
         Divider()
+        // onglets du jour du même site dans cet espace (épinglés et favoris jamais touchés)
+        let host = URLs.hostOf(url)
+        let sameSite = loc?.zone == .today && !host.isEmpty
+            ? (store.space(loc?.spaceId)?.today ?? []).filter { URLs.hostOf(store.tab($0)?.url ?? "") == host } : []
+        if sameSite.count > 1 {
+            Button(T("Fermer les {0} onglets de {1}", sameSite.count, host), role: .destructive) { ctl?.closeMany(sameSite) }
+        }
         if loc?.zone == .today { Button(T("Archiver")) { if ctl?.activeTab == id { ctl?.select(nil) }; WebEngine.shared.forget(id); store.archive(id) } }
         Button(loc?.zone == .today ? T("Fermer") : T("Supprimer"), role: .destructive) {
             if loc?.zone == .today { ctl?.close(id) } else { if ctl?.activeTab == id { ctl?.select(nil) }; WebEngine.shared.forget(id); store.close(id) }

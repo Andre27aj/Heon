@@ -73,6 +73,18 @@ enum SelfTest {
 
     private static func tabsIn(_ c: BrowserWindowController) -> Int { Store.shared.state.tabs.count }
 
+    /// ⇧⌘C : le lien copié n'a plus les paramètres de pistage (presse-papiers de l'utilisateur remis ensuite).
+    private static func copyCleanProbe(_ c: BrowserWindowController) async {
+        let pb = NSPasteboard.general
+        let saved = pb.string(forType: .string)
+        let id = Store.shared.createTab(url: "https://example.com/page?id=7&utm_source=news&fbclid=abc", spaceId: c.model.spaceId)
+        c.select(id); await wait(0.3)
+        AppDelegate.shared.copyURL()
+        let got = pb.string(forType: .string)
+        check(got == "https://example.com/page?id=7", "⇧⌘C copie le lien sans pistage", got ?? "-")
+        pb.clearContents(); if let saved { pb.setString(saved, forType: .string) }
+    }
+
     /// ⌘T : une adresse déjà ouverte dans la barre latérale → on bascule sur cet onglet, sans en créer un autre.
     private static func switchTabProbe(_ c: BrowserWindowController) async {
         NSApp.activate(ignoringOtherApps: true); c.window?.makeKeyAndOrderFront(nil); await wait(0.5)
@@ -751,6 +763,7 @@ enum SelfTest {
         switch ProcessInfo.processInfo.environment["HEON_SELFTEST_ONLY"] ?? "" {
         case "pip": await pipProbe(c); return
         case "switchtab": await switchTabProbe(c); return
+        case "copyclean": await copyCleanProbe(c); return
         case "popup": await popupProbe(c); return
         case "audio": await audioProbe(c); return
         case "screentime": await screenTimeProbe(c); return
