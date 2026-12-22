@@ -73,6 +73,38 @@ enum SelfTest {
 
     private static func tabsIn(_ c: BrowserWindowController) -> Int { Store.shared.state.tabs.count }
 
+    /// LanguageTool coupé par défaut : taper dans un champ n'envoie rien à languagetool.org, ni sur une installation neuve,
+    /// ni après une mise à jour depuis une 1.0.61 qui avait `languageTool: true` enregistré (« langtool-old », données préremplies).
+    /// Puis activation volontaire : le choix est enregistré (relu depuis addons.json comme au redémarrage) et la correction part.
+    private static func languageToolProbe(_ c: BrowserWindowController, migrated: Bool) async {
+        let s = Store.shared
+        check(!s.addons.on("languageTool"), "LanguageTool coupé au démarrage")
+        check(s.addons.languageToolConsent == (migrated ? "notice" : "off"), "marqueur de consentement posé", s.addons.languageToolConsent)
+        let disk = AddonsConfig.load()
+        check(!disk.on("languageTool") && disk.raw[AddonsMigration.consentKey] != nil, "migration enregistrée dans addons.json")
+        if migrated { check((disk.speeds["exemple.test"] ?? 0) == 1.75 && disk.on("adblock"), "autres réglages de la 1.0.61 gardés") }
+        c.open("about:blank"); await wait(0.5)
+        guard let v = c.activeWebView else { check(false, "page de test"); return }
+        func typeAndCount() async -> Int {
+            Bridge.sent["languageTool"] = 0
+            v.loadHTMLString("<title>lt</title><textarea name=msg></textarea>", baseURL: URL(string: "https://heon.test/lt"))
+            await wait(1.2)
+            _ = try? await v.callAsyncJavaScript(
+                "const t = document.querySelector('textarea'); t.focus(); t.value = 'Je suis aller au marché hier, il fesait beau. Les enfant joue dans le parc.'; t.dispatchEvent(new InputEvent('input', { bubbles: true }));",
+                contentWorld: .page)
+            for _ in 0..<12 { await wait(0.5); if (Bridge.sent["languageTool"] ?? 0) > 0 { break } }
+            return Bridge.sent["languageTool"] ?? 0
+        }
+        let off = await typeAndCount()
+        check(off == 0, "aucune requête vers api.languagetool.org quand il est coupé", "requêtes=\(off)")
+        LanguageToolConsent.set(true)
+        let again = AddonsConfig.load()
+        check(again.on("languageTool") && again.languageToolConsent == "yes", "activation volontaire gardée au redémarrage")
+        let on = await typeAndCount()
+        check(on > 0, "activé : le texte part bien vers LanguageTool", "requêtes=\(on)")
+        LanguageToolConsent.set(false)
+    }
+
     /// ⇧⌘C : le lien copié n'a plus les paramètres de pistage (presse-papiers de l'utilisateur remis ensuite).
     private static func copyCleanProbe(_ c: BrowserWindowController) async {
         let pb = NSPasteboard.general
@@ -764,6 +796,8 @@ enum SelfTest {
         case "pip": await pipProbe(c); return
         case "switchtab": await switchTabProbe(c); return
         case "copyclean": await copyCleanProbe(c); return
+        case "langtool": await languageToolProbe(c, migrated: false); return
+        case "langtool-old": await languageToolProbe(c, migrated: true); return
         case "popup": await popupProbe(c); return
         case "audio": await audioProbe(c); return
         case "screentime": await screenTimeProbe(c); return
@@ -1492,7 +1526,8 @@ enum SelfTest {
             soft(real > 1000, "Have I Been Pwned répond (« password » a fuité)", "\(real)")
         }
 
-        // 14. LanguageTool (réseau) : une faute dans un champ est signalée
+        // 14. LanguageTool (réseau, activé pour le test : coupé par défaut) : une faute dans un champ est signalée
+        LanguageToolConsent.set(true)
         v.loadHTMLString("<title>lt</title><textarea name=msg></textarea>", baseURL: URL(string: "https://heon.test/lt"))
         await wait(1.2)
         _ = try? await v.callAsyncJavaScript(
@@ -1505,6 +1540,7 @@ enum SelfTest {
             if lt > 0 { break }
         }
         soft(lt >= 2, "LanguageTool signale les fautes", "fautes=\(lt)")
+        LanguageToolConsent.set(false)
 
         // 13i. Traduction : réponse de l'IA relue (même entourée de texte), textes de la page repérés sans le code ni les champs ;
         //      Boost rapide : teinte et police appliquées à la page

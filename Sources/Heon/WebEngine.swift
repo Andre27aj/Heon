@@ -858,6 +858,8 @@ extension WebEngine: WKUIDelegate {
 final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
     static let debug = ProcessInfo.processInfo.environment["HEON_DEBUG"] != nil
     /// Services joignables par « net:fetch », et l'addon qui doit être activé pour chacun.
+    /// Requêtes des addons réellement envoyées, par addon (vérifié par l'auto-test « langtool »).
+    static var sent: [String: Int] = [:]
     static let netHosts: [String: String] = [
         "sponsor.ajay.app": "ytAddons", "dearrow-thumb.ajay.app": "deArrow",
         "returnyoutubedislikeapi.com": "ytDislikes", "api.languagetool.org": "languageTool",
@@ -996,6 +998,7 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
             // le texte tapé n'est jamais envoyé depuis une fenêtre privée ; seul LanguageTool accepte un POST
             if addon == "languageTool" && (v.privateMode || !post) { return replyHandler(nil, nil) }
             if post && addon != "languageTool" { return replyHandler(nil, nil) }
+            Bridge.sent[addon, default: 0] += 1 // compteur des requêtes réellement envoyées (auto-test)
             var r = URLRequest(url: u, cachePolicy: .useProtocolCachePolicy, timeoutInterval: 10)
             r.httpShouldHandleCookies = false
             r.setValue("Heon", forHTTPHeaderField: "User-Agent")

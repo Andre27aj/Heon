@@ -68,6 +68,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WebHost, NSMenuDelegat
         w.window?.makeKeyAndOrderFront(nil)
         launched = true
         if !store.state.onboarded { DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { Welcome.show() } }
+        else if !SelfTest.enabled { DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { LanguageToolConsent.noticeIfNeeded(w.window) } }
         for u in pendingURLs { open(external: u) }
         pendingURLs = []
         startTimers()

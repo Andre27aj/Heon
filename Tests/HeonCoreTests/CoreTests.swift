@@ -394,6 +394,29 @@ final class CoreTests: XCTestCase {
         XCTAssertNil(r("météo paris"))
     }
 
+    func testLanguageToolMigration() {
+        // 1.0.61 : tous les interrupteurs enregistrés, languageTool à true sans que l'utilisateur l'ait choisi
+        var old: [String: Any] = ["enabled": ["languageTool": true, "adblock": true], "speeds": ["a.com": 1.5]]
+        XCTAssertTrue(AddonsMigration.languageTool(&old))
+        XCTAssertEqual((old["enabled"] as? [String: Bool])?["languageTool"], false)
+        XCTAssertEqual((old["enabled"] as? [String: Bool])?["adblock"], true) // le reste ne bouge pas
+        XCTAssertEqual(old["speeds"] as? [String: Double], ["a.com": 1.5])
+        XCTAssertEqual(old[AddonsMigration.consentKey] as? String, "notice") // à prévenir une fois
+        // une seule fois : un choix fait après la migration est gardé
+        var en = old["enabled"] as! [String: Bool]; en["languageTool"] = true; old["enabled"] = en; old[AddonsMigration.consentKey] = "yes"
+        XCTAssertFalse(AddonsMigration.languageTool(&old))
+        XCTAssertEqual((old["enabled"] as? [String: Bool])?["languageTool"], true)
+        // installation neuve : coupé, pas de message
+        var fresh: [String: Any] = [:]
+        XCTAssertTrue(AddonsMigration.languageTool(&fresh))
+        XCTAssertEqual((fresh["enabled"] as? [String: Bool])?["languageTool"], false)
+        XCTAssertEqual(fresh[AddonsMigration.consentKey] as? String, "off")
+        // déjà coupé en 1.0.61 : pas de message non plus
+        var offBefore: [String: Any] = ["enabled": ["languageTool": false]]
+        AddonsMigration.languageTool(&offBefore)
+        XCTAssertEqual(offBefore[AddonsMigration.consentKey] as? String, "off")
+    }
+
     func testShareable() {
         XCTAssertEqual(URLs.shareable("https://youtu.be/abc?si=XYZ"), "https://youtu.be/abc")
         XCTAssertEqual(URLs.shareable("https://a.com/x?id=3&utm_source=tw&fbclid=1"), "https://a.com/x?id=3")

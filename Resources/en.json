@@ -131,7 +131,6 @@
  "Copier les {0} liens": "Copy the {0} links",
  "Copier l’image": "Copy Image",
  "Corail": "Coral",
- "Correcteur d’orthographe et de grammaire dans les champs de texte (pastille en bas à droite du champ). Le texte est envoyé à languagetool.org ; jamais en navigation privée, ni dans les mots de passe ou les cartes.": "Spelling and grammar checker in text fields (badge at the bottom right of the field). The text is sent to languagetool.org; never in private browsing, passwords or cards.",
  "Corriger l’orthographe automatiquement": "Correct Spelling Automatically",
  "Couleur": "Color",
  "Couper": "Cut",
@@ -1004,5 +1003,12 @@
  "(débranchée)": "(unplugged)",
  "Utilisée quand le site ne demande pas une caméra précise (le choix fait dans le site reste prioritaire). Recharge la page pour l’appliquer.": "Used when a site doesn’t ask for a specific camera (a choice made in the site still wins). Reload the page to apply it.",
  "Aller à l’onglet": "Switch to tab",
- "Fermer les {0} onglets de {1}": "Close the {0} tabs from {1}"
+ "Fermer les {0} onglets de {1}": "Close the {0} tabs from {1}",
+ "Facultatif, désactivé par défaut. Correcteur d’orthographe et de grammaire dans les champs de texte (pastille en bas à droite du champ). Le texte est envoyé à languagetool.org ; jamais en navigation privée, ni dans les mots de passe ou les cartes. Le correcteur de macOS marche sans lui.": "Optional, off by default. Spelling and grammar checker in text fields (badge at the bottom right of the field). Your text is sent to languagetool.org; never in private browsing, password or card fields. The macOS spell checker works without it.",
+ "Le texte que tu tapes dans les champs des pages est envoyé à languagetool.org (LanguageTool, service externe) pour être corrigé. Jamais en navigation privée, ni dans les champs de mot de passe ou de carte.": "The text you type in page fields is sent to languagetool.org (LanguageTool, an external service) to be checked. Never in private browsing, password or card fields.",
+ "Activer LanguageTool ?": "Turn on LanguageTool?",
+ "LanguageTool est maintenant désactivé par défaut": "LanguageTool is now off by default",
+ "Le correcteur LanguageTool est maintenant désactivé par défaut, car il envoie ton texte à languagetool.org. Le correcteur d’orthographe de macOS continue de marcher.": "The LanguageTool checker is now off by default, because it sends your text to languagetool.org. The macOS spell checker keeps working.",
+ "Laisser désactivé": "Keep it off",
+ "Réactiver": "Turn back on"
 }

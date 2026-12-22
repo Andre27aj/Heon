@@ -225,18 +225,25 @@ struct AddonsConfig: Equatable {
     var raw: [String: Any]
 
     static let defaults: [String: Bool] = [
-        "adblock": true, "videoSpeed": true, "ytNoThumbs": false, "ytNoShorts": false, "voiranime": true, "driveMov": true, "ytAddons": true, "ytIntro": true, "ytDislikes": true, "deArrow": true, "languageTool": true, "pdfReader": true, "autoPip": true, "explain": true, "pipButton": true, "linkPreview": true, "popupGuard": true,
+        "adblock": true, "videoSpeed": true, "ytNoThumbs": false, "ytNoShorts": false, "voiranime": true, "driveMov": true, "ytAddons": true, "ytIntro": true, "ytDislikes": true, "deArrow": true, "languageTool": false, "pdfReader": true, "autoPip": true, "explain": true, "pipButton": true, "linkPreview": true, "popupGuard": true,
         "httpsOnly": true, "cleanLinks": true, "phishing": true,
     ]
 
     static func load() -> AddonsConfig {
-        let j = JSONFile.readAny("addons.json") as? [String: Any] ?? [:]
+        var j = JSONFile.readAny("addons.json") as? [String: Any] ?? [:]
+        let migrated = AddonsMigration.languageTool(&j)
         var en = defaults
         for (k, v) in j["enabled"] as? [String: Bool] ?? [:] { en[k] = v }
         let dark = j["dark"] as? [String: Any] ?? [:]
         return AddonsConfig(enabled: en, speeds: j["speeds"] as? [String: Double] ?? [:], adblockAllow: j["adblockAllow"] as? [String] ?? [],
                             boosts: j["boosts"] as? [String: [String: Any]] ?? [:], darkAll: dark["all"] as? Bool ?? false,
-                            darkSites: dark["sites"] as? [String: Bool] ?? [:], raw: j)
+                            darkSites: dark["sites"] as? [String: Bool] ?? [:], raw: j).savedIf(migrated)
+    }
+    private func savedIf(_ yes: Bool) -> AddonsConfig { if yes { save() }; return self }
+    /// Consentement LanguageTool (voir AddonsMigration) : "yes", "off" ou "notice" (à prévenir une fois).
+    var languageToolConsent: String {
+        get { raw[AddonsMigration.consentKey] as? String ?? "off" }
+        set { raw[AddonsMigration.consentKey] = newValue }
     }
     func save() {
         var j = raw

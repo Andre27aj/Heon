@@ -8,6 +8,8 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/heon-selftest.XXXXXX")"
 mkdir -p "$WORK/app" "$WORK/data"
+# données préremplies pour un scénario (ex. addons.json d'une ancienne version) : scripts/selftest-seed/<scénario>/
+[ -n "$ONLY" ] && [ -d "$(dirname "$0")/selftest-seed/$ONLY" ] && cp -R "$(dirname "$0")/selftest-seed/$ONLY/." "$WORK/data/"
 HEON_NO_APPLE=1 "$ROOT/scripts/build.sh" --public "$WORK/app" > "$WORK/build.log" 2>&1 || { tail -20 "$WORK/build.log"; exit 1; }
 APP="$WORK/app/Heon.app"
 /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier dev.heon.selftest" -c "Set :CFBundleShortVersionString 99.0.0" "$APP/Contents/Info.plist"

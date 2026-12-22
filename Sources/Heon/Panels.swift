@@ -525,7 +525,7 @@ struct AddonsView: View {
                     toggle("ytIntro", T("YouTube : sauter les intros et génériques"), T("Avec SponsorBlock : les intros, génériques et écrans de fin signalés par la communauté sont passés (bouton « Revoir »)."))
                     toggle("ytDislikes", "Return YouTube Dislike", T("YouTube : réaffiche le nombre de « je n’aime pas » à côté du bouton."))
                     toggle("deArrow", "DeArrow", T("YouTube : titres et miniatures « putaclic » remplacés par ceux proposés par la communauté DeArrow."))
-                    toggle("languageTool", "LanguageTool", T("Correcteur d’orthographe et de grammaire dans les champs de texte (pastille en bas à droite du champ). Le texte est envoyé à languagetool.org ; jamais en navigation privée, ni dans les mots de passe ou les cartes."))
+                    toggle("languageTool", "LanguageTool", T("Facultatif, désactivé par défaut. Correcteur d’orthographe et de grammaire dans les champs de texte (pastille en bas à droite du champ). Le texte est envoyé à languagetool.org ; jamais en navigation privée, ni dans les mots de passe ou les cartes. Le correcteur de macOS marche sans lui."))
                     toggle("pdfReader", T("Lecteur PDF de Héon"), T("Les PDF s’ouvrent dans le lecteur de Héon : miniatures, recherche, surlignage, soulignement, notes. Tes annotations sont gardées sur ce Mac (pas en navigation privée)."))
                     toggle("driveMov", T("Aperçu des .mov sur Google Drive"), T("Les vidéos .mov (iPhone, HEVC, ProRes) se lisent directement, même quand Drive affiche « traitement en cours » ou « lecture impossible »."))
                     VStack(alignment: .leading, spacing: 2) {
@@ -597,6 +597,13 @@ struct AddonsView: View {
     func toggle(_ key: String, _ title: String, _ help: String) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Toggle(title, isOn: Binding(get: { store.addons.on(key) }, set: { v in
+                // LanguageTool envoie le texte tapé à un service externe : activation seulement après confirmation
+                if key == "languageTool" {
+                    if v && !LanguageToolConsent.confirm() { tick += 1; return }
+                    LanguageToolConsent.set(v)
+                    tick += 1
+                    return
+                }
                 store.addons.enabled[key] = v
                 WebEngine.shared.addonsChanged()
                 if key == "adblock" { Blocker.shared.reapply() }
@@ -1253,5 +1260,40 @@ enum Cameras {
     static func names() -> [String] {
         AVCaptureDevice.DiscoverySession(deviceTypes: [.builtInWideAngleCamera, .external, .continuityCamera, .deskViewCamera], mediaType: .video, position: .unspecified)
             .devices.map(\.localizedName).reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
+    }
+}
+
+// MARK: - Consentement LanguageTool
+/// LanguageTool envoie le texte tapé à api.languagetool.org : désactivé par défaut, activé seulement après confirmation.
+@MainActor
+enum LanguageToolConsent {
+    static let sent = T("Le texte que tu tapes dans les champs des pages est envoyé à languagetool.org (LanguageTool, service externe) pour être corrigé. Jamais en navigation privée, ni dans les champs de mot de passe ou de carte.")
+
+    static func confirm() -> Bool {
+        let a = NSAlert()
+        a.messageText = T("Activer LanguageTool ?")
+        a.informativeText = sent
+        a.addButton(withTitle: T("Activer"))
+        a.addButton(withTitle: T("Annuler"))
+        return a.runModal() == .alertFirstButtonReturn
+    }
+
+    static func set(_ on: Bool) {
+        let s = Store.shared
+        s.addons.enabled["languageTool"] = on
+        s.addons.languageToolConsent = on ? "yes" : "off"
+        s.addons.save()
+        WebEngine.shared.addonsChanged()
+    }
+
+    /// Une seule fois après la mise à jour : LanguageTool était allumé (par défaut) et a été coupé par la migration.
+    static func noticeIfNeeded(_ window: NSWindow?) {
+        guard Store.shared.addons.languageToolConsent == "notice", let window else { return }
+        let a = NSAlert()
+        a.messageText = T("LanguageTool est maintenant désactivé par défaut")
+        a.informativeText = T("Le correcteur LanguageTool est maintenant désactivé par défaut, car il envoie ton texte à languagetool.org. Le correcteur d’orthographe de macOS continue de marcher.")
+        a.addButton(withTitle: T("Laisser désactivé"))
+        a.addButton(withTitle: T("Réactiver"))
+        a.beginSheetModal(for: window) { r in set(r == .alertSecondButtonReturn) }
     }
 }
