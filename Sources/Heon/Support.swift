@@ -18,6 +18,8 @@ enum Paths {
     static var downloads: URL { FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0] }
     static func resource(_ name: String) -> URL? {
         if let u = Bundle.main.url(forResource: name, withExtension: nil) { return u }
+        // sous-dossier (ex. modules/voiranime.js)
+        if let u = Bundle.main.resourceURL?.appendingPathComponent(name), FileManager.default.fileExists(atPath: u.path) { return u }
         // lancé hors de l'app (swift run, depuis le dossier du projet) : dossier Resources
         let dev = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent("Resources/\(name)")
         return FileManager.default.fileExists(atPath: dev.path) ? dev : nil

@@ -224,22 +224,38 @@ struct AddonsConfig: Equatable {
     var darkSites: [String: Bool]
     var raw: [String: Any]
 
+    /// Addons toujours inclus (avec interrupteur). Les modules du catalogue (Catalog.all) sont allumés par leur état, pas ici.
     static let defaults: [String: Bool] = [
-        "adblock": true, "videoSpeed": true, "ytNoThumbs": false, "ytNoShorts": false, "voiranime": true, "driveMov": true, "ytAddons": true, "ytIntro": true, "ytDislikes": true, "deArrow": true, "languageTool": false, "pdfReader": true, "autoPip": true, "explain": true, "pipButton": true, "linkPreview": true, "popupGuard": true,
+        "adblock": true, "videoSpeed": true, "ytAddons": true, "ytIntro": true, "pdfReader": true, "autoPip": true, "pipButton": true, "popupGuard": true,
         "httpsOnly": true, "cleanLinks": true, "phishing": true,
     ]
 
     static func load() -> AddonsConfig {
         var j = JSONFile.readAny("addons.json") as? [String: Any] ?? [:]
-        let migrated = AddonsMigration.languageTool(&j)
+        let fresh = j.isEmpty
+        var migrated = AddonsMigration.languageTool(&j)
+        // catalogue : la première fois, ce qui était allumé reste actif (Voiranime+ seulement si le site est dans l'historique)
+        if Catalog.migrate(&j, fresh: fresh, visited: { part in
+            (JSONFile.read([HistoryEntry].self, "history.json") ?? []).contains { URLs.hostOf($0.url).contains(part) }
+        }) { migrated = true }
         var en = defaults
         for (k, v) in j["enabled"] as? [String: Bool] ?? [:] { en[k] = v }
+        Catalog.applyStates(j, to: &en)
         let dark = j["dark"] as? [String: Any] ?? [:]
         return AddonsConfig(enabled: en, speeds: j["speeds"] as? [String: Double] ?? [:], adblockAllow: j["adblockAllow"] as? [String] ?? [],
                             boosts: j["boosts"] as? [String: [String: Any]] ?? [:], darkAll: dark["all"] as? Bool ?? false,
                             darkSites: dark["sites"] as? [String: Bool] ?? [:], raw: j).savedIf(migrated)
     }
     private func savedIf(_ yes: Bool) -> AddonsConfig { if yes { save() }; return self }
+    /// État d'un module du catalogue (disponible / actif / en pause).
+    func state(_ id: String) -> ModuleState { Catalog.states(raw)[id] ?? .available }
+    /// Change l'état d'un module du catalogue ; les pages suivent `enabled` (actif seulement).
+    mutating func setState(_ id: String, _ st: ModuleState) {
+        var m = raw[Catalog.modulesKey] as? [String: String] ?? [:]
+        m[id] = st == .available ? nil : st.rawValue
+        raw[Catalog.modulesKey] = m
+        enabled[id] = st == .active
+    }
     /// Consentement LanguageTool (voir AddonsMigration) : "yes", "off" ou "notice" (à prévenir une fois).
     var languageToolConsent: String {
         get { raw[AddonsMigration.consentKey] as? String ?? "off" }

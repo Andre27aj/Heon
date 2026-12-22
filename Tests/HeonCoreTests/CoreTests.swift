@@ -417,6 +417,40 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(offBefore[AddonsMigration.consentKey] as? String, "off")
     }
 
+    func testCatalogMigration() {
+        let on: [String: Bool] = ["voiranime": true, "deArrow": true, "ytDislikes": true, "ytNoThumbs": false, "ytNoShorts": false,
+                                  "driveMov": true, "explain": true, "linkPreview": true, "languageTool": false, "adblock": true]
+        // 1.0.61 sans Voiranime dans l'historique : ce qui était allumé reste actif, Voiranime+ passe en disponible
+        var a: [String: Any] = ["enabled": on, AddonsMigration.consentKey: "off"]
+        XCTAssertTrue(Catalog.migrate(&a, fresh: false, visited: { _ in false }))
+        let sa = Catalog.states(a)
+        XCTAssertEqual(sa["deArrow"], .active); XCTAssertEqual(sa["driveMov"], .active); XCTAssertEqual(sa["explain"], .active)
+        XCTAssertNil(sa["voiranime"]); XCTAssertNil(sa["ytNoThumbs"]); XCTAssertNil(sa["languageTool"])
+        // une seule fois
+        XCTAssertFalse(Catalog.migrate(&a, fresh: false, visited: { _ in true }))
+        // site visité : Voiranime+ reste actif ; LanguageTool actif seulement avec consentement
+        var b: [String: Any] = ["enabled": on, AddonsMigration.consentKey: "yes"]
+        Catalog.migrate(&b, fresh: false, visited: { $0 == "voiranime." })
+        XCTAssertEqual(Catalog.states(b)["voiranime"], .active)
+        XCTAssertEqual(Catalog.states(b)["languageTool"], .active)
+        // installation neuve : tout disponible, et les pages ne voient rien d'allumé
+        var c: [String: Any] = [:]
+        Catalog.migrate(&c, fresh: true, visited: { _ in true })
+        XCTAssertTrue(Catalog.states(c).isEmpty)
+        var en: [String: Bool] = ["voiranime": true, "adblock": true]
+        Catalog.applyStates(c, to: &en)
+        XCTAssertEqual(en["voiranime"], false); XCTAssertEqual(en["adblock"], true) // les addons inclus ne bougent pas
+        // en pause : réglage gardé, pas allumé pour les pages
+        var d: [String: Any] = [Catalog.modulesKey: ["deArrow": "paused", "driveMov": "active"]]
+        var en2: [String: Bool] = [:]
+        Catalog.applyStates(d, to: &en2)
+        XCTAssertEqual(en2["deArrow"], false); XCTAssertEqual(en2["driveMov"], true)
+        d[Catalog.modulesKey] = nil
+        // chaque module est décrit (nom, sites) et un seul a son propre fichier pour l'instant
+        XCTAssertTrue(Catalog.all.allSatisfy { !$0.name.isEmpty && !$0.sites.isEmpty })
+        XCTAssertEqual(Catalog.all.compactMap(\.script), ["voiranime.js"])
+    }
+
     func testShareable() {
         XCTAssertEqual(URLs.shareable("https://youtu.be/abc?si=XYZ"), "https://youtu.be/abc")
         XCTAssertEqual(URLs.shareable("https://a.com/x?id=3&utm_source=tw&fbclid=1"), "https://a.com/x?id=3")

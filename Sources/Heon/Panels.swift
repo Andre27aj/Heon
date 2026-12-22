@@ -304,7 +304,7 @@ struct SettingsView: View {
                     Toggle(T("Titres d’onglets courts (écrits par l’IA)"), isOn: bind(\.aiShortTitles))
                     Text(T("Les nouveaux onglets aux titres à rallonge reçoivent un titre de 2 à 5 mots. Un onglet que tu as renommé n’est jamais touché.")).font(.caption).foregroundStyle(.secondary)
                     Toggle(T("Aperçu des liens (⇧ au survol)"), isOn: Binding(get: { store.addons.on("linkPreview") }, set: { v in
-                        store.addons.enabled["linkPreview"] = v; WebEngine.shared.addonsChanged(); memTick += 1 }))
+                        store.addons.setState("linkPreview", v ? .active : .available); WebEngine.shared.addonsChanged(); memTick += 1 }))
                     Text(T("Garde ⇧ appuyé sur un lien : Héon lit la page (sans tes cookies) et l’IA la résume, sans l’ouvrir.")).font(.caption).foregroundStyle(.secondary)
                     Text(T("Cherche pour moi : tape ta question dans ⌘T puis ⌥↩. Héon cherche sur DuckDuckGo, lit les meilleurs sites et répond en citant ses sources.")).font(.caption).foregroundStyle(.secondary)
                 }
@@ -518,16 +518,9 @@ struct AddonsView: View {
                 Section(title: T("Addons"), icon: "puzzlepiece.extension") {
                     toggle("adblock", T("Bloqueur de pubs, traqueurs et bandeaux de cookies"), T("Dans le moteur (WebKit) : rapide, aucun script dans les pages. Clic droit sur une page pour le couper sur un site."))
                     toggle("videoSpeed", T("Vitesse des vidéos"), T("Pastille au survol d’une vidéo ; S plus lent, D plus rapide, R 1× ↔ dernière vitesse. Mémorisée par site."))
-                    toggle("ytNoThumbs", T("YouTube sans miniatures"), T("Titres seuls, sans aperçus ni écrans de fin."))
-                    toggle("ytNoShorts", T("YouTube sans Shorts"), T("Retirés partout ; un lien /shorts/ s’ouvre en vidéo normale."))
-                    toggle("voiranime", "Voiranime+", T("Thème sombre, grand lecteur, lecteur préféré retenu, ⇧← / ⇧→ pour changer d’épisode."))
                     toggle("ytAddons", "SponsorBlock", T("YouTube : saute les passages sponsorisés, autopromos et rappels d’abonnement (segments signalés par la communauté SponsorBlock). Bouton « Revoir » pour revenir en arrière."))
                     toggle("ytIntro", T("YouTube : sauter les intros et génériques"), T("Avec SponsorBlock : les intros, génériques et écrans de fin signalés par la communauté sont passés (bouton « Revoir »)."))
-                    toggle("ytDislikes", "Return YouTube Dislike", T("YouTube : réaffiche le nombre de « je n’aime pas » à côté du bouton."))
-                    toggle("deArrow", "DeArrow", T("YouTube : titres et miniatures « putaclic » remplacés par ceux proposés par la communauté DeArrow."))
-                    toggle("languageTool", "LanguageTool", T("Facultatif, désactivé par défaut. Correcteur d’orthographe et de grammaire dans les champs de texte (pastille en bas à droite du champ). Le texte est envoyé à languagetool.org ; jamais en navigation privée, ni dans les mots de passe ou les cartes. Le correcteur de macOS marche sans lui."))
                     toggle("pdfReader", T("Lecteur PDF de Héon"), T("Les PDF s’ouvrent dans le lecteur de Héon : miniatures, recherche, surlignage, soulignement, notes. Tes annotations sont gardées sur ce Mac (pas en navigation privée)."))
-                    toggle("driveMov", T("Aperçu des .mov sur Google Drive"), T("Les vidéos .mov (iPhone, HEVC, ProRes) se lisent directement, même quand Drive affiche « traitement en cours » ou « lecture impossible »."))
                     VStack(alignment: .leading, spacing: 2) {
                         Picker(T("Quand tu quittes un onglet qui joue une vidéo"), selection: Binding(get: { AutoPip.mode }, set: { AutoPip.mode = $0; tick += 1 })) {
                             Text(T("Image dans l’image")).tag("pip")
@@ -537,9 +530,18 @@ struct AddonsView: View {
                         Text(T("La vidéo continue pendant que tu fais autre chose (pas pour les appels visio).")).font(.caption).foregroundStyle(.secondary)
                     }
                     toggle("pipButton", T("Bouton « Image dans l’image »"), T("Au survol d’une vidéo, sur tous les sites (même ceux qui l’ont désactivée)."))
-                    toggle("explain", T("Expliquer / traduire la sélection"), T("Un petit bouton près du texte sélectionné ; la réponse vient de l’IA réglée dans Héon."))
-                    toggle("linkPreview", T("Aperçu des liens (⇧ au survol)"), T("Garde ⇧ appuyé sur un lien : un résumé de la page s’affiche sans l’ouvrir."))
                     toggle("popupGuard", T("Bloquer les onglets de pub"), T("Les lecteurs vidéo (streaming…) et régies qui ouvrent un onglet de pub à chaque clic : l’onglet n’est pas ouvert (message avec « Ouvrir » au cas où). Les connexions Google, Apple, PayPal… restent permises."))
+                }
+                let added = Catalog.all.filter { store.addons.state($0.id) != .available }
+                Section(title: T("Mes extensions"), icon: "square.stack.3d.up") {
+                    if added.isEmpty { Text(T("Aucune pour l’instant : ajoute celles qui te servent depuis le catalogue ci-dessous.")).font(.caption).foregroundStyle(.secondary) }
+                    ForEach(added) { m in ModuleCard(module: m, state: store.addons.state(m.id)) { st in setModule(m.id, st) } }
+                }
+                Section(title: T("Catalogue"), icon: "square.grid.2x2") {
+                    Text(T("Extensions facultatives : rien ne tourne dans les pages tant qu’elles ne sont pas ajoutées.")).font(.caption).foregroundStyle(.secondary)
+                    ForEach(Catalog.all.filter { store.addons.state($0.id) == .available }) { m in
+                        ModuleCard(module: m, state: .available) { st in setModule(m.id, st) }
+                    }
                 }
                 Section(title: T("Listes du bloqueur"), icon: "shield.lefthalf.filled") {
                     Text(T("Téléchargées depuis leurs sources officielles, mises à jour tous les 3 jours.")).font(.caption).foregroundStyle(.secondary)
@@ -591,19 +593,24 @@ struct AddonsView: View {
             .id(tick)
         }
     }
+    /// Ajouter / mettre en pause / retirer un module du catalogue, sans redémarrer (les pages reçoivent la nouvelle config).
+    func setModule(_ id: String, _ st: ModuleState) {
+        if id == "languageTool" {
+            // envoie le texte tapé à un service externe : confirmation avant la première activation
+            if st == .active && store.addons.languageToolConsent != "yes" && !LanguageToolConsent.confirm() { return }
+            LanguageToolConsent.apply(st)
+        } else {
+            store.addons.setState(id, st)
+            WebEngine.shared.addonsChanged()
+        }
+        tick += 1
+    }
     func kindLabel(_ k: String) -> String {
         switch k { case "generic": return T("Publicités"); case "privacy": return T("Traqueurs et réseaux sociaux"); case "cookies": return T("Bandeaux de cookies et fenêtres surgissantes"); default: return T("Listes régionales") }
     }
     func toggle(_ key: String, _ title: String, _ help: String) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Toggle(title, isOn: Binding(get: { store.addons.on(key) }, set: { v in
-                // LanguageTool envoie le texte tapé à un service externe : activation seulement après confirmation
-                if key == "languageTool" {
-                    if v && !LanguageToolConsent.confirm() { tick += 1; return }
-                    LanguageToolConsent.set(v)
-                    tick += 1
-                    return
-                }
                 store.addons.enabled[key] = v
                 WebEngine.shared.addonsChanged()
                 if key == "adblock" { Blocker.shared.reapply() }
@@ -1278,10 +1285,13 @@ enum LanguageToolConsent {
         return a.runModal() == .alertFirstButtonReturn
     }
 
-    static func set(_ on: Bool) {
+    /// Activé (consentement donné) ou retiré du catalogue (consentement retiré).
+    static func set(_ on: Bool) { apply(on ? .active : .available) }
+
+    static func apply(_ st: ModuleState) {
         let s = Store.shared
-        s.addons.enabled["languageTool"] = on
-        s.addons.languageToolConsent = on ? "yes" : "off"
+        s.addons.setState("languageTool", st)
+        if st == .active { s.addons.languageToolConsent = "yes" } else if st == .available { s.addons.languageToolConsent = "off" }
         s.addons.save()
         WebEngine.shared.addonsChanged()
     }
@@ -1295,5 +1305,36 @@ enum LanguageToolConsent {
         a.addButton(withTitle: T("Laisser désactivé"))
         a.addButton(withTitle: T("Réactiver"))
         a.beginSheetModal(for: window) { r in set(r == .alertSecondButtonReturn) }
+    }
+}
+
+// MARK: - Carte d'un module du catalogue
+struct ModuleCard: View {
+    let module: CatalogModule
+    let state: ModuleState
+    let change: (ModuleState) -> Void
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 8) {
+                Text(T(module.name)).font(.system(size: 13, weight: .semibold))
+                if state == .paused { Text(T("En pause")).font(.caption2.weight(.semibold)).padding(.horizontal, 6).padding(.vertical, 2).background(.quaternary, in: Capsule()) }
+                Spacer()
+                switch state {
+                case .available: Button(T("Ajouter")) { change(.active) }
+                case .active:
+                    Button(T("Mettre en pause")) { change(.paused) }
+                    Button(T("Retirer")) { change(.available) }
+                case .paused:
+                    Button(T("Activer")) { change(.active) }
+                    Button(T("Retirer")) { change(.available) }
+                }
+            }
+            Text(T(module.summary)).font(.caption).foregroundStyle(.secondary)
+            Text(T("Sites : {0}", module.sites == ["*"] ? T("tous les sites") : module.sites.joined(separator: ", "))).font(.caption2).foregroundStyle(.secondary)
+            Text(module.services.isEmpty ? T("Services contactés : aucun") : T("Services contactés : {0}", module.services.map { T($0) }.joined(separator: ", ")))
+                .font(.caption2).foregroundStyle(.secondary)
+        }
+        .padding(10)
+        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 10))
     }
 }

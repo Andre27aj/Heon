@@ -153,6 +153,12 @@ final class WebEngine: NSObject {
         ucc.addUserScript(WKUserScript(source: cfg, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: world))
         if ProcessInfo.processInfo.environment["HEON_NO_PAGEJS"] == nil {   // banc de mesure : coût de page.js
             ucc.addUserScript(WKUserScript(source: pageScript, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: world))
+            // modules du catalogue qui ont leur propre fichier : injectés seulement s'ils sont actifs (après page.js, qui les enregistre)
+            for m in Catalog.all where m.script != nil && Store.shared.addons.state(m.id) == .active {
+                if let file = m.script, case let src = Paths.resourceText("modules/" + file), !src.isEmpty {
+                    ucc.addUserScript(WKUserScript(source: src, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: world))
+                }
+            }
         }
         ucc.addUserScript(WKUserScript(source: Self.mediaSessionHook, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .page))
         ucc.addUserScript(WKUserScript(source: Self.fullscreenHolder, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .page))
@@ -860,9 +866,11 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
     /// Services joignables par « net:fetch », et l'addon qui doit être activé pour chacun.
     /// Requêtes des addons réellement envoyées, par addon (vérifié par l'auto-test « langtool »).
     static var sent: [String: Int] = [:]
-    static let netHosts: [String: String] = [
-        "sponsor.ajay.app": "ytAddons", "dearrow-thumb.ajay.app": "deArrow",
-        "returnyoutubedislikeapi.com": "ytDislikes", "api.languagetool.org": "languageTool",
+    /// Services que les addons peuvent appeler via le pont, et les addons qui y ont droit
+    /// (sponsor.ajay.app sert à SponsorBlock et aux titres de DeArrow).
+    static let netHosts: [String: [String]] = [
+        "sponsor.ajay.app": ["ytAddons", "deArrow"], "dearrow-thumb.ajay.app": ["deArrow"],
+        "returnyoutubedislikeapi.com": ["ytDislikes"], "api.languagetool.org": ["languageTool"],
     ]
     unowned let engine: WebEngine
     init(engine: WebEngine) { self.engine = engine }
@@ -992,7 +1000,7 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
         // échapper aux règles CSP / CORS des sites. Seulement ces services, seulement si l'addon est activé.
         case "net:fetch":
             guard let s = args.first as? String, let u = URL(string: s), u.scheme == "https", let h = u.host,
-                  let addon = Bridge.netHosts[h], Store.shared.addons.on(addon) else { return replyHandler(nil, nil) }
+                  let addon = Bridge.netHosts[h]?.first(where: { Store.shared.addons.on($0) }) else { return replyHandler(nil, nil) }
             let opt = args.dropFirst().first as? [String: Any] ?? [:]
             let post = (opt["method"] as? String) == "POST"
             // le texte tapé n'est jamais envoyé depuis une fenêtre privée ; seul LanguageTool accepte un POST

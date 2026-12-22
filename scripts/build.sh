@@ -35,6 +35,8 @@ cp "$BIN/Heon" "$APP/Contents/MacOS/Heon"
 cp "$BIN/heon-cli" "$APP/Contents/Resources/heon"
 cp Resources/page.js Resources/Readability.js Resources/site-rules.json Resources/Heon.sdef Resources/ai.html "$APP/Contents/Resources/"
 [[ -f Resources/en.json ]] && cp Resources/en.json "$APP/Contents/Resources/"
+# modules du catalogue qui ont leur propre fichier (injectés seulement s'ils sont actifs)
+mkdir -p "$APP/Contents/Resources/modules" && cp Resources/modules/*.js "$APP/Contents/Resources/modules/"
 
 # icône
 ICONSET="$(mktemp -d)/AppIcon.iconset"

@@ -73,6 +73,49 @@ enum SelfTest {
 
     private static func tabsIn(_ c: BrowserWindowController) -> Int { Store.shared.state.tabs.count }
 
+    /// Catalogue d'extensions : installation neuve sans aucun code Voiranime dans les pages ; ajouter, mettre en pause, retirer
+    /// sans redémarrer ; mise à jour depuis la 1.0.61 (données préremplies) : ce qui était allumé reste actif,
+    /// Voiranime+ seulement si le site est dans l'historique (`seeded` : true = visité, false = jamais visité).
+    private static func catalogProbe(_ c: BrowserWindowController, seeded: Bool?) async {
+        let s = Store.shared
+        if let visited = seeded {
+            check(s.addons.state("deArrow") == .active && s.addons.state("driveMov") == .active, "1.0.61 : modules allumés restés actifs")
+            check(s.addons.state("ytNoThumbs") == .available, "1.0.61 : module éteint reste disponible")
+            check(s.addons.state("languageTool") == .available, "1.0.61 : LanguageTool pas actif sans consentement")
+            check(s.addons.state("voiranime") == (visited ? .active : .available), "1.0.61 : Voiranime+ \(visited ? "actif (site visité)" : "disponible (jamais visité)")",
+                  s.addons.state("voiranime").rawValue)
+            check((s.addons.speeds["exemple.test"] ?? 0) == 1.75, "1.0.61 : autres réglages gardés")
+            if !visited { return }
+        } else {
+            check(Catalog.all.allSatisfy { s.addons.state($0.id) == .available }, "installation neuve : tout le catalogue disponible")
+        }
+        c.open("about:blank"); await wait(0.5)
+        guard let v = c.activeWebView else { check(false, "page de test"); return }
+        func injected() -> Bool { v.configuration.userContentController.userScripts.contains { $0.source.contains("module du catalogue « Voiranime+ »") } }
+        func styled() async -> Bool {
+            (try? await v.evaluateJavaScript("[...document.querySelectorAll('style')].some(s => s.textContent.includes('--va-bg'))", in: nil, contentWorld: .page)) as? Bool ?? false
+        }
+        func load() async { v.loadHTMLString("<title>va</title><div class=wrap>épisode</div>", baseURL: URL(string: "https://voiranime.test/ep")); await wait(1.2) }
+        if seeded == nil {
+            await load()
+            let st0 = await styled()
+            check(!injected() && !st0, "installation neuve : aucun code Voiranime dans les pages")
+            let reg = (try? await v.evaluateJavaScript("typeof window.__heonRegister", in: nil, contentWorld: .page)) as? String
+            check(reg == "undefined", "la page ne voit pas l’enregistrement des modules", reg ?? "-")
+            s.addons.setState("voiranime", .active); WebEngine.shared.addonsChanged()
+        }
+        await load()
+        let st1 = await styled()
+        check(injected() && st1, "Voiranime+ actif : module injecté et appliqué")
+        s.addons.setState("voiranime", .paused); WebEngine.shared.addonsChanged(); await wait(0.6)
+        let st2 = await styled()
+        check(!st2, "mise en pause : retiré de la page ouverte, sans recharger")
+        check(!injected(), "mise en pause : plus injecté dans les pages suivantes")
+        check(AddonsConfig.load().state("voiranime") == .paused, "mise en pause gardée au redémarrage")
+        s.addons.setState("voiranime", .available); WebEngine.shared.addonsChanged()
+        check(AddonsConfig.load().state("voiranime") == .available && !s.addons.on("voiranime"), "retirer : de nouveau disponible")
+    }
+
     /// LanguageTool coupé par défaut : taper dans un champ n'envoie rien à languagetool.org, ni sur une installation neuve,
     /// ni après une mise à jour depuis une 1.0.61 qui avait `languageTool: true` enregistré (« langtool-old », données préremplies).
     /// Puis activation volontaire : le choix est enregistré (relu depuis addons.json comme au redémarrage) et la correction part.
@@ -797,6 +840,9 @@ enum SelfTest {
         case "switchtab": await switchTabProbe(c); return
         case "copyclean": await copyCleanProbe(c); return
         case "langtool": await languageToolProbe(c, migrated: false); return
+        case "catalog": await catalogProbe(c, seeded: nil); return
+        case "catalog-old": await catalogProbe(c, seeded: true); return
+        case "catalog-old-novisit": await catalogProbe(c, seeded: false); return
         case "langtool-old": await languageToolProbe(c, migrated: true); return
         case "popup": await popupProbe(c); return
         case "audio": await audioProbe(c); return
