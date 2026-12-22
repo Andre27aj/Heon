@@ -13,6 +13,7 @@ npm run dist      # = scripts/build.sh → dist.noindex/mac-arm64/Heon.app (ta c
 npm start         # compile puis ouvre l'app
 ```
 
+Sans le certificat d'André : `HEON_IDENTITY=- npm run dist` (signature anonyme).
 Xcode (ou ses outils en ligne de commande) suffit : pas de Node à l'exécution, pas d'`npm install`.
 `HEON_DATA_DIR=/un/dossier` lance Héon sur une copie des données (tests) ; `HEON_DEBUG=1` affiche les messages des pages.
 

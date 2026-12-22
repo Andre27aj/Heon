@@ -19,6 +19,8 @@ scripts/selftest.sh <name>  # one UI self-test scenario (see Sources/Heon/SelfTe
 scripts/selftest.sh         # every UI self-test (about 4 minutes)
 ```
 
+Without André's signing certificate, build with an ad-hoc signature: `HEON_IDENTITY=- npm start` (or `HEON_IDENTITY=- npm run dist`).
+
 Use `HEON_DATA_DIR=/some/folder` to run on a copy of your data. Never test on your real profile.
 
 ## Guidelines
