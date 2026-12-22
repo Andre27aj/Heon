@@ -80,7 +80,7 @@ Architecture inspirée de TCA (comme Arc) : un seul état (`BrowserState`), modi
 
 ## Publier une version
 
-Deux dépôts : **Heon** (privé, ce code) et **heon-versions** (public : installeurs + mode d'emploi).
+Deux dépôts publics : **Heon** (ce code, licence MIT) et **heon-versions** (installeurs + mode d'emploi).
 
 ```bash
 npm run release -- 1.0.1 "Notes…"

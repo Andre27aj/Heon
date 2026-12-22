@@ -1,5 +1,5 @@
 // Héon — pop-ups de pub : quand une page ouvre un nouvel onglet, faut-il le laisser s'ouvrir ?
-// Cas visés : lecteurs vidéo (voiranime…) dont chaque clic ouvre un onglet de pub, régies « popunder »,
+// Cas visés : lecteurs vidéo (sites de vidéos…) dont chaque clic ouvre un onglet de pub, régies « popunder »,
 // iframes de pub. Restent permis : liens du même site, connexions (Google, Apple, PayPal…), liens ordinaires.
 import Foundation
 

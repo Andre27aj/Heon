@@ -169,7 +169,7 @@ final class WebEngine: NSObject {
 
     // Plein écran d'une <video> posée dans un lecteur de même taille (sous-titres, boutons par-dessus) : c'est le lecteur
     // entier qui passe en plein écran. Sinon WebKit montre la vidéo seule (plein écran natif) et les sous-titres dessinés
-    // par le site disparaissent (ex. cinejoy.pk). Une vidéo seule sur une page garde le plein écran natif.
+    // par le site disparaissent (ex. certains lecteurs de films). Une vidéo seule sur une page garde le plein écran natif.
     static let fullscreenHolder = """
     (() => { try {
       if (window.__heonFS) return; Object.defineProperty(window, '__heonFS', { value: true });

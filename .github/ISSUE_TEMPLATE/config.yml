@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Bugs and ideas for the app
+    url: https://github.com/Andre27aj/heon-versions/issues
+    about: Most reports belong in heon-versions, where the app is downloaded.
+  - name: Security problem
+    url: https://github.com/Andre27aj/Heon/security/advisories/new
+    about: Please report vulnerabilities privately.

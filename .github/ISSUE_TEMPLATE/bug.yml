@@ -1,0 +1,28 @@
+name: Bug
+description: Something does not work as expected
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, what happened instead.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Héon version
+      placeholder: "1.0.61 (Settings › General)"
+    validations:
+      required: true
+  - type: input
+    id: macos
+    attributes:
+      label: macOS version
+      placeholder: "15.2"
+  - type: textarea
+    id: more
+    attributes:
+      label: Anything else?
+      description: Screenshots, the site concerned, whether it also happens in Safari.

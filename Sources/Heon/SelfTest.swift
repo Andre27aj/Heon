@@ -147,7 +147,7 @@ enum SelfTest {
         NSApp.activate(ignoringOtherApps: true); c.window?.makeKeyAndOrderFront(nil)
         c.open("about:blank"); await wait(0.5)
         guard let v = c.activeWebView else { return check(false, "pop-ups : pas de page") }
-        v.loadHTMLString("<title>lecteur</title><video id=v style='width:640px;height:360px;background:#000'></video><div id=o style='position:absolute;left:0;top:0;width:640px;height:360px'></div>", baseURL: URL(string: "https://voiranime.test/ep1"))
+        v.loadHTMLString("<title>lecteur</title><video id=v style='width:640px;height:360px;background:#000'></video><div id=o style='position:absolute;left:0;top:0;width:640px;height:360px'></div>", baseURL: URL(string: "https://lecteur.test/ep1"))
         await wait(1.2)
         let open = { (u: String, press: Bool) async -> Int in
             let before = tabsIn(c)
@@ -162,7 +162,7 @@ enum SelfTest {
         }
         let ad = await open("https://www.popads.net/pop?id=1", false)
         let onVideo = await open("https://casino-gagnant.example/land", true)
-        let same = await open("https://voiranime.test/ep2", true)
+        let same = await open("https://lecteur.test/ep2", true)
         let normal = await open("https://lemonde.example/article", false)
         check(ad == 0 && onVideo == 0 && same == 1 && normal == 1, "onglets de pub bloqués, liens normaux ouverts",
               "régie=\(ad) clic-vidéo=\(onVideo) même-site=\(same) lien=\(normal)")
@@ -755,7 +755,7 @@ enum SelfTest {
 
     /// Diagnostic plein écran (HEON_PROBE_URL) : iframes du lecteur, lecteur utilisé, sous-titres, puis clic sur « plein écran ».
     private static func fullscreenProbe(_ c: BrowserWindowController) async {
-        let u = ProcessInfo.processInfo.environment["HEON_PROBE_URL"] ?? "https://cinejoy.pk/watch/movie/550"
+        let u = ProcessInfo.processInfo.environment["HEON_PROBE_URL"] ?? "https://lecteur.example/watch/1"
         NSApp.activate(ignoringOtherApps: true); c.window?.makeKeyAndOrderFront(nil)
         c.open(u); await wait(14)
         guard let v = c.activeWebView else { return }
