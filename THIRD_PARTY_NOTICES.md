@@ -8,6 +8,12 @@ Héon is released under the [MIT License](LICENSE). It includes or uses the foll
 |---|---|---|
 | [Readability.js](https://github.com/mozilla/readability) (Mozilla, Arc90) | Reader mode (`Resources/Readability.js`) | Apache License 2.0 (header kept in the file) |
 
+## Ideas and code adapted from
+
+| Project | Use | License |
+|---|---|---|
+| [Search](https://github.com/driceroland/Search) | Ideas for the local AI and OpenRouter setup | MIT |
+
 ## Downloaded at run time (not included in the app)
 
 | Source | Use | License |
