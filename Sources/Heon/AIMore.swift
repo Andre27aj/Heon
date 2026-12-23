@@ -111,27 +111,35 @@ enum LinkPreview {
 @MainActor
 enum AITitles {
     private static let file = "ai-titles.json"
-    private static var byURL: [String: String] = JSONFile.read([String: String].self, file) ?? [:]
-    private static var pending: [String: String] = [:]   // url → titre de la page
+    // Clé = adresse + titre de la page : si la page change de titre, l'ancien titre court ne s'applique plus
+    // (avant, la clé était l'adresse seule : un titre IA périmé restait affiché pour toujours).
+    // Les anciennes entrées (adresse seule) sont ignorées et retirées au chargement.
+    private static let sep = "\u{1F}"
+    static func key(_ url: String, _ pageTitle: String) -> String { url + sep + pageTitle }
+    private static var byURL: [String: String] = (JSONFile.read([String: String].self, file) ?? [:]).filter { $0.key.contains(sep) }
+    private static var pending: [String: (url: String, title: String)] = [:]   // clé → adresse et titre de la page
     private static var asked = Set<String>()
     private static var timer: Timer?
 
     /// Titre court déjà connu pour cette adresse (nil sinon, ou si la fonction est coupée).
-    static func title(for url: String) -> String? {
+    static func title(for url: String, pageTitle: String) -> String? {
         guard Store.shared.settings.aiShortTitles, Store.shared.settings.aiEnabled else { return nil }
-        return byURL[url]
+        return cached(url: url, pageTitle: pageTitle)
     }
+    /// Recherche seule (sans les réglages) : sert aussi à l'auto-test.
+    static func cached(url: String, pageTitle: String) -> String? { byURL[key(url, pageTitle)] }
+    static func storeForTest(url: String, pageTitle: String, short: String) { byURL[key(url, pageTitle)] = short }
 
     /// Une page a fini de charger : son titre partira avec les suivants (un seul appel toutes les quelques secondes).
     static func noteLoaded(tabId: String) {
         let st = Store.shared.settings
         guard st.aiShortTitles, st.aiEnabled, AI.shared.available, let t = Store.shared.tab(tabId),
-              t.customTitle?.isEmpty ?? true, t.url.hasPrefix("http"), !t.title.isEmpty, byURL[t.url] == nil, !asked.contains(t.url),
+              t.customTitle?.isEmpty ?? true, t.url.hasPrefix("http"), !t.title.isEmpty, byURL[key(t.url, t.title)] == nil, !asked.contains(key(t.url, t.title)),
               !(Store.shared.space(Store.shared.state.spaceOf(tabId))?.isPrivate ?? false) else { return }
         // titre déjà court : rien à faire
         if t.title.count <= 28 { return }
-        pending[t.url] = t.title
-        asked.insert(t.url)
+        pending[key(t.url, t.title)] = (t.url, t.title)
+        asked.insert(key(t.url, t.title))
         timer?.invalidate()
         timer = Timer.scheduledTimer(withTimeInterval: 2.5, repeats: false) { _ in MainActor.assumeIsolated { flush() } }
     }
@@ -139,7 +147,7 @@ enum AITitles {
     private static func flush() {
         let batch = Array(pending.prefix(20)); pending.removeAll()
         guard !batch.isEmpty else { return }
-        let list = batch.enumerated().map { "\($0.offset): \($0.element.value) — \($0.element.key)" }.joined(separator: "\n")
+        let list = batch.enumerated().map { "\($0.offset): \($0.element.value.title) — \($0.element.value.url)" }.joined(separator: "\n")
         Task { @MainActor in
             guard let a = try? await AI.shared.complete(system: "Give each browser tab a short, clear title of 2 to 5 words, in the language of the page, keeping the most useful words (site or subject first; e.g. \"Gmail – Facture EDF\", \"Vélo électrique – comparatif\"). Reply with JSON only: {\"titles\":{\"<index>\":\"title\"}}.", user: list, maxTokens: 1500),
                   let s = a.firstIndex(of: "{"), let e = a.lastIndex(of: "}"), s < e,

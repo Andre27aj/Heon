@@ -331,6 +331,14 @@ enum SelfTest {
 
     /// ⇧⌘C : le lien copié n'a plus les paramètres de pistage (presse-papiers de l'utilisateur remis ensuite).
     /// Aperçu avant impression fermé ou relancé pendant la préparation des pages : pas de plantage (1.1.0).
+    /// Test 13h : un titre court IA ne doit plus s'afficher quand la page a changé de titre.
+    private static func aiTitlesProbe() {
+        let u = "https://exemple.test/page"
+        AITitles.storeForTest(url: u, pageTitle: "Ancien titre de la page assez long pour l’IA", short: "Ancien court")
+        check(AITitles.cached(url: u, pageTitle: "Ancien titre de la page assez long pour l’IA") == "Ancien court", "titres IA : même titre → titre court gardé")
+        check(AITitles.cached(url: u, pageTitle: "André Joaquim") == nil, "titres IA : titre de page changé → ancien titre court ignoré")
+    }
+
     private static func printCloseProbe(_ c: BrowserWindowController) async {
         c.open(page("<title>imp</title>" + String(repeating: "<p>Ligne de texte pour l’impression.</p>", count: 300))); await wait(0.8)
         guard let pv = c.activeWebView, let w = c.window else { check(false, "aperçu : onglet prêt"); return }
@@ -1038,6 +1046,7 @@ enum SelfTest {
         case "switchtab": await switchTabProbe(c); return
         case "copyclean": await copyCleanProbe(c); return
         case "printclose": await printCloseProbe(c); return
+        case "aititles": aiTitlesProbe(); return
         case "langtool": await languageToolProbe(c, migrated: false); return
         case "catalog": await catalogProbe(c, seeded: nil); return
         case "usermodules": await userModulesProbe(c); return

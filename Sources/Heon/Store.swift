@@ -77,7 +77,7 @@ final class Store {
     func label(_ id: String) -> String {
         guard let t = state.tabs[id] else { return "" }
         if let c = t.customTitle, !c.isEmpty { return c }
-        if let a = MainActor.assumeIsolated({ AITitles.title(for: t.url) }) { return a }
+        if let a = MainActor.assumeIsolated({ AITitles.title(for: t.url, pageTitle: t.title) }) { return a }
         if t.title.isEmpty { return URLs.hostOf(t.url).nilIfEmpty ?? T("Nouvel onglet") }
         return rules.tidyTitle(url: t.url, title: t.title)
     }
