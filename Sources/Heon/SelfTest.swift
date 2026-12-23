@@ -330,6 +330,23 @@ enum SelfTest {
     }
 
     /// ⇧⌘C : le lien copié n'a plus les paramètres de pistage (presse-papiers de l'utilisateur remis ensuite).
+    /// Aperçu avant impression fermé ou relancé pendant la préparation des pages : pas de plantage (1.1.0).
+    private static func printCloseProbe(_ c: BrowserWindowController) async {
+        c.open(page("<title>imp</title>" + String(repeating: "<p>Ligne de texte pour l’impression.</p>", count: 300))); await wait(0.8)
+        guard let pv = c.activeWebView, let w = c.window else { check(false, "aperçu : onglet prêt"); return }
+        for _ in 0..<5 { PrintPreview.show(pv, in: w); PrintPreview.closeCurrent() }   // fermé tout de suite
+        PrintPreview.show(pv, in: w); PrintPreview.show(pv, in: w)                     // ⌘P deux fois
+        for _ in 0..<4 { PrintPreview.changeForTest() }                                  // échelle changée vite
+        for _ in 0..<60 where PrintPreview.pageCount == nil { await wait(0.25) }
+        await wait(1.5)
+        let pages = PrintPreview.pageCount ?? 0
+        check(pages >= 2, "aperçu fermé/relancé pendant la préparation : toujours en vie, pages", "pages=\(pages)")
+        PrintPreview.show(pv, in: w); PrintPreview.closeCurrent()
+        await wait(3)
+        check(true, "aperçu fermé pendant la préparation : pas de plantage")
+        if let id = c.activeTab { c.close(id) }
+    }
+
     private static func copyCleanProbe(_ c: BrowserWindowController) async {
         let pb = NSPasteboard.general
         let saved = pb.string(forType: .string)
@@ -1020,6 +1037,7 @@ enum SelfTest {
         case "pip": await pipProbe(c); return
         case "switchtab": await switchTabProbe(c); return
         case "copyclean": await copyCleanProbe(c); return
+        case "printclose": await printCloseProbe(c); return
         case "langtool": await languageToolProbe(c, migrated: false); return
         case "catalog": await catalogProbe(c, seeded: nil); return
         case "usermodules": await userModulesProbe(c); return

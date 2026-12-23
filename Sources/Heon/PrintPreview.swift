@@ -18,6 +18,13 @@ final class PrintPreview: NSObject, NSWindowDelegate {
     private var tmp: URL?
     private var document: PDFDocument?
     var title: String
+    // macOS termine une impression sur un fil secondaire puis rappelle l'aperçu : il doit rester en vie
+    // jusque-là, même fermé (sinon plantage dans -[NSConcretePrintOperation _finishModalOperation]).
+    private var keepAlive: PrintPreview?
+    private var busy = false      // une préparation des pages est en cours
+    private var again = false     // échelle / orientation changée pendant la préparation : refaire à la fin
+    private var printing = false
+    private var closed = false
 
     static func show(_ v: WKWebView, in window: NSWindow) {
         current?.close()
@@ -95,6 +102,10 @@ final class PrintPreview: NSObject, NSWindowDelegate {
 
     /// Les pages sont produites comme pour l'impression (pagination de WebKit), dans un PDF temporaire.
     private func render() {
+        if closed { return }
+        if busy { again = true; return }
+        busy = true
+        keepAlive = self
         spinner.startAnimation(nil)
         info.stringValue = T("Préparation…")
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("heon-apercu-\(UUID().uuidString).pdf")
@@ -111,8 +122,15 @@ final class PrintPreview: NSObject, NSWindowDelegate {
     }
     // macOS rappelle ici depuis un fil secondaire quand la pagination est finie : tout repasse sur le fil principal
     @objc private func rendered(_ op: NSPrintOperation, success: Bool, contextInfo: UnsafeMutableRawPointer?) {
-        DispatchQueue.main.async { self.show(success) }
+        DispatchQueue.main.async {
+            self.busy = false
+            self.release()
+            if self.closed { self.tmp.map { try? FileManager.default.removeItem(at: $0) }; return }
+            if self.again { self.again = false; self.render(); return }
+            self.show(success)
+        }
     }
+    private func release() { if !busy && !printing { keepAlive = nil } }
     private func show(_ success: Bool) {
         spinner.stopAnimation(nil)
         guard success, let u = tmp, let doc = PDFDocument(url: u) else { info.stringValue = T("Aperçu impossible"); return }
@@ -123,15 +141,23 @@ final class PrintPreview: NSObject, NSWindowDelegate {
     @objc private func changed() { render() }
 
     @objc private func doPrint() {
-        guard let doc = document else { return }
+        guard let doc = document, !printing, !closed else { return }
         let i = printInfo
         i.scalingFactor = 1 // déjà appliquée dans l'aperçu
         guard let op = doc.printOperation(for: i, scalingMode: .pageScaleNone, autoRotate: false) else { return }
         op.showsPrintPanel = true
         op.jobTitle = title
+        printing = true
+        keepAlive = self
         op.runModal(for: panel, delegate: self, didRun: #selector(printed(_:success:contextInfo:)), contextInfo: nil)
     }
-    @objc private func printed(_ op: NSPrintOperation, success: Bool, contextInfo: UnsafeMutableRawPointer?) { if success { DispatchQueue.main.async { self.closeIt() } } }
+    @objc private func printed(_ op: NSPrintOperation, success: Bool, contextInfo: UnsafeMutableRawPointer?) {
+        DispatchQueue.main.async {
+            self.printing = false
+            if success { self.closeIt() }
+            self.release()
+        }
+    }
 
     @objc private func savePDF() {
         guard let doc = document else { return }
@@ -146,9 +172,10 @@ final class PrintPreview: NSObject, NSWindowDelegate {
     }
     @objc private func closeIt() { close() }
     func close() {
+        closed = true
         parent?.removeChildWindow(panel)
         panel.orderOut(nil)
-        tmp.map { try? FileManager.default.removeItem(at: $0) }
+        if !busy { tmp.map { try? FileManager.default.removeItem(at: $0) } }   // sinon effacé à la fin de la préparation
         if Self.current === self { Self.current = nil }
     }
     func windowWillClose(_ notification: Notification) { close() }
@@ -156,4 +183,5 @@ final class PrintPreview: NSObject, NSWindowDelegate {
     /// Pour l'auto-test.
     static var pageCount: Int? { current?.document?.pageCount }
     static func closeCurrent() { current?.close() }
+    static func changeForTest() { current?.changed() }
 }
