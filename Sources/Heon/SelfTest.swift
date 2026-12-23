@@ -73,6 +73,86 @@ enum SelfTest {
 
     private static func tabsIn(_ c: BrowserWindowController) -> Int { Store.shared.state.tabs.count }
 
+    /// « Créer avec l'IA » avec l'IA locale (Ollama, HEON_TEST_MODEL) : « Mets le fond en vert sur exemple.test » → brouillon
+    /// en pause, puis, une fois activé, la page a bien un fond vert. Dépend d'une IA installée : vérification « soft ».
+    private static func userModulesAIProbe(_ c: BrowserWindowController) async {
+        let s = Store.shared, h = UserModuleHost.shared
+        s.mutate { $0.settings.aiEnabled = true; $0.settings.aiProvider = "local"; $0.settings.aiLocalApp = "ollama"
+            $0.settings.aiLocalModel = ProcessInfo.processInfo.environment["HEON_TEST_MODEL"] ?? "qwen3.5:latest" }
+        let m: UserModule
+        do { m = try await h.draft(request: "Mets le fond en vert sur exemple.test") }
+        catch { soft(false, "l’IA écrit l’extension", "\(error)"); return }
+        Log.w("IA → id=\(m.id) sites=\(m.manifest.matches) css=\(m.css.prefix(120)) js=\(m.js.prefix(120))")
+        check(h.state(m.id) == .paused, "brouillon de l’IA : en pause")
+        h.activate(m.id)
+        c.open("about:blank"); await wait(0.5)
+        guard let v = c.activeWebView else { return }
+        v.loadHTMLString("<title>ext</title><body><p>page</p></body>", baseURL: URL(string: "https://exemple.test/")); await wait(1.5)
+        let bg = (try? await v.evaluateJavaScript("(() => { const c = getComputedStyle(document.body).backgroundColor.match(/\\d+/g).map(Number); return c[1] > c[0] + 40 && c[1] > c[2] + 40 ? 'vert' : c.join(',') })()", in: nil, contentWorld: .page)) as? String ?? "?"
+        soft(bg == "vert", "extension écrite par l’IA : fond vert sur exemple.test", bg)
+        h.delete(m.id)
+    }
+
+    /// Extensions perso : arrivent en pause ; une fois activées, tournent seulement sur leurs sites, dans leur propre monde,
+    /// sans le pont « heon » ; erreurs remontées ; modifiées sur le disque → en pause ; jamais en navigation privée.
+    private static func userModulesProbe(_ c: BrowserWindowController) async {
+        let h = UserModuleHost.shared
+        let probeJS = """
+        const w = window.webkit && window.webkit.messageHandlers;
+        document.documentElement.setAttribute('data-ext-ran', '1');
+        document.documentElement.setAttribute('data-bridge', typeof (w && w.heon));
+        document.documentElement.setAttribute('data-bridge-page', typeof (w && w.heonPage));
+        document.documentElement.setAttribute('data-heon-cfg', typeof window.__HEON);
+        """
+        let green = UserModule(manifest: UserModuleManifest(id: "fond-vert", name: "Fond vert", description: "Mets le fond en vert sur exemple.test",
+                                                            matches: ["https://exemple.test/*"]), js: probeJS, css: "body { background: rgb(0, 128, 0) !important; }")
+        do { try h.save(green) } catch { check(false, "enregistrer une extension", "\(error)"); return }
+        check(h.state("fond-vert") == .paused, "extension nouvelle : en pause")
+        do { try h.save(UserModule(manifest: UserModuleManifest(id: "../evade", name: "x", matches: ["https://exemple.test/*"]), js: "1", css: "")); check(false, "identifiant hors du dossier refusé") }
+        catch { check(true, "identifiant hors du dossier refusé") }
+        c.open("about:blank"); await wait(0.5)
+        guard let v = c.activeWebView else { check(false, "page de test"); return }
+        func load(_ url: String) async { v.loadHTMLString("<title>ext</title><body>page</body>", baseURL: URL(string: url)); await wait(1.2) }
+        func attr(_ n: String) async -> String { (try? await v.evaluateJavaScript("document.documentElement.getAttribute('\(n)') || ''", in: nil, contentWorld: .page)) as? String ?? "?" }
+        func bg() async -> String { (try? await v.evaluateJavaScript("getComputedStyle(document.body).backgroundColor", in: nil, contentWorld: .page)) as? String ?? "?" }
+        await load("https://exemple.test/")
+        let ranPaused = await attr("data-ext-ran")
+        check(ranPaused.isEmpty, "en pause : ne tourne pas")
+        h.activate("fond-vert"); await wait(0.3)
+        await load("https://exemple.test/page")
+        let color = await bg(), ran = await attr("data-ext-ran")
+        check(color == "rgb(0, 128, 0)" && ran == "1", "activée : fond vert sur exemple.test", "fond=\(color) ran=\(ran)")
+        let br = await attr("data-bridge"), brp = await attr("data-bridge-page"), cfg = await attr("data-heon-cfg")
+        check(br == "undefined" && brp == "undefined" && cfg == "undefined", "l’extension ne peut pas appeler le pont heon ni lire la config", "heon=\(br) heonPage=\(brp) cfg=\(cfg)")
+        await load("https://autre.test/")
+        let ranOther = await attr("data-ext-ran"), bgOther = await bg()
+        check(ranOther.isEmpty && bgOther != "rgb(0, 128, 0)", "ne tourne pas sur un site non déclaré", "ran=\(ranOther) fond=\(bgOther)")
+        await load("https://exemple.test.autre.test/")
+        let ranTricky = await attr("data-ext-ran")
+        check(ranTricky.isEmpty, "ne tourne pas sur un domaine qui ressemble")
+        // erreurs remontées
+        try? h.save(UserModule(manifest: UserModuleManifest(id: "erreur", name: "Erreur", matches: ["https://exemple.test/*"]), js: "throw new Error('boum-heon')", css: ""))
+        h.activate("erreur")
+        await load("https://exemple.test/")
+        check((h.errors["erreur"] ?? []).contains { $0.contains("boum-heon") }, "erreur de l’extension remontée", "\(h.errors["erreur"] ?? [])")
+        // syntaxe vérifiée avant d'enregistrer
+        do { try h.save(UserModule(manifest: UserModuleManifest(id: "syntaxe", name: "S", matches: ["https://exemple.test/*"]), js: "function (", css: "")); check(false, "erreur de syntaxe refusée") }
+        catch { check(true, "erreur de syntaxe refusée") }
+        // modifiée sur le disque → en pause, plus injectée
+        try? "document.title = 'modifiée';".write(to: h.root.appendingPathComponent("fond-vert/main.js"), atomically: true, encoding: .utf8)
+        h.reload(notify: false)
+        check(h.state("fond-vert") == .paused, "modifiée sur le disque : remise en pause")
+        await load("https://exemple.test/")
+        let ranAfter = await attr("data-ext-ran"), bgAfter = await bg()
+        check(ranAfter.isEmpty && bgAfter != "rgb(0, 128, 0)", "modifiée : plus injectée tant qu’elle n’est pas réactivée")
+        // navigation privée : rien
+        let ucc = WKUserContentController()
+        h.install(ucc, privateMode: true)
+        check(ucc.userScripts.isEmpty, "jamais en navigation privée")
+        h.delete("fond-vert"); h.delete("erreur")
+        check(h.mods.isEmpty, "suppression")
+    }
+
     /// Catalogue d'extensions : installation neuve sans aucun code Voiranime dans les pages ; ajouter, mettre en pause, retirer
     /// sans redémarrer ; mise à jour depuis la 1.0.61 (données préremplies) : ce qui était allumé reste actif,
     /// Voiranime+ seulement si le site est dans l'historique (`seeded` : true = visité, false = jamais visité).
@@ -841,6 +921,8 @@ enum SelfTest {
         case "copyclean": await copyCleanProbe(c); return
         case "langtool": await languageToolProbe(c, migrated: false); return
         case "catalog": await catalogProbe(c, seeded: nil); return
+        case "usermodules": await userModulesProbe(c); return
+        case "usermodules-ai": await userModulesAIProbe(c); return
         case "catalog-old": await catalogProbe(c, seeded: true); return
         case "catalog-old-novisit": await catalogProbe(c, seeded: false); return
         case "langtool-old": await languageToolProbe(c, migrated: true); return

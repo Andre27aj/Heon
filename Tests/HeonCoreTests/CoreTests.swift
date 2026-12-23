@@ -451,6 +451,49 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(Catalog.all.compactMap(\.script), ["voiranime.js"])
     }
 
+    func testUserModules() throws {
+        // motifs : seulement des pages web ; file:, heon-ai:, about: refusés
+        XCTAssertNoThrow(try UserModules.validate(match: "https://exemple.com/*"))
+        XCTAssertNoThrow(try UserModules.validate(match: "*://*.exemple.com/*"))
+        XCTAssertNoThrow(try UserModules.validate(match: "<all_urls>"))
+        for bad in ["file:///Users/*", "heon-ai://x/*", "about:blank", "javascript:alert(1)", "https://", "exemple.com", "https://ex*mple.com/*"] {
+            XCTAssertThrowsError(try UserModules.validate(match: bad), bad)
+        }
+        // adresses : ne tourne que sur les sites déclarés
+        let p = ["https://exemple.com/*"]
+        XCTAssertTrue(UserModules.matches("https://exemple.com/", p))
+        XCTAssertTrue(UserModules.matches("https://exemple.com/a/b?c=1", p))
+        XCTAssertFalse(UserModules.matches("https://exemple.com.evil.test/", p))
+        XCTAssertFalse(UserModules.matches("https://autre.com/?u=https://exemple.com/", p))
+        XCTAssertFalse(UserModules.matches("http://exemple.com/", p))                 // https seulement
+        XCTAssertFalse(UserModules.matches("file:///exemple.com/", ["<all_urls>"]))   // jamais file:
+        XCTAssertTrue(UserModules.matches("https://a.b.exemple.com/x", ["*://*.exemple.com/*"]))
+        XCTAssertTrue(UserModules.matches("https://exemple.com/x", ["*://*.exemple.com/*"]))
+        XCTAssertFalse(UserModules.matches("https://pasexemple.com/x", ["*://*.exemple.com/*"]))
+        // identifiant : impossible d'écrire hors du dossier
+        for bad in ["../x", "a/b", "A", "-a", "a-", "x", "é", String(repeating: "a", count: 41)] { XCTAssertFalse(UserModules.validId(bad), bad) }
+        XCTAssertTrue(UserModules.validId("fond-vert"))
+        // écriture / lecture, empreinte qui change avec le code
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("heon-um-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let m = UserModule(manifest: UserModuleManifest(id: "fond-vert", name: "Fond vert", matches: p), js: "", css: "body{background:green}")
+        try UserModules.write(m, root: root)
+        let back = try UserModules.read(root.appendingPathComponent("fond-vert"))
+        XCTAssertEqual(back, m)
+        var m2 = m; m2.css = "body{background:red}"
+        XCTAssertNotEqual(m.fingerprint, m2.fingerprint)
+        XCTAssertThrowsError(try UserModules.write(UserModule(manifest: UserModuleManifest(id: "../x", name: "x", matches: p), js: "1", css: ""), root: root))
+        XCTAssertEqual(UserModules.scan(root).mods.count, 1)
+        // réponse de l'IA : JSON strict validé (même entouré de texte)
+        let ai = try UserModules.parseAI("Voici :\n```json\n{\"id\":\"Fond-Vert\",\"name\":\"Fond vert\",\"matches\":[\"https://exemple.com/*\"],\"css\":\"body{background:green}\",\"js\":\"\"}\n```")
+        XCTAssertEqual(ai.id, "fond-vert")
+        XCTAssertThrowsError(try UserModules.parseAI("{\"id\":\"x-y\",\"name\":\"n\",\"matches\":[\"file:///*\"],\"js\":\"1\"}"))
+        XCTAssertTrue(UserModule(manifest: UserModuleManifest(id: "a-b", name: "n", matches: ["<all_urls>"]), js: "1", css: "").allSites)
+        XCTAssertEqual(UserModules.invokeIfBareFunction("() => { a(); }"), "(() => { a(); })();")
+        XCTAssertEqual(UserModules.invokeIfBareFunction("function () { a(); };"), "(function () { a(); })();")
+        XCTAssertEqual(UserModules.invokeIfBareFunction("a(); b();"), "a(); b();")
+    }
+
     func testShareable() {
         XCTAssertEqual(URLs.shareable("https://youtu.be/abc?si=XYZ"), "https://youtu.be/abc")
         XCTAssertEqual(URLs.shareable("https://a.com/x?id=3&utm_source=tw&fbclid=1"), "https://a.com/x?id=3")

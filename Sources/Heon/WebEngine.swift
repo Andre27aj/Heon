@@ -160,6 +160,8 @@ final class WebEngine: NSObject {
                 }
             }
         }
+        // extensions perso : chacune dans son propre monde, sans le pont (jamais en navigation privée)
+        MainActor.assumeIsolated { UserModuleHost.shared.install(ucc, privateMode: privateMode) }
         ucc.addUserScript(WKUserScript(source: Self.mediaSessionHook, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .page))
         ucc.addUserScript(WKUserScript(source: Self.fullscreenHolder, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .page))
         let cam = Store.shared.addons.camera

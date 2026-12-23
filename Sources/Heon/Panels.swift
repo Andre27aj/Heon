@@ -8,7 +8,7 @@ import HeonCore
 
 enum PanelKind: Hashable {
     case settings, addons, passwords, autofill, downloads, library, shortcuts, clearData, extensions, welcome, taskManager
-    case space(String), boost(String)
+    case space(String), boost(String), module(String)
     var title: String {
         switch self {
         case .settings: return T("Réglages")
@@ -24,6 +24,7 @@ enum PanelKind: Hashable {
         case .welcome: return T("Bienvenue dans Héon")
         case .space: return T("Modifier l’espace")
         case .boost(let h): return T("Boost — {0}", h)
+        case .module(let id): return id.isEmpty ? T("Nouvelle extension") : T("Extension — {0}", id)
         }
     }
 }
@@ -51,6 +52,7 @@ enum Panels {
         case .welcome: view = AnyView(WelcomeView()); size = NSSize(width: 640, height: 600)
         case .space(let id): view = AnyView(SpaceEditor(spaceId: id)); size = NSSize(width: 480, height: 720)
         case .boost(let h): view = AnyView(BoostEditor(host: h)); size = NSSize(width: 560, height: 600)
+        case .module(let id): view = AnyView(UserModuleEditor(moduleId: id)); size = NSSize(width: 640, height: 720)
         }
         if case .settings = kind { size = NSSize(width: 780, height: 600) }
         let w = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled, .closable, .resizable, .miniaturizable, .fullSizeContentView], backing: .buffered, defer: false)
@@ -543,6 +545,7 @@ struct AddonsView: View {
                         ModuleCard(module: m, state: .available) { st in setModule(m.id, st) }
                     }
                 }
+                UserModulesSection()
                 Section(title: T("Listes du bloqueur"), icon: "shield.lefthalf.filled") {
                     Text(T("Téléchargées depuis leurs sources officielles, mises à jour tous les 3 jours.")).font(.caption).foregroundStyle(.secondary)
                     ForEach(["generic", "privacy", "cookies", "regional"], id: \.self) { kind in

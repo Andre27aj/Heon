@@ -63,6 +63,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WebHost, NSMenuDelegat
         Blocker.shared.start()
         Security.shared.refreshIfNeeded()
         if #available(macOS 15.4, *) { Extensions.shared.loadAll() }
+        UserModuleHost.shared.start()
         let w = newWindow(spaceId: store.state.activeSpaceId)
         w.showWindow(nil)
         w.window?.makeKeyAndOrderFront(nil)
