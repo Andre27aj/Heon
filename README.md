@@ -2,7 +2,7 @@
 
 <sub>**English** · [Français](README.fr.md)</sub>
 
-An Arc-style browser, native on macOS: **Swift + WebKit**, no dependencies. About a 4 MB download, instant start, light on memory.
+An Arc-style browser, native on macOS: **Swift + WebKit**, no dependencies. About a 5 MB download, instant start, light on memory.
 Installers and user guide: **[heon-versions](https://github.com/Andre27aj/heon-versions)**.
 
 > Data: `~/Library/Application Support/Arco` (`state.json`, `addons.json`, `history.json`…, custom extensions in `modules/`). Passwords and cards live in the macOS keychain. (The folder keeps its historical internal name.)

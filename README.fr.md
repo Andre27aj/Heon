@@ -2,7 +2,7 @@
 
 <sub>[English](README.md) · **Français**</sub>
 
-Un navigateur à la Arc, natif macOS : **Swift + WebKit**, sans dépendance. Environ 4 Mo à télécharger, démarrage instantané, peu de mémoire.
+Un navigateur à la Arc, natif macOS : **Swift + WebKit**, sans dépendance. Environ 5 Mo à télécharger, démarrage instantané, peu de mémoire.
 Installeurs et mode d’emploi : **[heon-versions](https://github.com/Andre27aj/heon-versions)**.
 
 > Données : `~/Library/Application Support/Arco` (`state.json`, `addons.json`, `history.json`…, extensions perso dans `modules/`). Mots de passe et cartes dans le trousseau macOS.
