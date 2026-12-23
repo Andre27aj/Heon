@@ -580,6 +580,7 @@ const pageFrame = {
         closeMenu();
         const host = document.createElement('arco-pw');
         host.style.cssText = 'all:initial;position:fixed;z-index:2147483647;top:0;left:0';
+        if ((window.__HEON || {}).selftest) host.dataset.heonTest = title;   // copie de test seulement : quel menu est ouvert
         const root = host.attachShadow({ mode: 'closed' });
         const box = mk('div', { class: 'm' }, mk('div', { class: 'h', text: title }));
         root.append(

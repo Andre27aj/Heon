@@ -67,6 +67,22 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(s.favorites.count, 2) // pas de doublon d'URL
     }
 
+    /// Un vrai fichier d'Arc (jamais dans le dépôt : adresses personnelles) : HEON_ARC_FILE=… swift test --filter testArcRealFile
+    func testArcRealFile() throws {
+        guard let path = ProcessInfo.processInfo.environment["HEON_ARC_FILE"] else { throw XCTSkip("HEON_ARC_FILE non défini") }
+        let r = try Importer.parseArcSidebar(Data(contentsOf: URL(fileURLWithPath: path)))
+        var s = BrowserState()
+        let n = s.applyArcImport(r)
+        print("ARC espaces=\(n.spaces) onglets=\(n.tabs) favoris=\(s.favorites.count)")
+        XCTAssertGreaterThan(n.spaces, 0)
+        XCTAssertEqual(s.spaces.count, n.spaces)
+        // tout onglet référencé existe, et l'état réimporté se réencode puis se relit
+        for sp in s.spaces { for id in tabIds(in: sp.pinned) + sp.today { XCTAssertNotNil(s.tabs[id]) } }
+        let back = try JSONDecoder().decode(BrowserState.self, from: JSONEncoder().encode(s))
+        XCTAssertEqual(back.spaces.count, s.spaces.count)
+        XCTAssertEqual(back.tabs.count, s.tabs.count)
+    }
+
     func testToUrl() {
         XCTAssertEqual(URLs.toUrl("github.com")?.url, "https://github.com")
         XCTAssertEqual(URLs.toUrl("localhost:3000")?.url, "http://localhost:3000")

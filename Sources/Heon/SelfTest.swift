@@ -234,7 +234,23 @@ enum SelfTest {
         let ucc = WKUserContentController()
         h.install(ucc, privateMode: true)
         check(ucc.userScripts.isEmpty, "jamais en navigation privée")
-        h.delete("fond-vert"); h.delete("erreur")
+        // import .zip : arrive en pause ; un lien symbolique (vers un autre fichier du Mac) est refusé
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("heon-zip-" + UUID().uuidString)
+        func zip(_ name: String, symlink: Bool) -> URL {
+            let d = tmp.appendingPathComponent(name); try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+            try? #"{"id":"\#(name)","name":"Z","matches":["https://exemple.test/*"]}"#.write(to: d.appendingPathComponent("module.json"), atomically: true, encoding: .utf8)
+            if symlink { try? FileManager.default.createSymbolicLink(atPath: d.appendingPathComponent("main.js").path, withDestinationPath: "/etc/hosts") }
+            else { try? "document.title = 'z';".write(to: d.appendingPathComponent("main.js"), atomically: true, encoding: .utf8) }
+            let out = tmp.appendingPathComponent(name + ".zip")
+            let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/bin/ditto"); p.arguments = ["-c", "-k", "--keepParent", d.path, out.path]
+            try? p.run(); p.waitUntilExit(); return out
+        }
+        let okId = try? h.importZip(zip("zip-ok", symlink: false))
+        check(okId == "zip-ok" && h.state("zip-ok") == .paused, "import .zip : en pause")
+        let bad = try? h.importZip(zip("zip-lien", symlink: true))
+        check(bad == nil && h.module("zip-lien") == nil, "import .zip : lien symbolique refusé")
+        try? FileManager.default.removeItem(at: tmp)
+        h.delete("fond-vert"); h.delete("erreur"); h.delete("zip-ok")
         check(h.mods.isEmpty, "suppression")
     }
 
@@ -1008,6 +1024,12 @@ enum SelfTest {
         case "catalog": await catalogProbe(c, seeded: nil); return
         case "usermodules": await userModulesProbe(c); return
         case "mcp": await mcpProbe(c); return
+        case "loadcheck":   // données copiées d'une vraie installation (HEON_DATA_DIR) : ce qui a été chargé
+            let s = Store.shared
+            Log.w("CHARGÉ espaces=\(s.state.spaces.count) onglets=\(s.state.tabs.count) favoris=\(s.state.favorites.count)")
+            Log.w("CHARGÉ modules=" + Catalog.all.map { "\($0.id):\(s.addons.state($0.id).rawValue)" }.joined(separator: ",") + " lt=\(s.addons.languageToolConsent) ltOn=\(s.addons.on("languageTool"))")
+            check(!s.state.spaces.isEmpty && !s.state.tabs.isEmpty, "données d’une vraie installation chargées")
+            return
         case "usermodules-ai": await userModulesAIProbe(c); return
         case "catalog-old": await catalogProbe(c, seeded: true); return
         case "catalog-old-novisit": await catalogProbe(c, seeded: false); return
@@ -1702,12 +1724,13 @@ enum SelfTest {
                 av.loadHTMLString(html, baseURL: URL(string: "https://heon.test/af")); await wait(0.9)
                 _ = try? await av.evaluateJavaScript("document.getElementById('e').focus(); 1", in: nil, contentWorld: .page)
                 await wait(0.7)
-                let has = (try? await av.evaluateJavaScript("!!document.querySelector('arco-pw')", in: nil, contentWorld: .page)) as? Bool ?? false
+                // le menu d'adresse privée Duck (actif dans la copie de test) n'est pas une adresse
+                let has = (try? await av.evaluateJavaScript("(() => { const m = document.querySelector('arco-pw'); return !!m && !/adresse privée|private address/i.test(m.dataset.heonTest || '') })()", in: nil, contentWorld: .page)) as? Bool ?? false
                 _ = try? await av.evaluateJavaScript("document.activeElement && document.activeElement.blur(); 1", in: nil, contentWorld: .page)
                 return has
             }
             let lone = await menuAfterFocus("<title>af</title><form><input type=email id=e name=email placeholder='Ton e-mail'><button>S’inscrire</button></form>")
-            let full = await menuAfterFocus("<title>af</title><form><input id=e name=email type=email><input name=address autocomplete=street-address><input name=postal autocomplete=postal-code><input name=city autocomplete=address-level2></form>")
+            let full = await menuAfterFocus("<title>af</title><form><input name=email type=email><input id=e name=address autocomplete=street-address><input name=postal autocomplete=postal-code><input name=city autocomplete=address-level2></form>")
             check(!lone && full, "pré-remplissage : pas d’adresse sur un e-mail seul, oui dans un formulaire d’adresse", "e-mail seul=\(lone) formulaire=\(full)")
             if let id = c.activeTab { c.close(id) }
         }
@@ -1830,7 +1853,8 @@ enum SelfTest {
             if !first.isEmpty { c.close(first) }
         }
 
-        // 15. YouTube (réseau) : SponsorBlock et Return YouTube Dislike
+        // 15. YouTube (réseau) : SponsorBlock et Return YouTube Dislike (extra du catalogue : ajouté pour le test)
+        s.addons.setState("ytDislikes", .active); WebEngine.shared.addonsChanged()
         // profil de test vierge : la fenêtre de consentement de YouTube (Europe) cache la page ; « tout refuser » d'avance
         if let ck = HTTPCookie(properties: [.domain: ".youtube.com", .path: "/", .name: "SOCS", .value: "CAI", .secure: "TRUE",
                                             .expires: Date().addingTimeInterval(86400)]) {

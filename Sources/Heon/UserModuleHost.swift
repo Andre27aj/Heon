@@ -212,10 +212,17 @@ final class UserModuleHost: NSObject, WKScriptMessageHandler {
         while let f = en?.nextObject() as? URL {
             guard f.lastPathComponent == "module.json" else { continue }
             let dir = f.deletingLastPathComponent()
-            let d = try Data(contentsOf: f)
+            // jamais un lien symbolique (il ferait lire un autre fichier du Mac), et des fichiers de taille raisonnable
+            func plain(_ name: String) throws -> Data? {
+                let u = dir.appendingPathComponent(name)
+                guard let v = try? u.resourceValues(forKeys: [.isSymbolicLinkKey, .isRegularFileKey, .fileSizeKey]) else { return nil }
+                guard v.isSymbolicLink != true, v.isRegularFile == true, (v.fileSize ?? 0) <= 400_000 else { throw UserModuleError.badJSON(name) }
+                return try Data(contentsOf: u)
+            }
+            guard let d = try plain("module.json") else { throw UserModuleError.badJSON("module.json") }
             let man = try JSONDecoder().decode(UserModuleManifest.self, from: d)
-            let js = (try? String(contentsOf: dir.appendingPathComponent("main.js"), encoding: .utf8)) ?? ""
-            let css = (try? String(contentsOf: dir.appendingPathComponent("style.css"), encoding: .utf8)) ?? ""
+            let js = try plain("main.js").map { String(decoding: $0, as: UTF8.self) } ?? ""
+            let css = try plain("style.css").map { String(decoding: $0, as: UTF8.self) } ?? ""
             let m = UserModule(manifest: man, js: js, css: css)
             try save(m)
             return m.id

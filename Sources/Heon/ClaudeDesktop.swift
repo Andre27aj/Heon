@@ -72,7 +72,12 @@ final class ClaudeDesktop {
         src.setEventHandler { [weak self] in
             let c = accept(s, nil, nil)
             guard c >= 0 else { return }
-            Task { @MainActor in self?.serve(c) }
+            // vérification du programme et lecture hors du fil principal (un client lent ne fige pas l'interface)
+            DispatchQueue.global(qos: .userInitiated).async {
+                let (ok, why) = Self.peerIsHeon(c)
+                let req = ok ? Self.readRequest(c) : nil
+                Task { @MainActor in self?.serve(c, ok: ok, why: why, req: req) }
+            }
         }
         src.resume()
         source = src
@@ -116,9 +121,7 @@ final class ClaudeDesktop {
     }
 
     // ---------- une demande ----------
-    private func serve(_ c: Int32) {
-        let (ok, why) = Self.peerIsHeon(c)
-        guard ok else { lastRefusal = why; Log.w("mcp : connexion refusée (\(why))"); close(c); onChange.forEach { $0() }; return }
+    nonisolated private static func readRequest(_ c: Int32) -> [String: Any]? {
         var tv = timeval(tv_sec: 5, tv_usec: 0)
         setsockopt(c, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
         var buf = Data(), chunk = [UInt8](repeating: 0, count: 65536)
@@ -127,9 +130,12 @@ final class ClaudeDesktop {
             if n <= 0 { break }
             buf.append(contentsOf: chunk[0..<n])
         }
-        guard let req = (try? JSONSerialization.jsonObject(with: buf)) as? [String: Any], let tool = req["tool"] as? String else {
-            return reply(c, false, "Demande illisible.")
-        }
+        return (try? JSONSerialization.jsonObject(with: buf)) as? [String: Any]
+    }
+
+    private func serve(_ c: Int32, ok: Bool, why: String, req: [String: Any]?) {
+        guard ok else { lastRefusal = why; Log.w("mcp : connexion refusée (\(why))"); close(c); onChange.forEach { $0() }; return }
+        guard let req, let tool = req["tool"] as? String else { return reply(c, false, "Demande illisible.") }
         let args = req["args"] as? [String: Any] ?? [:]
         lastUse = Date()
         Task { @MainActor in
