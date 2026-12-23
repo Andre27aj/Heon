@@ -1152,5 +1152,21 @@
  "runAt doit être document-start, document-end ou document-idle.": "runAt must be document-start, document-end or document-idle.",
  "Il faut du CSS ou du JS.": "CSS or JS is needed.",
  "Code trop long (300 Ko au plus).": "Code too long (300 KB at most).",
- "Réponse illisible : {0}": "Unreadable answer: {0}"
+ "Réponse illisible : {0}": "Unreadable answer: {0}",
+ "Autoriser Claude Desktop à utiliser Héon": "Allow Claude Desktop to use Héon",
+ "Autoriser {0}": "Allow {0}",
+ "Claude Desktop a écrit l’extension « {0} » : elle est en pause.": "Claude Desktop wrote the extension “{0}”: it is paused.",
+ "Claude Desktop n’est pas installé. Le fichier Heon.mcpb est prêt : ouvre-le avec Claude Desktop.": "Claude Desktop isn’t installed. The Heon.mcpb file is ready: open it with Claude Desktop.",
+ "Claude Desktop peut voir tes onglets, ouvrir une page, lire une page (avec ton accord, site par site) et écrire des extensions perso, qui arrivent toujours en pause. Il n’a jamais accès à tes mots de passe, cartes, adresses, cookies ni à tes onglets privés. Rien n’écoute tant que c’est coupé.": "Claude Desktop can see your tabs, open a page, read a page (with your permission, site by site) and write custom extensions, which always arrive paused. It never has access to your passwords, cards, addresses, cookies or private tabs. Nothing listens while this is off.",
+ "Claude Desktop veut lire une page de {0}": "Claude Desktop wants to read a page from {0}",
+ "Connecter à Claude Desktop…": "Connect to Claude Desktop…",
+ "Connexion refusée : {0}": "Connection refused: {0}",
+ "Erreur : socket indisponible": "Error: socket unavailable",
+ "Favoris": "Favorites",
+ "Impossible de préparer l’extension pour Claude Desktop.": "Couldn’t prepare the extension for Claude Desktop.",
+ "Le texte de la page sera envoyé à Claude (Anthropic). Ton accord vaut pour ce site jusqu’à ce que tu le retires dans Réglages › IA › Claude Desktop.": "The page’s text will be sent to Claude (Anthropic). Your permission applies to this site until you remove it in Settings › AI › Claude Desktop.",
+ "Prêt": "Ready",
+ "Sites que Claude peut lire :": "Sites Claude can read:",
+ "dernière demande : {0}": "last request: {0}",
+ "heon est absent de cette copie de Héon.": "heon is missing from this copy of Héon."
 }

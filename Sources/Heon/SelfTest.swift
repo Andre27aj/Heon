@@ -73,6 +73,91 @@ enum SelfTest {
 
     private static func tabsIn(_ c: BrowserWindowController) -> Int { Store.shared.state.tabs.count }
 
+    /// Claude Desktop (MCP) : coupé par défaut (pas de socket, heon mcp répond clairement), socket 0600 une fois activé,
+    /// le vrai binaire heon passe, un autre programme est refusé, jamais d'onglet privé, accord par site pour lire,
+    /// adresses non web refusées, extensions écrites en pause.
+    private static func mcpProbe(_ c: BrowserWindowController) async {
+        let cd = ClaudeDesktop.shared, fm = FileManager.default
+        guard let heon = Bundle.main.url(forResource: "heon", withExtension: nil) else { check(false, "heon dans l’app"); return }
+        func callHeon(_ lines: [String]) async -> [[String: Any]] {
+            await withCheckedContinuation { k in
+                DispatchQueue.global().async {
+                    let p = Process(); p.executableURL = heon; p.arguments = ["mcp"]
+                    p.environment = ["HEON_MCP_SOCKET": cd.socketURL.path]
+                    let i = Pipe(), o = Pipe(); p.standardInput = i; p.standardOutput = o; p.standardError = Pipe()
+                    try? p.run()
+                    i.fileHandleForWriting.write(Data((lines.joined(separator: "\n") + "\n").utf8)); try? i.fileHandleForWriting.close()
+                    let d = o.fileHandleForReading.readDataToEndOfFile(); p.waitUntilExit()
+                    k.resume(returning: String(decoding: d, as: UTF8.self).split(separator: "\n").compactMap { (try? JSONSerialization.jsonObject(with: Data($0.utf8))) as? [String: Any] })
+                }
+            }
+        }
+        func tool(_ name: String, _ args: [String: Any] = [:]) async -> (ok: Bool, text: String) {
+            let line = MCPProtocol.encode(["jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": ["name": name, "arguments": args]])
+            let r = (await callHeon([line]).first?["result"] as? [String: Any]) ?? [:]
+            return (!(r["isError"] as? Bool ?? true), ((r["content"] as? [[String: Any]])?.first?["text"] as? String) ?? "")
+        }
+        // 1. coupé par défaut
+        check(!cd.enabled && !fm.fileExists(atPath: cd.socketURL.path), "coupé par défaut : aucun socket")
+        let off = await tool("list_tabs")
+        check(!off.ok && off.text == MCPProtocol.offMessage, "coupé : heon mcp répond un message clair", off.text)
+        let out = await callHeon([#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#, #"{"jsonrpc":"2.0","method":"notifications/initialized"}"#, "{oups"])
+        check(out.count == 2 && (out.last?["error"] as? [String: Any])?["code"] as? Int == -32700, "protocole : initialize, notification sans réponse, JSON illisible", "\(out.count)")
+        // 2. activé : socket 0600
+        cd.setEnabled(true)
+        let mode = ((try? fm.attributesOfItem(atPath: cd.socketURL.path))?[.posixPermissions] as? NSNumber)?.intValue ?? 0
+        check(cd.listening && mode == 0o600, "activé : socket local en 0600", String(mode, radix: 8))
+        // 3. un autre programme (ici Héon lui-même) est refusé
+        let s = socket(AF_UNIX, SOCK_STREAM, 0)
+        var addr = sockaddr_un(); addr.sun_family = sa_family_t(AF_UNIX)
+        let b = Array(cd.socketURL.path.utf8)
+        withUnsafeMutableBytes(of: &addr.sun_path) { p in for (i, x) in b.enumerated() { p[i] = x }; p[b.count] = 0 }
+        _ = withUnsafePointer(to: &addr) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(s, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) } }
+        let msg = Data(#"{"tool":"list_tabs","args":{}}"#.utf8 + [0x0A]); _ = msg.withUnsafeBytes { send(s, $0.baseAddress, msg.count, 0) }
+        await wait(0.5)
+        var tv = timeval(tv_sec: 2, tv_usec: 0); setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+        var buf = [UInt8](repeating: 0, count: 4096)
+        let got = await withCheckedContinuation { k in DispatchQueue.global().async { k.resume(returning: recv(s, &buf, buf.count, 0)) } }
+        close(s)
+        check(got <= 0 && cd.lastRefusal != nil, "un programme qui n’est pas heon est refusé", cd.lastRefusal ?? "accepté")
+        // 4. onglets : jamais les privés
+        let normal = Store.shared.createTab(url: "https://exemple.test/normal", title: "Normal", spaceId: c.model.spaceId)
+        let privSpace = Store.shared.createSpace(name: "Privé", emoji: "", color: "#000000", isPrivate: true)
+        let priv = Store.shared.createTab(url: "https://exemple.test/secret", title: "Secret", spaceId: privSpace)
+        let tabs = await tool("list_tabs")
+        check(tabs.ok && tabs.text.contains(normal) && !tabs.text.contains(priv) && !tabs.text.contains("secret"), "list_tabs : onglet normal oui, onglet privé jamais", String(tabs.text.prefix(200)))
+        let readPriv = await tool("read_page", ["tab_id": priv])
+        check(!readPriv.ok, "read_page refuse un onglet privé")
+        // 5. lire une page : accord par site
+        c.select(normal); await wait(0.3)
+        c.activeWebView?.loadHTMLString("<body>Texte de la page de test</body>", baseURL: URL(string: "https://exemple.test/normal")); await wait(1)
+        cd.autoConsent = false
+        let refused = await tool("read_page", ["tab_id": normal])
+        check(!refused.ok && !cd.readSites.contains("exemple.test"), "read_page : refusé sans accord", refused.text)
+        cd.autoConsent = true
+        let read = await tool("read_page", ["tab_id": normal])
+        check(read.ok && read.text.contains("Texte de la page de test") && read.text.contains("untrusted"), "read_page : avec accord, texte marqué non fiable", String(read.text.prefix(160)))
+        cd.autoConsent = nil
+        // 6. ouvrir : seulement des adresses web
+        for bad in ["file:///etc/passwd", "heon-ai://x", "javascript:alert(1)"] {
+            let r = await tool("open_url", ["url": bad])
+            check(!r.ok, "open_url refuse \(bad)")
+        }
+        // 7. extensions : écrites en pause, jamais activées
+        let cr = await tool("create_extension", ["id": "mcp-test", "name": "MCP test", "matches": ["https://exemple.test/*"], "css": "body{color:red}"])
+        check(cr.ok && UserModuleHost.shared.state("mcp-test") == .paused, "create_extension : en pause", cr.text)
+        UserModuleHost.shared.activate("mcp-test")
+        let up = await tool("update_extension", ["id": "mcp-test", "name": "MCP test", "matches": ["https://exemple.test/*"], "css": "body{color:blue}"])
+        check(up.ok && UserModuleHost.shared.state("mcp-test") == .paused, "update_extension : repasse en pause", up.text)
+        let badExt = await tool("create_extension", ["id": "../evade", "name": "x", "matches": ["file:///*"], "js": "1"])
+        check(!badExt.ok, "create_extension refuse un identifiant ou un site invalide")
+        UserModuleHost.shared.delete("mcp-test")
+        // 8. coupé de nouveau : plus de socket
+        cd.setEnabled(false)
+        let off2 = await tool("list_tabs")
+        check(!fm.fileExists(atPath: cd.socketURL.path) && !off2.ok, "recoupé : socket retiré, heon mcp répond « coupé »")
+    }
+
     /// « Créer avec l'IA » avec l'IA locale (Ollama, HEON_TEST_MODEL) : « Mets le fond en vert sur exemple.test » → brouillon
     /// en pause, puis, une fois activé, la page a bien un fond vert. Dépend d'une IA installée : vérification « soft ».
     private static func userModulesAIProbe(_ c: BrowserWindowController) async {
@@ -922,6 +1007,7 @@ enum SelfTest {
         case "langtool": await languageToolProbe(c, migrated: false); return
         case "catalog": await catalogProbe(c, seeded: nil); return
         case "usermodules": await userModulesProbe(c); return
+        case "mcp": await mcpProbe(c); return
         case "usermodules-ai": await userModulesAIProbe(c); return
         case "catalog-old": await catalogProbe(c, seeded: true); return
         case "catalog-old-novisit": await catalogProbe(c, seeded: false); return

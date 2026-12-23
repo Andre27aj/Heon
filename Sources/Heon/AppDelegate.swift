@@ -64,6 +64,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WebHost, NSMenuDelegat
         Security.shared.refreshIfNeeded()
         if #available(macOS 15.4, *) { Extensions.shared.loadAll() }
         UserModuleHost.shared.start()
+        ClaudeDesktop.shared.startIfEnabled()   // coupé par défaut : rien n'écoute
         let w = newWindow(spaceId: store.state.activeSpaceId)
         w.showWindow(nil)
         w.window?.makeKeyAndOrderFront(nil)
@@ -113,6 +114,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WebHost, NSMenuDelegat
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
     func applicationWillTerminate(_ n: Notification) {
+        ClaudeDesktop.shared.stop()   // retire le socket
         // les espaces privés disparaissent en quittant
         for sp in store.state.spaces where sp.isPrivate { store.deleteSpace(sp.id) }
         windows.first?.saveFrame()

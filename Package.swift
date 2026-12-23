@@ -21,7 +21,7 @@ let package = Package(
             path: "Sources/Heon",
             linkerSettings: [.linkedFramework("WebKit"), .linkedFramework("LocalAuthentication"), .linkedLibrary("sqlite3")]
         ),
-        .executableTarget(name: "HeonCLI", path: "Sources/HeonCLI"),
+        .executableTarget(name: "HeonCLI", dependencies: ["HeonCore"], path: "Sources/HeonCLI"),
         .testTarget(name: "HeonCoreTests", dependencies: ["HeonCore"], path: "Tests/HeonCoreTests"),
     ]
 )

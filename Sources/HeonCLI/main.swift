@@ -5,7 +5,7 @@
 //   heon little https://exemple.com      dans Little Héon
 //   heon space Travail                   va dans l'espace
 //   heon new-window | private
-// Tout passe par le lien heon:// que Héon déclare à macOS : rien d'autre n'est exposé.
+// Tout passe par le lien heon:// que Héon déclare à macOS, sauf « heon mcp » (socket local, voir MCPServer.swift).
 import Foundation
 
 let args = Array(CommandLine.arguments.dropFirst())
@@ -19,9 +19,11 @@ func usage() -> Never {
       heon space <nom>                 passe dans l'espace
       heon new-window                  nouvelle fenêtre
       heon private                     fenêtre de navigation privée
+      heon mcp                         serveur MCP pour Claude Desktop (à activer dans Héon › Réglages › IA)
     """)
     exit(args.isEmpty ? 1 : 0)
 }
+if args.first == "mcp" { MCPServer.run() }   // serveur MCP pour Claude Desktop (voir MCPServer.swift)
 if args.isEmpty || args.contains("-h") || args.contains("--help") { usage() }
 
 func q(_ s: String) -> String {

@@ -298,6 +298,7 @@ struct SettingsView: View {
                     }
                 }
         case .ai:
+                ClaudeDesktopSection()
                 Section(title: T("Fonctions IA"), icon: "sparkles") {
                     Text(T("Ranger et renommer les onglets, résumer une page, poser une question dans ⌘T. Rien n’est envoyé tant que ce n’est pas activé, et seulement quand tu le demandes.")).font(.caption).foregroundStyle(.secondary)
                     Toggle(T("Activer les fonctions IA"), isOn: bind(\.aiEnabled))
