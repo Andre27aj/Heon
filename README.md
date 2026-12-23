@@ -1,92 +1,87 @@
 # Héon
 
-Un navigateur à la Arc, pour quand Arc ferme (22 décembre 2026). **Natif macOS : Swift + WebKit**, sans dépendance.
-L'app pèse ~6 Mo, démarre instantanément et consomme peu de mémoire.
+<sub>**English** · [Français](README.fr.md)</sub>
 
-> Données : `~/Library/Application Support/Arco` (`state.json`, `history.json`, `passwords.json`…).
+An Arc-style browser, native on macOS: **Swift + WebKit**, no dependencies. About a 4 MB download, instant start, light on memory.
+Installers and user guide: **[heon-versions](https://github.com/Andre27aj/heon-versions)**.
 
-## Lancer / compiler
+> Data: `~/Library/Application Support/Arco` (`state.json`, `addons.json`, `history.json`…, custom extensions in `modules/`). Passwords and cards live in the macOS keychain. (The folder keeps its historical internal name.)
+
+## Build and run
 
 ```bash
-npm test          # = swift test (logique pure : état, import Arc, règles, bloqueur, ICS, synchro…)
-npm run dist      # = scripts/build.sh → dist.noindex/mac-arm64/Heon.app (ta copie, signée avec ton certificat)
-npm start         # compile puis ouvre l'app
+npm test          # = swift test (pure logic: state, Arc import, rules, blocker, catalog, custom extensions, MCP protocol…)
+npm run dist      # = scripts/build.sh → dist.noindex/mac-arm64/Heon.app (signed with the maintainer's certificate)
+npm start         # build, then open the app
 ```
 
-Sans le certificat d'André : `HEON_IDENTITY=- npm run dist` (signature anonyme).
-Xcode (ou ses outils en ligne de commande) suffit : pas de Node à l'exécution, pas d'`npm install`.
-`HEON_DATA_DIR=/un/dossier` lance Héon sur une copie des données (tests) ; `HEON_DEBUG=1` affiche les messages des pages.
+Without the maintainer's certificate: `HEON_IDENTITY=- npm run dist` (ad-hoc signature).
+Xcode (or its command line tools) is enough: no Node at runtime, no `npm install`.
+`HEON_DATA_DIR=/some/folder` runs Héon on a copy of the data (tests); `HEON_DEBUG=1` prints page messages.
+`scripts/selftest.sh <scenario>` runs one self-test in an isolated copy (no argument: all of them, about 4 minutes).
 
-## Structure
+The interface strings are written in French in the code (`T("…")`) and translated in `Resources/en.json`.
 
-| Dossier | Rôle |
+## Layout
+
+| Folder | Role |
 |---|---|
-| `Sources/HeonCore/` | Logique pure, testée : modèle (même JSON qu'avant), actions sur l'arbre (épinglés, dossiers, favoris), import Arc / Chrome / Safari, recherche floue et autocomplétion, règles par site, conversion des listes du bloqueur en règles WebKit, flux RSS / Atom, agenda ICS (récurrences), fusion de synchro, raccourcis |
-| `Sources/Heon/` | L'app : `AppDelegate` (menus, actions, liens externes, `heon://`, veille), `Store` (état unique + actions), `WebEngine` (une WKWebView par onglet, profils, navigation, pont avec les pages), `BrowserWindow` + `Sidebar` + `ContentViews` + `CommandBar` (interface SwiftUI / AppKit), `Panels` (réglages…), `Features` (capture, lecture, Peek, Little Héon, sons…), `Services` (import, synchro, IA, dossiers vivants, agenda, mises à jour), `Blocker`, `Passwords`, `Downloads`, `Extensions`, `Scripting` (AppleScript) |
-| `Sources/HeonCLI/` | L'outil `heon` (ouvre des liens / recherches / espaces via `heon://`) |
-| `Resources/` | `page.js` (addons dans les pages, monde isolé WebKit), `site-rules.json`, `en.json` (anglais), `Heon.sdef`, `Readability.js` |
+| `Sources/HeonCore/` | Pure, tested logic: JSON model, tree actions (pinned, folders, favorites), Arc / Chrome / Safari import, fuzzy search, per-site rules, blocker lists → WebKit rules, RSS, ICS calendar, sync, catalog (`Catalog`), custom extensions (`UserModules`), MCP protocol (`MCPProtocol`) |
+| `Sources/Heon/` | The app: `AppDelegate`, `Store`, `WebEngine` (one WKWebView per tab, page bridge), `BrowserWindow` / `Sidebar` / `CommandBar`, `Panels` (settings), `UserModuleHost` (custom extensions), `ClaudeDesktop` (MCP socket), `Services`, `Blocker`, `Passwords`, `Extensions` (WebExtension), `SelfTest` |
+| `Sources/HeonCLI/` | The `heon` tool (links / searches / spaces via `heon://`) and `heon mcp` (MCP server for Claude Desktop) |
+| `Resources/` | `page.js` (built-in addons, isolated WebKit world), `modules/` (catalog extras), `site-rules.json`, `en.json` (English), `Heon.sdef`, `Readability.js` |
 
-Architecture inspirée de TCA (comme Arc) : un seul état (`BrowserState`), modifié par des actions nommées (`moveTab`, `togglePin`, `archive`…), l'interface ne fait que le rendre.
+One state (`BrowserState`), changed by named actions (`moveTab`, `togglePin`, `archive`…); the interface only renders it.
 
-## Ce qu'il y a
+## Custom extensions
 
-- **Sidebar verticale** teintée par l'espace (couleur, dégradé fixe ou animé, fond image / GIF / vidéo, flou, assombrissement ; texte clair, sombre, auto ou **comme macOS**), redimensionnable, masquable (⌘S)
-- **Espaces** (balayage à deux doigts sur la sidebar, ⌥⌘←/→, ⌃1…9), **favoris**, **onglets épinglés** avec **dossiers**, **onglets du jour** archivés automatiquement (bouton « Effacer » avec annulation)
-- **Groupes d'onglets** dans les onglets du jour, **onglets renommés** (double-clic), **titres propres** automatiques (`site-rules.json` : « Ma vidéo » au lieu de « (3) Ma vidéo - YouTube »)
-- **Barre de commande** ⌘T : onglets, historique dédoublonné, archive, actions (« > »), autocomplétion
-- **Centre de contrôle du site** (bouton à gauche de l'adresse) : bloqueur, mode sombre, zoom, Boost, permissions, capture, partage, effacer les données du site
-- **Lueur de chargement** à la couleur de l'espace, **page « onglet planté »** avec Recharger
-- **Sélecteur ⌃Tab** avec aperçus, **split view**, **Peek** (⇧ clic), **Little Héon** (liens des autres apps) et règles « tel site → tel espace »
-- **⌘ clic** : nouvel onglet en arrière-plan, médias en attente jusqu'à l'affichage
-- **Veille** des onglets inactifs (jamais pour messageries, musique, agendas : `site-rules.json` + tes sites), délestage quand la mémoire manque
-- **Image dans l'image automatique** réglée par site (jamais pour les appels visio)
-- **Bloqueur** dans le moteur (WKContentRuleList) : pubs, traqueurs, **bandeaux de cookies**, listes régionales (**liste FR** cochée d'office en français), téléchargées depuis leurs sources officielles
-- **Sécurité** : HTTPS uniquement, liens nettoyés, anti-hameçonnage (WebKit + phishing-filter / URLhaus), permissions site par site, téléchargements en quarantaine
-- **Mots de passe** : même chiffrement qu'avant (clé « Arco Safe Storage » du trousseau), remplissage, mot de passe fort, Touch ID, import / export CSV
-- **Mode lecture**, **mode sombre des sites**, **capture d'écran** (zone, page, page entière), **traduction**, **zoom par site**, **lecteur** dans la sidebar
-- **Bibliothèque** (⌘Y) : archive, historique, captures, téléchargements au même endroit
-- **Dossiers vivants** : pull requests GitHub, flux RSS, chaîne YouTube
-- **Agenda en direct** : prochaine réunion en bas de la sidebar avec « Rejoindre » (lien ICS privé, sans compte)
-- **Synchro iCloud chiffrée** (AES-GCM, phrase secrète) entre tes Macs, sans serveur
-- **IA facultative** (clé Anthropic dans le trousseau) : ranger / renommer les onglets, résumer une page, questions dans ⌘T. Rien n'est envoyé sans activation
-- **Extensions** WebExtension (macOS 15.4+), installation depuis le Chrome Web Store
-- **AppleScript**, **`heon://`** et l'outil **`heon`** : `heon https://exemple.com --space Travail`
-- **Sons** de l'interface (synthétisés), **astuces de raccourcis**, **page de bienvenue**, raccourcis personnalisables (`shortcuts.json`), français / anglais
-- **Handoff**, Partager, impression, PDF, plusieurs fenêtres, fenêtre et espace privés, profil séparé par espace
+An extension is a folder `modules/<id>/`: `module.json` (id, name, `matches`, `runAt`, `allFrames`), `main.js`, `style.css`.
 
-## Raccourcis
+- Each one runs in its own `WKContentWorld` (`heon-ext-<id>`), never in the `page.js` world: no `heon` bridge, no settings. Its only channel (`heonExt`) reports its errors.
+- `http` / `https` patterns only, checked in Swift and again in the injected script; never in private browsing.
+- New, changed or imported: paused. The approved code is kept with its SHA-256 fingerprint; if it changes on disk, the extension goes back to paused.
+- "Create / Fix with AI" goes through `AI.shared.complete`; the answer must be strict JSON, validated before anything is written.
+
+## Claude Desktop (MCP)
+
+`Claude Desktop ⇄ (stdio) heon mcp ⇄ (Unix socket) Héon app`
+
+- Off by default: no socket. On: `<data>/mcp.sock`, mode 0600, no network port.
+- The app only accepts the same user and the `heon` binary shipped with Héon (same cdhash) or signed by the same team.
+- Tools: `list_tabs` (never private tabs), `open_url` (http/https), `read_page` (per-site consent, text marked untrusted), `list_extensions`, `get_extension`, `create_extension` / `update_extension` (always paused), `get_extension_errors`. Nothing for passwords, cards, addresses, cookies, arbitrary JS or turning extensions on.
+- Settings › AI › Claude Desktop › "Connect" builds a `.mcpb` bundle from the app's signed `heon` and opens it in Claude Desktop.
+- `heon mcp` writes only the protocol to stdout; logs go to stderr.
+
+## Shortcuts
 
 | | |
 |---|---|
-| ⌘T / ⌘L | Barre de commande / modifier l'adresse |
-| ⌘W / ⇧⌘T | Fermer / rouvrir |
-| ⌘D | Épingler / désépingler |
+| ⌘T / ⌘L | Command bar / edit the address |
+| ⌘W / ⇧⌘T | Close / reopen |
+| ⌘D | Pin / unpin |
 | ⌘S | Sidebar |
 | ⌃⇧= | Split view |
-| ⌃Tab (⌃ tenu) | Sélecteur d'onglets avec aperçus |
-| ⌥⌘↑/↓, ⌘1…9 | Onglets |
-| ⌥⌘←/→, ⌃1…9 | Espaces |
-| ⌘Y | Bibliothèque |
-| ⇧⌘A | Addons et sécurité |
-| ⇧⌘P / ⇧⌘N | Espace privé / fenêtre privée |
-| ⌥⌘P | Mots de passe |
-| ⌥⌘R | Mode lecture |
-| ⌥⌘D | Mode sombre pour ce site |
-| ⇧⌘2 | Capture d'écran |
-| ⇧⌘C | Copier le lien |
-| ⇧⌘⌫ | Effacer les données de navigation |
-| ⌥⌘L | Téléchargements |
-| ⌥⌘T | Traduire |
-| ⇧ clic / ⌘ clic | Peek / onglet en arrière-plan |
+| ⌃Tab (hold ⌃) | Tab switcher with previews |
+| ⌥⌘↑/↓, ⌘1…9 | Tabs |
+| ⌥⌘←/→, ⌃1…9 | Spaces |
+| ⌘Y | Library |
+| ⇧⌘A | Addons & Security |
+| ⇧⌘P / ⇧⌘N | Private space / private window |
+| ⌥⌘P | Passwords |
+| ⌥⌘R | Reader mode |
+| ⇧⌘C | Copy the link (without tracking) |
+| ⇧-click / ⌘-click | Peek / background tab |
 
-## Publier une version
+## Releasing
 
-Deux dépôts publics : **Heon** (ce code, licence MIT) et **heon-versions** (installeurs + mode d'emploi).
+Two public repositories: **Heon** (this code, MIT license) and **heon-versions** (installers + user guide).
 
 ```bash
 npm run release -- 1.0.1 "Notes…"
 ```
 
-`scripts/release.js` : version ↑ → `swift test` → test ciblé (`HEON_TEST=<nom>`, ex. `pip` ; `all` = tout) → `scripts/build.sh --public` (signature anonyme : ni identité ni e-mail, chemins du Mac retirés du binaire) → vérifie que l'app démarre (sur un dossier de données vide) → `.zip` signé Ed25519 avec `~/.config/heon/release-key.pem` (**à garder, jamais sur GitHub**) + `Heon-arm64.dmg` → release sur heon-versions → commit + tag poussés ici → recompile ta copie (`dist.noindex/`).
+`scripts/release.js`: bump the version → `swift test` → one targeted self-test (`HEON_TEST=<name>`; `all` = everything) → `scripts/build.sh --public` (no identity or Mac paths in the binary) → check that the app starts → `.zip` signed with Ed25519 using `~/.config/heon/release-key.pem` (**never on GitHub**) + `Heon-arm64.dmg` → release on heon-versions → commit + tag pushed here → rebuild the local copy (`dist.noindex/`).
 
-Les Héon installés lisent `Contents/Resources/arco-build.json`, vérifient la signature Ed25519 et la signature de code, puis proposent « Redémarrer ».
+Installed copies read `Contents/Resources/arco-build.json`, check the Ed25519 signature and the code signature, then offer "Restart".
+
+Contributing: see [CONTRIBUTING.md](CONTRIBUTING.md) · security: [SECURITY.md](SECURITY.md) · third-party licenses: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Héon is not affiliated with The Browser Company or Arc.
