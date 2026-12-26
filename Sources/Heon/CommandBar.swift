@@ -163,6 +163,8 @@ struct CommandBar: View {
                     badge: kindOf(id), section: section, run: switchTo(id))
         }
         let actions = AppDelegate.shared.commandActions()
+        // onglets de l'espace actif (+ favoris) : la recherche ne va jamais chercher dans un autre espace
+        let tabIds = store.state.searchableTabIds(spaceId: ctl?.model.spaceId, privateSpace: ctl?.space?.isPrivate ?? false)
 
         // « > » : actions seulement
         if q.hasPrefix(">") {
@@ -170,23 +172,23 @@ struct CommandBar: View {
             return actions.map { ($0, qq.isEmpty ? 1 : Search.score(qq, $0.title)) }.filter { $0.1 > 0 }
                 .sorted { $0.1 > $1.1 }.prefix(14).map { $0.0 }
         }
-        // « / » : chercher dans le texte de tous les onglets ouverts
+        // « / » : chercher dans le texte des onglets de l'espace actif
         if q.hasPrefix("/") {
             let qq = String(q.dropFirst()).trimmingCharacters(in: .whitespaces)
             if qq.count < 2 {
-                return [CmdItem(id: "find-hint", icon: .symbol("text.magnifyingglass"), title: T("Tape un mot pour le chercher dans tous tes onglets ouverts"),
+                return [CmdItem(id: "find-hint", icon: .symbol("text.magnifyingglass"), title: T("Tape un mot pour le chercher dans les onglets de cet espace"),
                                 badge: "", section: T("Dans les pages"), run: {})]
             }
-            return PageTexts.search(qq).prefix(8).map { h in
+            return PageTexts.search(qq, in: tabIds).prefix(8).map { h in
                 CmdItem(id: "find-" + h.tabId, icon: .tab(h.tabId), title: store.label(h.tabId), subtitle: h.snippet,
                         badge: h.count > 1 ? T("{0} fois", h.count) : T("1 fois"), section: T("Dans les pages"),
                         run: { ctl?.select(h.tabId); AppDelegate.shared.findInTab(qq) })
             }
         }
-        // « @ » : onglets ouverts seulement (tous les espaces, favoris et épinglés compris)
+        // « @ » : onglets ouverts seulement (espace actif, favoris et épinglés compris)
         if q.hasPrefix("@") {
             let qq = String(q.dropFirst()).trimmingCharacters(in: .whitespaces)
-            return store.state.allTabIds.compactMap { id -> (CmdItem, Double)? in
+            return tabIds.compactMap { id -> (CmdItem, Double)? in
                 guard id != act, let t = store.tab(id) else { return nil }
                 let sc = qq.isEmpty ? Double(t.lastActive) / 1e15 : max(Search.score(qq, store.label(id)), Search.score(qq, t.url) * 0.85)
                 return sc > 0 ? (tabItem(id, section: T("Onglets ouverts")), sc) : nil
@@ -194,7 +196,7 @@ struct CommandBar: View {
         }
         // vide : onglets récents, puis actions mises en avant
         if q.isEmpty {
-            var out = store.state.allTabIds.filter { $0 != act && store.tab($0) != nil }
+            var out = tabIds.filter { $0 != act && store.tab($0) != nil }
                 .sorted { (store.tab($0)?.lastActive ?? 0) > (store.tab($1)?.lastActive ?? 0) }
                 .prefix(5).map { tabItem($0, section: T("Récents")) }
             if m == "new" {
@@ -209,7 +211,7 @@ struct CommandBar: View {
                           url: u.search ? nil : u.url, run: openWith(u.url))
         var cands: [(s: Double, item: CmdItem)] = []
         var openUrls = Set<String>()
-        for id in store.state.allTabIds {
+        for id in tabIds {
             guard let t = store.tab(id) else { continue }
             openUrls.insert(t.url)
             if id == act { continue }

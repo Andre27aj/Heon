@@ -69,6 +69,8 @@ final class HeonWebView: WKWebView {
     /// ⌘+clic sur un élément qui n'est pas un lien (le site change la page en JavaScript) : la page qu'il ouvre
     /// dans la seconde part dans un nouvel onglet
     var cmdPress: (at: Date, shift: Bool)?
+    /// bloqueur coupé pour le site affiché (voir Blocker.sync)
+    var blockerOff = false
 
     override func willOpenMenu(_ menu: NSMenu, with event: NSEvent) {
         super.willOpenMenu(menu, with: event)
@@ -281,8 +283,13 @@ final class WebEngine: NSObject {
 
     /// Une fenêtre ouverte par la page (window.open, target=_blank) : WebKit fournit la configuration.
     func makePopup(configuration: WKWebViewConfiguration, id: String) -> HeonWebView {
+        // ses propres scripts et listes : WebKit partage sinon ceux de la page d'origine, et le bloqueur se règle par onglet
+        let sid = Store.shared.state.spaceOf(id)
+        configuration.userContentController = WKUserContentController()
+        installScripts(configuration.userContentController, hold: false, privateMode: Store.shared.space(sid)?.isPrivate ?? false)
+        Blocker.shared.apply(to: configuration.userContentController)
         let v = HeonWebView(frame: .zero, configuration: configuration)
-        register(v, id: id, spaceId: Store.shared.state.spaceOf(id))
+        register(v, id: id, spaceId: sid)
         return v
     }
 
@@ -434,7 +441,7 @@ final class WebEngine: NSObject {
         let payload = Store.shared.addons.pagePayload()
         for v in views.values {
             installScripts(v.configuration.userContentController, hold: false, privateMode: v.privateMode)
-            Blocker.shared.apply(to: v.configuration.userContentController)
+            Blocker.shared.reapply(v)
             emit(v, "arco-addons:update", payload)
         }
     }
@@ -583,6 +590,7 @@ extension WebEngine: WKNavigationDelegate {
                               url: nil, icon: "⛔️", danger: true)
                 return
             }
+            if action.targetFrame != nil { Blocker.shared.sync(v, host: url.host ?? "") }
         }
         decisionHandler(.allow, preferences)
     }

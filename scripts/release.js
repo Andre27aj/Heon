@@ -163,7 +163,7 @@ function main() {
   try {
     shOut('git', ['rev-parse', '--is-inside-work-tree']);
     sh('git', ['add', '-A']);
-    sh('git', ['commit', '-m', `Version ${version}\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`]);
+    sh('git', ['commit', '-m', `Version ${version}\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>`]);
     sh('git', ['tag', `v${version}`]);
     sh('git', ['push']);
     sh('git', ['push', 'origin', `v${version}`]); // tag léger : --follow-tags ne l'enverrait pas

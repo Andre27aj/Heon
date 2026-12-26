@@ -621,7 +621,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WebHost, NSMenuDelegat
         default: break
         }
     }
-    /// ⌥⌘F : chercher un mot dans le texte de tous les onglets ouverts.
+    /// ⌥⌘F : chercher un mot dans le texte des onglets de l'espace actif.
     @objc func searchAllTabs() {
         PageTexts.refreshLive()
         main.model.commandPrefill = "/"
@@ -1242,7 +1242,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WebHost, NSMenuDelegat
                 item(T("Résultat précédent"), "CmdOrCtrl+Shift+G", "find-previous", #selector(findPrevious)),
                 item(T("Rechercher la sélection"), "CmdOrCtrl+E", "find-selection", #selector(useSelectionForFind)),
                 sep(),
-                item(T("Rechercher dans tous les onglets…"), "Alt+CmdOrCtrl+F", "find-all-tabs", #selector(searchAllTabs)),
+                item(T("Rechercher dans les onglets de l’espace…"), "Alt+CmdOrCtrl+F", "find-all-tabs", #selector(searchAllTabs)),
             ]),
         ] + (MainActor.assumeIsolated { Labs.agent } ? [item(T("Agent IA…"), "Alt+CmdOrCtrl+A", "agent", #selector(openAgent))] : []) + [
             sub(T("Remplissage automatique"), [

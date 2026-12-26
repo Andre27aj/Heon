@@ -577,5 +577,12 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(s.existingTab(for: "https://notion.so", spaceId: sid), f.id)
         XCTAssertNil(s.existingTab(for: "https://notion.so", spaceId: sid, privateSpace: true))
         XCTAssertNil(s.existingTab(for: "https://github.com/a/b", spaceId: sid, except: ids[1]))
+        // la recherche ne propose que l'espace actif + les favoris, jamais un autre espace
+        var other = Space(name: "Autre")
+        let t = Tab(url: "https://ailleurs.test/")
+        s.tabs[t.id] = t; other.today = [t.id]; s.spaces.append(other)
+        XCTAssertEqual(s.searchableTabIds(spaceId: sid), [f.id, p.id] + ids)
+        XCTAssertEqual(s.searchableTabIds(spaceId: other.id), [f.id, t.id])
+        XCTAssertEqual(s.searchableTabIds(spaceId: other.id, privateSpace: true), [t.id])
     }
 }

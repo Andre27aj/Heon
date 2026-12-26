@@ -391,6 +391,44 @@ enum SelfTest {
         check(c.model.activeId != target && tabsIn(c) == n + 1, "⌘T autre adresse du site → nouvel onglet", "onglets \(n)→\(tabsIn(c))")
     }
 
+    /// « Couper le bloqueur pour ce site » : la même requête passe ou non selon le site affiché (example.com, réseau).
+    private static func blockerSiteProbe(_ c: BrowserWindowController) async {
+        let rule = #"[{"trigger":{"url-filter":"heon-bloque"},"action":{"type":"block"}}]"#
+        guard let l = try? await WKContentRuleListStore.default().compileContentRuleList(forIdentifier: "heon-selftest", encodedContentRuleList: rule) else { return check(false, "règle de test") }
+        for _ in 0..<4 where Blocker.shared.busy { await wait(0.5) }
+        Blocker.shared.compiled = [l]; Blocker.shared.reapply()
+        c.open("https://example.com/"); await wait(3)
+        guard let v = c.activeWebView else { return check(false, "bloqueur : pas de page") }
+        func passes() async -> String {
+            await wait(2)
+            return (try? await v.callAsyncJavaScript("try { await fetch('/heon-bloque'); return 'passe' } catch (e) { return 'bloqué' }", contentWorld: .page)) as? String ?? "?"
+        }
+        let on = await passes()
+        Blocker.shared.toggleSite("example.com"); v.reload()
+        let off = await passes()
+        Blocker.shared.toggleSite("example.com"); v.reload()
+        let again = await passes()
+        check(on == "bloqué" && off == "passe" && again == "bloqué", "bloqueur coupé puis réactivé sur un site", "\(on) / \(off) / \(again)")
+    }
+
+    /// ⌘T ne propose pas les onglets d'un autre espace (texte, « @ », « / »).
+    private static func searchSpaceProbe(_ c: BrowserWindowController) async {
+        NSApp.activate(ignoringOtherApps: true); c.window?.makeKeyAndOrderFront(nil); await wait(0.5)
+        let s = Store.shared, here = c.model.spaceId
+        let other = Space(name: "Autre")
+        s.mutate { $0.spaces.append(other) }
+        let far = s.createTab(url: "https://zorglubespace.test/", title: "Zorglubespace accueil", spaceId: other.id)
+        c.open("about:blank"); await wait(0.5)
+        for text in ["zorglubespace accueil", "@zorglubespace"] {
+            c.model.overlay = .command(editURL: false); await wait(0.6)
+            guard let ed = c.window?.firstResponder as? NSTextView else { return check(false, "champ ⌘T introuvable") }
+            ed.insertText(text, replacementRange: NSRange(location: 0, length: (ed.string as NSString).length)); await wait(0.6)
+            ed.doCommand(by: #selector(NSResponder.insertNewline(_:))); await wait(0.8)
+            check(c.model.spaceId == here && c.model.activeId != far, "⌘T « \(text) » reste dans l’espace actif", "espace=\(c.model.spaceId) actif=\(c.model.activeId ?? "-")")
+            c.model.overlay = .none; await wait(0.3)
+        }
+    }
+
     /// Onglets de pub : régie connue, clic sur le lecteur, même site, lien ordinaire.
     private static func popupProbe(_ c: BrowserWindowController) async {
         NSApp.activate(ignoringOtherApps: true); c.window?.makeKeyAndOrderFront(nil)
@@ -1044,6 +1082,8 @@ enum SelfTest {
         switch ProcessInfo.processInfo.environment["HEON_SELFTEST_ONLY"] ?? "" {
         case "pip": await pipProbe(c); return
         case "switchtab": await switchTabProbe(c); return
+        case "searchspace": await searchSpaceProbe(c); return
+        case "blockersite": await blockerSiteProbe(c); return
         case "copyclean": await copyCleanProbe(c); return
         case "printclose": await printCloseProbe(c); return
         case "aititles": aiTitlesProbe(); return
@@ -1279,7 +1319,7 @@ enum SelfTest {
         HiddenElements.remove(host: "heon.test", last: false)
 
         // 13a-2. Recherche dans le texte de tous les onglets
-        let textHits = PageTexts.search("zorglubique").map(\.tabId)
+        let textHits = PageTexts.search("zorglubique", in: s.state.searchableTabIds(spaceId: c.model.spaceId)).map(\.tabId)
         check(textHits.contains(c.activeTab ?? "-"), "recherche dans le texte de tous les onglets", "\(textHits)")
 
         // 13a-3. Lecteur PDF : un PDF local s'ouvre dans le lecteur, on surligne un mot, l'annotation est gardée

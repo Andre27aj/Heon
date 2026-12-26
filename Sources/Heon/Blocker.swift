@@ -14,7 +14,6 @@ final class Blocker {
     var compiled: [WKContentRuleList] = []
     var status: [String: String] = [:]  // id de liste -> « 54 213 règles » ou erreur
     var busy = false
-    @ObservationIgnored private var allowList: WKContentRuleList?
     @ObservationIgnored private let store = WKContentRuleListStore.default()!
 
     var selected: [String] {
@@ -47,7 +46,8 @@ final class Blocker {
         }
         g.notify(queue: .main) {
             self.compiled = lists
-            self.rebuildAllowList { self.reapply(); done() }
+            self.reapply()
+            done()
         }
     }
 
@@ -131,30 +131,37 @@ final class Blocker {
         }
     }
 
-    /// Sites où le bloqueur est coupé (clic droit › « Couper le bloqueur pour ce site »).
-    private func rebuildAllowList(_ done: @escaping () -> Void) {
-        let hosts = Store.shared.addons.adblockAllow
-        guard !hosts.isEmpty else { allowList = nil; return done() }
-        store.compileContentRuleList(forIdentifier: "heon-allow", encodedContentRuleList: FilterConverter.allowList(hosts)) { l, _ in
-            self.allowList = l
-            done()
-        }
-    }
+    /// Sites où le bloqueur est toujours coupé. TikTok : les listes bloquent des requêtes de sa page de connexion (ttwid/check…).
+    static let builtinOff = ["tiktok.com"]
 
-    func apply(to ucc: WKUserContentController) {
+    /// Applique les listes à un onglet, ou les retire si le bloqueur est coupé sur le site affiché. Une règle d'exception
+    /// à part ne marche pas : dans WebKit, « ignore-previous-rules » n'agit que sur sa propre liste.
+    func apply(to ucc: WKUserContentController, host: String = "") {
         ucc.removeAllContentRuleLists()
-        guard enabled else { return }
+        guard enabled, !isOff(host) else { return }
         compiled.forEach { ucc.add($0) }
-        if let allowList { ucc.add(allowList) }
     }
-    func reapply() { for v in WebEngine.shared.views.values { apply(to: v.configuration.userContentController) } }
+    /// Avant chaque navigation principale : listes remises ou retirées si on change de type de site.
+    func sync(_ v: HeonWebView, host: String) {
+        let off = isOff(host)
+        guard v.blockerOff != off else { return }
+        v.blockerOff = off
+        apply(to: v.configuration.userContentController, host: host)
+    }
+    func reapply(_ v: HeonWebView) {
+        let host = v.url?.host ?? ""
+        v.blockerOff = isOff(host)
+        apply(to: v.configuration.userContentController, host: host)
+    }
+    func reapply() { for v in WebEngine.shared.views.values { reapply(v) } }
+    private func isOff(_ host: String) -> Bool { isAllowed(host) || Self.builtinOff.contains { URLs.hostMatches(host, $0) } }
 
     func toggleSite(_ host: String) {
         var a = Store.shared.addons.adblockAllow
         if let i = a.firstIndex(of: host) { a.remove(at: i) } else { a.append(host) }
         Store.shared.addons.adblockAllow = a
         Store.shared.addons.save()
-        rebuildAllowList { self.reapply() }
+        reapply()
     }
     func isAllowed(_ host: String) -> Bool { Store.shared.addons.adblockAllow.contains { URLs.hostMatches(host, $0) } }
 

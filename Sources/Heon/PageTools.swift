@@ -464,10 +464,10 @@ enum PageTexts {
     static func forget(_ id: String) { texts[id] = nil }
 
     struct Hit { let tabId: String; let snippet: String; let count: Int }
-    static func search(_ q: String) -> [Hit] {
+    static func search(_ q: String, in ids: [String]) -> [Hit] {
         guard q.count >= 2 else { return [] }
         var out: [Hit] = []
-        for id in Store.shared.state.allTabIds {
+        for id in ids {
             guard let t = texts[id], Store.shared.tab(id) != nil else { continue }
             var ranges: [Range<String.Index>] = []
             var from = t.startIndex

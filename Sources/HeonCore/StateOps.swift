@@ -325,13 +325,18 @@ public enum TreeOps {
 }
 
 extension BrowserState {
+    /// Onglets que la recherche (⌘T, « @ », « / ») propose : ceux de l'espace donné + les favoris, visibles partout.
+    /// Jamais ceux des autres espaces ; depuis un espace privé, pas les favoris.
+    public func searchableTabIds(spaceId: String?, privateSpace: Bool = false) -> [String] {
+        (privateSpace ? [] : favorites) + (spaceId.map(spaceTabIds) ?? [])
+    }
+
     /// Onglet déjà présent dans la barre latérale pour une adresse tapée dans ⌘T (on y bascule au lieu d'en ouvrir un autre).
     /// Cherche dans l'espace donné + les favoris (pas les favoris depuis un espace privé, ni les autres espaces).
     /// 1) même adresse (sans le fragment, le / final, www.), ou l'adresse d'origine d'un épinglé ;
     /// 2) sinon, si on a tapé un simple domaine (« youtube.com »), un onglet sur ce site : épinglé/favori d'abord, puis le plus récent.
     public func existingTab(for url: String, spaceId: String?, privateSpace: Bool = false, except: String? = nil) -> String? {
-        var ids: [String] = privateSpace ? [] : favorites
-        if let sp = space(spaceId) { ids += tabIds(in: sp.pinned); ids += sp.today }
+        let ids = searchableTabIds(spaceId: spaceId, privateSpace: privateSpace)
         let cands = ids.filter { $0 != except }.compactMap { id in tabs[id].map { (id, $0) } }
         if let hit = cands.first(where: { URLs.sameish($0.1.url, url) || ($0.1.pinnedUrl.map { URLs.sameish($0, url) } ?? false) }) {
             return hit.0

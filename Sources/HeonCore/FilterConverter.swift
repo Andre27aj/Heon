@@ -208,15 +208,6 @@ public enum FilterConverter {
         let data = (try? JSONSerialization.data(withJSONObject: all, options: [])) ?? Data("[]".utf8)
         return Result(json: String(data: data, encoding: .utf8) ?? "[]", rules: all.count, skipped: skipped)
     }
-
-    /// Règles d'exception : le bloqueur coupé sur ces sites.
-    public static func allowList(_ hosts: [String]) -> String {
-        let doms = hosts.filter(isASCII).map { "*" + $0.lowercased() }
-        if doms.isEmpty { return "[]" }
-        let r: [[String: Any]] = [["trigger": ["url-filter": ".*", "if-top-url": doms.map { "^[a-z]+://([^/]*\\.)?" + NSRegularExpression.escapedPattern(for: String($0.dropFirst())) + "[:/]" }],
-                                   "action": ["type": "ignore-previous-rules"]]]
-        return String(data: try! JSONSerialization.data(withJSONObject: r), encoding: .utf8)!
-    }
 }
 
 /// Catalogue des listes proposées (téléchargées depuis leurs sources officielles).
