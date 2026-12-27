@@ -411,6 +411,33 @@ enum SelfTest {
         check(on == "bloqué" && off == "passe" && again == "bloqué", "bloqueur coupé puis réactivé sur un site", "\(on) / \(off) / \(again)")
     }
 
+    /// Onglet préparé, affiché pendant que WebKit change de processus : ses vidéos doivent pouvoir se lancer (YouTube au survol puis clic).
+    private static func mediaHoldProbe(_ c: BrowserWindowController) async {
+        NSApp.activate(ignoringOtherApps: true); c.window?.makeKeyAndOrderFront(nil)
+        c.open("about:blank"); await wait(0.5)
+        let id = Store.shared.createTab(url: "https://www.youtube.com/", spaceId: c.model.spaceId)
+        guard let v = WebEngine.shared.view(for: id, hold: true) else { return check(false, "médias en attente : pas de page") }
+        // affiché pile entre le démarrage du nouveau processus et l'arrivée de la page (sinon le bug ne se produit pas)
+        let pid = "_provisionalWebProcessIdentifier"
+        var swapping = false
+        if v.responds(to: NSSelectorFromString(pid)) {
+            for _ in 0..<2000 where !swapping && v.isLoading { swapping = (v.value(forKey: pid) as? Int ?? 0) != 0; if !swapping { await wait(0.002) } }
+        }
+        c.select(id)
+        for _ in 0..<150 where v.isLoading { await wait(0.1) }
+        guard swapping, v.url?.host == "www.youtube.com" else { return soft(false, "médias en attente : non testé (réseau, ou pas de changement de processus)", "bascule=\(swapping)") }
+        // une seconde de silence en WAV
+        let js = """
+        const n = 8000, b = new Uint8Array(44 + n), d = new DataView(b.buffer), w = (o, t) => [...t].forEach((x, i) => b[o + i] = x.charCodeAt(0));
+        w(0, 'RIFF'); d.setUint32(4, 36 + n, true); w(8, 'WAVEfmt '); d.setUint32(16, 16, true); d.setUint16(20, 1, true); d.setUint16(22, 1, true);
+        d.setUint32(24, 8000, true); d.setUint32(28, 8000, true); d.setUint16(32, 1, true); d.setUint16(34, 8, true); w(36, 'data'); d.setUint32(40, n, true); b.fill(128, 44);
+        const m = new Audio(URL.createObjectURL(new Blob([b], { type: 'audio/wav' })));
+        return await Promise.race([m.play().then(() => 'lue', (e) => 'refusée : ' + e.name), new Promise((r) => setTimeout(() => r('sans réponse'), 3000))]);
+        """
+        let r = (try? await v.callAsyncJavaScript(js, contentWorld: .page)) as? String ?? "?"
+        check(r == "lue", "onglet préparé affiché pendant son chargement : la lecture se lance", r)
+    }
+
     /// ⌘T ne propose pas les onglets d'un autre espace (texte, « @ », « / »).
     private static func searchSpaceProbe(_ c: BrowserWindowController) async {
         NSApp.activate(ignoringOtherApps: true); c.window?.makeKeyAndOrderFront(nil); await wait(0.5)
@@ -1084,6 +1111,7 @@ enum SelfTest {
         case "switchtab": await switchTabProbe(c); return
         case "searchspace": await searchSpaceProbe(c); return
         case "blockersite": await blockerSiteProbe(c); return
+        case "mediahold": await mediaHoldProbe(c); return
         case "copyclean": await copyCleanProbe(c); return
         case "printclose": await printCloseProbe(c); return
         case "aititles": aiTitlesProbe(); return

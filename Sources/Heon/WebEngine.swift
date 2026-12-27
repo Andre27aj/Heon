@@ -69,6 +69,8 @@ final class HeonWebView: WKWebView {
     /// ⌘+clic sur un élément qui n'est pas un lien (le site change la page en JavaScript) : la page qu'il ouvre
     /// dans la seconde part dans un nouvel onglet
     var cmdPress: (at: Date, shift: Bool)?
+    /// affiché avant la fin du chargement : lever encore l'attente des médias à l'arrivée de la page (voir release)
+    var resumeMediaAtCommit = false
     /// bloqueur coupé pour le site affiché (voir Blocker.sync)
     var blockerOff = false
 
@@ -418,6 +420,8 @@ final class WebEngine: NSObject {
         runtime(id).warm = false
         guard let v = views[id] else { return }
         v.setAllMediaPlaybackSuspended(false)
+        // si WebKit est en train de changer de processus, l'ordre part à l'ancien et le nouveau reste suspendu : refait dans didCommit
+        if v.isLoading { v.resumeMediaAtCommit = true }
         emit(v, "arco-media:hold", false)
         // l'onglet préparé « en attente » est affiché : ses prochains chargements (⌘R, autre page) ne doivent plus
         // bloquer la lecture (sinon les vidéos chargeaient sans fin)
@@ -632,6 +636,12 @@ extension WebEngine: WKNavigationDelegate {
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         guard let v = webView as? HeonWebView else { return }
         v.frames = []
+        if v.resumeMediaAtCommit {
+            v.resumeMediaAtCommit = false
+            // aller-retour nécessaire : WebKit se croit déjà « non suspendu » et ignorerait un simple false
+            v.setAllMediaPlaybackSuspended(true)
+            v.setAllMediaPlaybackSuspended(false)
+        }
         runtime(v.tabId).blockedCount = 0
         runtime(v.tabId).findMatches = 0
         // zoom mémorisé par site
