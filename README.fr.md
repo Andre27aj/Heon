@@ -5,7 +5,7 @@
 Un navigateur à la Arc, natif macOS : **Swift + WebKit**, sans dépendance. Environ 5 Mo à télécharger, démarrage instantané, peu de mémoire.
 Installeurs et mode d’emploi : **[heon-versions](https://github.com/Andre27aj/heon-versions)**.
 
-> Données : `~/Library/Application Support/Arco` (`state.json`, `addons.json`, `history.json`…, extensions perso dans `modules/`). Mots de passe et cartes dans le trousseau macOS.
+> Données : `~/Library/Application Support/Arco` (`state.json`, `addons.json`, `history.json`…, extensions perso dans `modules/`). Mots de passe et cartes dans le trousseau macOS. (Le dossier garde son ancien nom interne.)
 
 ## Lancer / compiler
 
@@ -19,6 +19,8 @@ Sans le certificat d’André : `HEON_IDENTITY=- npm run dist` (signature anonym
 Xcode (ou ses outils en ligne de commande) suffit : pas de Node à l’exécution, pas d’`npm install`.
 `HEON_DATA_DIR=/un/dossier` lance Héon sur une copie des données (tests) ; `HEON_DEBUG=1` affiche les messages des pages.
 `scripts/selftest.sh <scénario>` lance un auto-test ciblé dans une copie isolée (sans argument : tous, ≈ 4 min).
+
+Les textes de l’interface sont écrits en français dans le code (`T("…")`) et traduits dans `Resources/en.json`.
 
 ## Structure
 
@@ -82,4 +84,4 @@ npm run release -- 1.0.1 "Notes…"
 
 Les Héon installés lisent `Contents/Resources/arco-build.json`, vérifient la signature Ed25519 et la signature de code, puis proposent « Redémarrer ».
 
-Contribuer : voir [CONTRIBUTING.md](CONTRIBUTING.md) · failles : [SECURITY.md](SECURITY.md) · licences tierces : [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+Contribuer : voir [CONTRIBUTING.md](CONTRIBUTING.md) · failles : [SECURITY.md](SECURITY.md) · licences tierces : [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Héon n’est affilié ni à The Browser Company ni à Arc.
