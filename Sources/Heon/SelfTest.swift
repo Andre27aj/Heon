@@ -738,6 +738,29 @@ enum SelfTest {
         check(!TaskMonitor.shared.rows.contains { $0.tabs.contains(busy.tabId) }, "gestionnaire de tâches : page endormie retirée de la liste", "")
     }
 
+    /// Page cachée qui tourne en boucle : signalée après le délai (pas avant, pas si elle est affichée), « Endormir » la libère.
+    private static func busyPageProbe(_ c: BrowserWindowController) async {
+        NSApp.activate(ignoringOtherApps: true); c.window?.makeKeyAndOrderFront(nil)
+        guard let app = NSApp.delegate as? AppDelegate else { return check(false, "AppDelegate introuvable") }
+        c.open("about:blank"); await wait(0.5)
+        guard let busy = c.activeWebView else { return check(false, "page de test absente") }
+        busy.loadHTMLString("<title>boucle</title><script>new Worker(URL.createObjectURL(new Blob(['for(;;){}'])))</script>", baseURL: URL(string: "https://boucle.heon.test/"))
+        await wait(1.5)
+        func measure(_ n: Int) async { for _ in 0..<n { app.checkBusyPages(now: Date().timeIntervalSince1970 * 1000, after: 2500); await wait(1) } }
+        await measure(5)
+        check(c.model.toastItem?.action == nil, "page affichée : pas signalée", c.model.toastItem?.text ?? "")
+        c.open("about:blank"); await wait(0.5)
+        c.activeWebView?.loadHTMLString("<title>calme</title>calme", baseURL: URL(string: "https://calme.heon.test/")); await wait(0.5)
+        await measure(2)
+        check(c.model.toastItem?.action == nil, "page cachée occupée : pas signalée avant le délai", c.model.toastItem?.text ?? "")
+        await measure(4)
+        let text = c.model.toastItem?.text ?? ""
+        check(text.contains("boucle") && c.model.toastItem?.action != nil, "page cachée qui tourne en boucle signalée", "message=\(text)")
+        check(WebEngine.shared.existing(busy.tabId) != nil, "page signalée mais pas endormie d’office")
+        c.model.toastHandler?(); await wait(0.5)
+        check(WebEngine.shared.existing(busy.tabId) == nil && Store.shared.tab(busy.tabId) != nil, "« Endormir » libère la page et garde l’onglet")
+    }
+
     /// Onglet caché très gourmand (≥ 1 Go) : endormi après 15 min sans attendre la veille ; un onglet léger reste ouvert.
     private static func heavyProbe(_ c: BrowserWindowController) async {
         NSApp.activate(ignoringOtherApps: true); c.window?.makeKeyAndOrderFront(nil)
@@ -1147,6 +1170,7 @@ enum SelfTest {
         case "mouseback": await mouseBackProbe(c); return
         case "heavy": await heavyProbe(c); return
         case "taskman": await taskManProbe(c); return
+        case "busypage": await busyPageProbe(c); return
         case "dropmarks": await dropMarksProbe(); return
         case "nav-pdf-memoire": await pdfProbe(c); await cmdClickProbe(c); await mouseBackProbe(c); await heavyProbe(c); await taskManProbe(c); return
         case "perf": await perfProbe(c); return

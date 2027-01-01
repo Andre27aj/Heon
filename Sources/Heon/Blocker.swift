@@ -29,6 +29,14 @@ final class Blocker {
     func start() {
         try? FileManager.default.createDirectory(at: cacheDir, withIntermediateDirectories: true)
         loadCompiled { [weak self] in self?.refresh(force: false) }
+        // fichiers temporaires laissés par des compilations interrompues
+        if let id = Bundle.main.bundleIdentifier, let lib = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask).first {
+            let dir = lib.appendingPathComponent("WebKit/\(id)/ContentRuleLists")
+            Task.detached(priority: .background) {
+                let n = RuleListLeftovers.clean(dir)
+                if n > 0 { Log.w("bloqueur : \(n) fichier(s) temporaire(s) supprimé(s)") }
+            }
+        }
     }
 
     private func identifier(_ id: String) -> String { "heon-\(id)" }

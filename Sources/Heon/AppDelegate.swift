@@ -1121,6 +1121,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WebHost, NSMenuDelegat
                 self?.engine.existing(id)?.reload()
             }
         }
+        checkBusyPages(now: now)
         // archivage des onglets du jour inactifs
         let h = store.settings.archiveAfterHours
         if h > 0 {
@@ -1136,6 +1137,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WebHost, NSMenuDelegat
     }
     /// Dernier avertissement « page gourmande » par onglet (ms).
     private var heavyWarned: [String: Double] = [:]
+    /// Processeur des pages cachées : dernière mesure, et depuis quand la page dépasse le seuil (ms).
+    private var busyPages: [Int32: (ns: UInt64, at: Double, since: Double?)] = [:]
+    private var busyWarned: [String: Double] = [:]
+    /// Page cachée qui occupe ≥ 15 % d'un cœur pendant 5 min de suite (requêtes ou calculs en boucle) : on la signale, avec
+    /// de quoi l'endormir. Jamais endormie d'office : elle peut contenir un texte ou un quiz en cours. Une fois par heure et par page.
+    func checkBusyPages(now: Double, after: Double = 5 * 60_000) {
+        let visible = visibleIds
+        var byPid: [Int32: [String]] = [:]
+        for id in engine.liveIds { if let p = engine.pid(id) { byPid[p, default: []].append(id) } }
+        busyPages = busyPages.filter { byPid[$0.key] != nil }
+        for (pid, ids) in byPid {
+            // processus partagé avec une page affichée, son, visio ou mini-lecteur : activité normale
+            let used = ids.contains { id in
+                let rt = engine.runtime(id)
+                return visible.contains(id) || rt.playing || rt.camera || rt.microphone || windows.contains { $0.model.miniTab == id }
+            }
+            guard !used, let ns = TaskMonitor.usage(pid)?.ns else { busyPages[pid] = nil; continue }
+            guard let last = busyPages[pid], now > last.at, ns >= last.ns else { busyPages[pid] = (ns, now, nil); continue }
+            let cpu = Double(ns - last.ns) / 1e6 / (now - last.at) * 100
+            let since = cpu >= 15 ? (last.since ?? last.at) : nil
+            busyPages[pid] = (ns, now, since)
+            guard let since, now - since >= after, let id = ids.first, now - (busyWarned[id] ?? 0) > 3_600_000,
+                  let c = focused ?? windows.first else { continue }
+            busyWarned[id] = now
+            Log.w("page cachée qui tourne en boucle : \(URLs.hostOf(store.tab(id)?.url ?? "")) \(Int(cpu)) %")
+            c.model.show(T("« {0} » tourne en arrière-plan et ralentit le Mac", String(store.label(id).prefix(40))), action: T("Endormir"), seconds: 12) { [weak self] in
+                guard let self else { return }
+                let shown = self.visibleIds
+                for t in ids where !shown.contains(t) { self.engine.destroy(t) }
+            }
+        }
+    }
     private func relieveMemory() {
         let visible = visibleIds
         let candidates = engine.liveIds.filter { id in

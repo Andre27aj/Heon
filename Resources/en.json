@@ -992,6 +992,7 @@
  "Total : {0}": "Total: {0}",
  "· sans les processus partagés de WebKit (affichage, réseau)": "· excluding WebKit's shared processes (graphics, network)",
  "Cette page utilise {0} Go de mémoire": "This page is using {0} GB of memory",
+  "« {0} » tourne en arrière-plan et ralentit le Mac": "“{0}” is busy in the background and slowing down your Mac",
  "Ce site ({0})": "This site ({0})",
  "Désactiver le mode sombre": "Turn off dark mode",
  "Mode sombre": "Dark mode",
